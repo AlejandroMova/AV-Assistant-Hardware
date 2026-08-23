@@ -393,8 +393,11 @@ class ChatResponse(BaseModel):
 def chat_endpoint(req: ChatRequest):
     # Primer mensaje de la sesión: prefill del saludo como turno de assistant
     # ya "dicho", antes del mensaje real del cliente (ver GREETING arriba).
+    # La API exige que messages[0] sea "user" — el trigger de abajo solo
+    # existe para cumplir esa regla, nunca se le muestra al cliente.
     historial = SESSIONS.get(req.session_id) or [
-        {"role": "assistant", "content": [{"type": "text", "text": GREETING}]}
+        {"role": "user", "content": "(customer opened the chat)"},
+        {"role": "assistant", "content": [{"type": "text", "text": GREETING}]},
     ]
     respuesta, nuevo_historial, cards = responder(historial, req.message)
     SESSIONS[req.session_id] = nuevo_historial
