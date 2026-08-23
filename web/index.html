@@ -111,6 +111,12 @@
   .dots span:nth-child(2) { animation-delay: 0.2s; }
   .dots span:nth-child(3) { animation-delay: 0.4s; }
 
+  .status-text {
+    font-size: 13px;
+    color: var(--muted);
+    vertical-align: middle;
+  }
+
   @keyframes blink {
     0%, 80%, 100% { opacity: 0.25; }
     40% { opacity: 1; }
@@ -177,6 +183,11 @@
 
   .card-body {
     padding: 10px 14px;
+  }
+
+  .card-name {
+    font-size: 15px;
+    margin: 0 0 2px;
   }
 
   .card-text {
@@ -295,13 +306,23 @@
     if (card.imagen) {
       const img = document.createElement("img");
       img.src = card.imagen;
-      img.alt = card.texto || "";
+      img.alt = card.nombre || card.texto || "";
       img.loading = "lazy";
+      // La imagen es opcional para el cliente — si la URL no carga (link roto,
+      // catálogo desactualizado), se quita en vez de dejar el ícono de "rota".
+      img.onerror = () => img.remove();
       el.appendChild(img);
     }
 
     const body = document.createElement("div");
     body.className = "card-body";
+
+    if (card.nombre) {
+      const nombre = document.createElement("p");
+      nombre.className = "card-name";
+      nombre.innerHTML = "<strong>" + escapeHtml(card.nombre) + "</strong>";
+      body.appendChild(nombre);
+    }
 
     const text = document.createElement("p");
     text.className = "card-text";
@@ -326,6 +347,13 @@
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
+  function setLoadingStatus(el, text) {
+    el.innerHTML =
+      '<span class="dots"><span></span><span></span><span></span></span>' +
+      (text ? ' <span class="status-text">' + escapeHtml(text) + "</span>" : "");
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
   async function sendMessage(text) {
     addMessage("user", text);
     const loadingEl = addLoadingBubble();
@@ -337,10 +365,35 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ session_id: sessionId, message: text }),
       });
-      const data = await res.json();
-      loadingEl.remove();
-      addMessage("assistant", data.reply);
-      (data.cards || []).forEach(addProductCard);
+
+      // El backend manda SSE ("data: {...}\n\n"): eventos {status} mientras
+      // trabaja, y un último evento {reply, cards} que cierra el turno.
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const eventos = buffer.split("\n\n");
+        buffer = eventos.pop(); // resto sin terminar, se completa en la próxima lectura
+
+        for (const evento of eventos) {
+          const linea = evento.trim();
+          if (!linea.startsWith("data:")) continue;
+          const data = JSON.parse(linea.slice(5));
+
+          if (data.status) {
+            setLoadingStatus(loadingEl, data.status);
+          } else {
+            loadingEl.remove();
+            addMessage("assistant", data.reply);
+            (data.cards || []).forEach(addProductCard);
+          }
+        }
+      }
     } catch (err) {
       loadingEl.remove();
       addMessage("assistant", "No pude conectarme al servidor. Intenta de nuevo.");

@@ -69,16 +69,26 @@ def test_orden_de_tools():
 
 
 def test_show_product_card():
-    """La función solo empaqueta — nada que inventar, nada que validar."""
+    """nombre/precio/imagen salen del catálogo por sku — no del modelo, que
+    transcribe strings largas (como una URL) casi bien pero no exacto."""
     show_product_card = NB["show_product_card"]
+    pintura = NB["CATALOG"][0]
 
-    tarjeta = show_product_card("Ideal para exteriores", precio=28.5)
+    tarjeta = show_product_card(pintura["sku"], "Ideal para exteriores")
+    assert tarjeta["nombre"] == pintura["name"]
+    assert tarjeta["precio"] == pintura["price"]
+    assert tarjeta["imagen"] == pintura["image"]
     assert tarjeta["texto"] == "Ideal para exteriores"
-    assert tarjeta["precio"] == 28.5
-    assert tarjeta["imagen"] is None and tarjeta["ubicacion"] is None
+    assert tarjeta["ubicacion"] is None
+
+    try:
+        show_product_card("SKU-QUE-NO-EXISTE", "algo")
+        assert False, "debió rechazar un sku que no está en el catálogo"
+    except ValueError:
+        pass
 
     schema = NB["show_product_card_schema"]
-    assert schema["input_schema"]["required"] == ["texto"]
+    assert schema["input_schema"]["required"] == ["sku", "texto"]
 
 
 def test_calculate():

@@ -44,6 +44,16 @@ Lo que **no puede inventar son los productos**: SKUs, precios y existencias sale
 
 El schema usa `strict: true`, lo cual obliga a `additionalProperties: false` en el `input_schema`.
 
+### `show_product_card(sku, texto, descripcion=None, ubicacion=None)` — el tool que pinta la tarjeta
+
+Recibe `sku`, no `nombre`/`precio`/`imagen`. `nombre`, `precio` e `imagen` se sacan de `CATALOG_BY_SKU` (dict `sku -> row`, construido junto a `CATALOG` al cargar) — nunca de lo que el modelo escriba.
+
+La razón es un bug real, no una preferencia de estilo: con el schema viejo (donde el modelo debía retipear `precio` e `imagen` desde el resultado de `search_catalog`), Claude copió una URL de imagen larga y opaca cambiando **un solo carácter** en medio de la cadena (`...pilKOR...` → `...pilZOR...`) — suficiente para que la imagen no cargue, pero invisible al leer la respuesta. No fue una alucinación de producto (el precio y el pasillo sí venían bien) ni un typo evidente; es que un LLM no transcribe una cadena larga sin significado con 100% de fidelidad. Un `sku` (corto, y el mismo que ya tiene enfrente en el resultado de `search_catalog`) no tiene ese problema.
+
+Si `sku` no está en `CATALOG_BY_SKU`, truena con `ValueError` — llega a Claude como `is_error: true` (ver "El loop" abajo) y puede reintentar con el sku correcto, en vez de que el frontend reciba datos huérfanos.
+
+`ubicacion` sigue viniendo del modelo porque no está en el catálogo — se razona contra el mapa de pasillos, no se busca.
+
 ## `web_search` — server tool
 
 La otra mitad de esa división, ahora explícita. Es un **server tool** de Anthropic: se declara y ya. Lo ejecuta el servidor, no hay función local que escribir ni bloque `tool_use` que despachar — sus bloques son `server_tool_use` y `web_search_tool_result`, y llegan ya resueltos dentro de la misma respuesta.
@@ -71,7 +81,7 @@ Va en `TOOLS` entre `show_product_card_schema` y `search_catalog_schema` — el 
 Cierra el ciclo: ejecuta los tools que Claude pide y vuelve a llamar a la API hasta que hay respuesta final. Dos versiones de la misma lógica, a propósito — la de web app se copia a un módulo del backend y no debe arrastrar el REPL.
 
 - **`run_conversation(messages, max_turns=10)`** — versión notebook. Muta `messages` (historial en vivo) y regresa el texto final. `repl()` la envuelve con `input()` para probar en Jupyter.
-- **`responder(historial, texto_usuario)`** — versión web app. Sin estado global: regresa `(respuesta, historial_nuevo)` en JSON puro (`model_dump(mode="json")`, porque los objetos Pydantic del SDK no entran a Redis ni a una cookie) y atrapa `APIError` para no devolverle un 500 al cliente. El historial vive en el store del servidor, nunca en el navegador.
+- **`responder_stream(historial, texto_usuario)`** — versión web app. Generador: durante cada turno hace `yield` de un string de status ("Buscando en catálogo…", etc.) apenas el modelo *empieza* a llamar un tool, y termina con un solo `yield` de dict `{reply, cards, historial}` en JSON puro (`model_dump(mode="json", exclude_none=True)` — el `exclude_none` importa: sin él, `get_final_message()` deja un campo `parsed_output: null` en cada bloque que la API rechaza al reenviarlo en el próximo turno). `chat_endpoint` envuelve esto en `StreamingResponse` (SSE) para que el frontend actualice el mensaje de "escribiendo…" en vivo. Usa `client.messages.stream()` en vez de `.create()` — es la única diferencia real contra `run_conversation`: mismo `stop_reason`, mismo despacho de tools, mismo orden, solo que streameado para saber que un tool "está corriendo" mientras corre y no después de que ya contestó. Es transporte, no cerebro — no hace falta reflejarlo en el notebook, que no tiene UI a la que darle progreso.
 
 Sigue llamando tools mientras `stop_reason == "tool_use"`, y solo entonces: encadena `web_search` → `search_catalog` → `search_catalog` sin límite fijo. `max_turns` cuenta idas y vueltas, no tools. Los `tool_use` paralelos de un mismo mensaje se responden con todos los `tool_result` en **un solo** mensaje de usuario — partirlos le enseña al modelo a dejar de llamar en paralelo.
 

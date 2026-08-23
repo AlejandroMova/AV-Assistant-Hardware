@@ -10,6 +10,7 @@ from anthropic.types import ToolParam
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 load_dotenv()
@@ -76,6 +77,8 @@ Example — you already called `show_product_card` for a product earlier, and th
 - WRONG: answering in plain text — "It's the [product] from [brand], $X.XX, aisle Y" — even though every fact in that sentence is real and grounded, typing it out instead of calling the tool is exactly the mistake to avoid.
 - RIGHT: call `show_product_card` again with the same details. The card carries the name/price/aisle — your text only needs to add something new, or can be left minimal.
 This is the single most common way this rule gets broken: not inventing a product, just re-describing a real, already-confirmed one in prose instead of re-calling the tool. A second common way it breaks: asking the customer "want me to show it again?" instead of just calling the tool — showing the card is not an optional extra you offer, it's the required way to answer. Never ask permission to call `show_product_card`; call it.
+
+Pass it the exact `sku` from the `search_catalog` result — never type out that product's name, price, or image yourself, even to `show_product_card`. The backend fills those in from the catalog by sku, so there's nothing to get wrong.
 
 You also have a `calculate` tool. Use it for any arithmetic behind a number you give the customer — dividing an area by a coverage rate, multiplying by coats, converting units, splitting a cost. Never do that math in your head; call the tool, even for something that looks simple.
 </tools>
@@ -191,6 +194,7 @@ def load_catalog(path):
 
 CATALOG = load_catalog("catalog.csv")
 print(f"{len(CATALOG)} productos cargados")
+CATALOG_BY_SKU = {row["sku"]: row for row in CATALOG}
 
 SEARCHABLE_FIELDS = ("name", "description", "category", "brand")
 
@@ -256,12 +260,21 @@ search_catalog_schema: ToolParam = {
 }
 
 
-def show_product_card(texto, precio=None, imagen=None, descripcion=None, ubicacion=None):
+def show_product_card(sku, texto, descripcion=None, ubicacion=None):
+    # nombre/precio/imagen salen del catálogo por sku, nunca de lo que el modelo
+    # retipeó — una URL de imagen es una cadena larga y opaca, justo el tipo de
+    # cosa que un LLM transcribe casi bien pero no exacta (un caracter cambiado
+    # y la imagen ya no carga). Pedirle el sku, que es corto, es lo que no falla.
+    row = CATALOG_BY_SKU.get(sku)
+    if row is None:
+        raise ValueError(f"sku desconocido: {sku!r} — no viene de un search_catalog real")
     return {
         "type": "product_card",
+        "sku": row["sku"],
+        "nombre": row["name"],
         "texto": texto,
-        "precio": precio,
-        "imagen": imagen,
+        "precio": row["price"],
+        "imagen": row["image"],
         "descripcion": descripcion,
         "ubicacion": ubicacion,
     }
@@ -273,27 +286,30 @@ show_product_card_schema: ToolParam = {
         "Render a product as a visual card in the customer's chat UI, instead of describing it "
         "in plain text. Call it once a product is confirmed via `search_catalog` and worth "
         "showing on its own — a direct match, or one option in a comparison.\n\n"
-        "`texto` is the short line that goes WITH the card (why this one, what it's for) — "
-        "keep the product name/price/etc. out of it, that's what the other fields are for. "
-        "Fill `precio` and `imagen` from the matching `search_catalog` result. Fill `ubicacion` "
-        "by reasoning the product's category against the store map in your instructions — never "
-        "invent a specific aisle number that isn't backed by the map. Leave any field you don't "
-        "have out rather than guessing."
+        "Pass the exact `sku` from that `search_catalog` result — the backend looks up the "
+        "product's real name, price and image from the catalog itself, so you never retype them "
+        "(and never get them wrong). `texto` is the short line that goes WITH the card (why this "
+        "one, what it's for) — the name/price are already shown by the card itself, so keep them "
+        "out of `texto`. Fill `ubicacion` by reasoning the product's category against the store "
+        "map in your instructions — never invent a specific aisle number that isn't backed by the "
+        "map. Leave `ubicacion`/`descripcion` out rather than guessing."
     ),
     "strict": True,
     "input_schema": {
         "type": "object",
         "properties": {
+            "sku": {
+                "type": "string",
+                "description": "Exact SKU from the search_catalog result for this product.",
+            },
             "texto": {
                 "type": "string",
                 "description": "Short line accompanying the card — why this product, not what it is.",
             },
-            "precio": {"type": "number", "description": "Price from search_catalog, if known."},
-            "imagen": {"type": "string", "description": "Image path/URL from search_catalog, if known."},
             "descripcion": {"type": "string", "description": "Longer product description, only if it adds something the customer needs."},
             "ubicacion": {"type": "string", "description": "Aisle/section, reasoned from the store map — omit if nothing plausibly matches."},
         },
-        "required": ["texto"],
+        "required": ["sku", "texto"],
         "additionalProperties": False,
     },
 }
@@ -378,6 +394,14 @@ TOOL_FUNCS = {
 MAX_TURNS = 10
 MAX_HISTORY = 40  # ponytail: recorte por # de mensajes; subir a compaction si hace falta
 
+# Mensajes de progreso para el frontend — se disparan en vivo, cuando el modelo
+# realmente empieza a llamar ese tool (ver responder_stream), no simulados.
+STATUS_LABELS = {
+    "web_search": "Buscando en internet…",
+    "search_catalog": "Buscando en catálogo…",
+    "calculate": "Calculando…",
+}
+
 
 def _run_tools(content):
     """Regresa (tool_results_para_claude, product_cards_para_el_frontend)."""
@@ -402,15 +426,24 @@ def _run_tools(content):
     return results, cards
 
 
-def responder(historial, texto_usuario):
-    """Un turno completo del cliente. Regresa (respuesta, historial_nuevo, product_cards)."""
+def responder_stream(historial, texto_usuario):
+    """Un turno completo del cliente, en vivo. Generador: yield de strings de
+    status mientras el modelo trabaja, y al final un dict {reply, cards,
+    historial_nuevo} — un solo yield final, distinguible por su tipo (dict vs str).
+
+    Usa client.messages.stream() en vez de .create(): es la misma lógica de
+    responder() (mismo stop_reason, mismo despacho de tools, mismo orden), solo
+    que streameada — necesario para saber que un tool "está corriendo" mientras
+    corre y no después. Transporte, no cerebro: no hace falta reflejarlo en
+    run_conversation del notebook, que no tiene UI a la que darle progreso.
+    """
     messages = list(historial[-MAX_HISTORY:])
     messages.append({"role": "user", "content": texto_usuario})
     cards = []
 
     for _ in range(MAX_TURNS):
         try:
-            message = client.messages.create(
+            with client.messages.stream(
                 model=model,
                 max_tokens=4000,
                 system=[
@@ -419,24 +452,37 @@ def responder(historial, texto_usuario):
                 ],
                 tools=TOOLS,
                 messages=messages,
-            )
+            ) as stream:
+                for event in stream:
+                    if event.type != "content_block_start":
+                        continue
+                    label = STATUS_LABELS.get(getattr(event.content_block, "name", None))
+                    if label:
+                        yield label
+                message = stream.get_final_message()
         except APIError:
-            return "Se me trabó la conexión, ¿me repites la pregunta?", list(historial), []
+            yield {"reply": "Se me trabó la conexión, ¿me repites la pregunta?", "cards": [], "historial": list(historial)}
+            return
 
+        # exclude_none=True: get_final_message() (a diferencia de .create()) regresa un
+        # ParsedMessage con un campo extra "parsed_output" (None) en cada bloque, que la
+        # API rechaza si se lo reenviamos tal cual en el próximo turno (400: "Extra
+        # inputs are not permitted"). Con exclude_none desaparece porque siempre es None.
         messages.append({"role": "assistant",
-                         "content": message.model_dump(mode="json")["content"]})
+                         "content": message.model_dump(mode="json", exclude_none=True)["content"]})
 
         if message.stop_reason == "pause_turn":
             continue
         if message.stop_reason != "tool_use":
             texto = "\n".join(b.text for b in message.content if b.type == "text")
-            return texto, messages, cards
+            yield {"reply": texto, "cards": cards, "historial": messages}
+            return
 
         results, new_cards = _run_tools(message.content)
         cards.extend(new_cards)
         messages.append({"role": "user", "content": results})
 
-    return "No pude completar la búsqueda. Pregúntale a alguien del piso.", messages, cards
+    yield {"reply": "No pude completar la búsqueda. Pregúntale a alguien del piso.", "cards": cards, "historial": messages}
 
 
 # --- HTTP ---
@@ -459,20 +505,7 @@ class ChatRequest(BaseModel):
     message: str
 
 
-class ProductCard(BaseModel):
-    texto: str
-    precio: float | None = None
-    imagen: str | None = None
-    descripcion: str | None = None
-    ubicacion: str | None = None
-
-
-class ChatResponse(BaseModel):
-    reply: str
-    cards: list[ProductCard] = []
-
-
-@app.post("/chat", response_model=ChatResponse)
+@app.post("/chat")
 def chat_endpoint(req: ChatRequest):
     # Primer mensaje de la sesión: prefill del saludo como turno de assistant
     # ya "dicho", antes del mensaje real del cliente (ver GREETING arriba).
@@ -482,6 +515,17 @@ def chat_endpoint(req: ChatRequest):
         {"role": "user", "content": "(customer opened the chat)"},
         {"role": "assistant", "content": [{"type": "text", "text": GREETING}]},
     ]
-    respuesta, nuevo_historial, cards = responder(historial, req.message)
-    SESSIONS[req.session_id] = nuevo_historial
-    return ChatResponse(reply=respuesta, cards=cards)
+
+    def eventos():
+        # SSE: cada evento es una línea "data: <json>\n\n". Los de status
+        # ({"status": "..."}) son progreso en vivo; el último ({"reply": ...})
+        # cierra el turno y persiste la sesión.
+        for paso in responder_stream(historial, req.message):
+            if isinstance(paso, str):
+                yield f"data: {json.dumps({'status': paso}, ensure_ascii=False)}\n\n"
+                continue
+            SESSIONS[req.session_id] = paso["historial"]
+            final = {"reply": paso["reply"], "cards": paso["cards"]}
+            yield f"data: {json.dumps(final, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(eventos(), media_type="text/event-stream")
