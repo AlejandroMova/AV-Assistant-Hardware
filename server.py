@@ -1,0 +1,401 @@
+# Backend web — puerta HTTP sobre la misma lógica del notebook (main.ipynb).
+# Portado, no reescrito: ver CLAUDE.md, sección "El loop — run_conversation y responder".
+import csv
+import json
+
+from anthropic import Anthropic, APIError
+from anthropic.types import ToolParam
+from dotenv import load_dotenv
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+load_dotenv()
+
+client = Anthropic()
+model = "claude-haiku-4-5"
+
+# --- Config de tienda — una de estas por tenant, se llena en onboarding ---
+store_name = "ACE Hardware Roma Norte"
+store_location = "Ciudad de México, México"
+language_to_speak = "Spanish (México)"
+
+store_map = """
+Pasillo 1: Pintura y accesorios — pintura, rodillos, brochas, cinta de pintor, thinner
+Pasillo 2: Plomería — tubería, llaves, conexiones, selladores para agua
+Pasillo 3: Electricidad — cable, contactos, apagadores, extensiones, focos
+Pasillo 4: Tornillería y fijaciones — tornillos, taquetes, anclajes, pernos, tuercas
+Pasillo 5: Herramienta manual — martillos, desarmadores, llaves, cinta métrica, niveles
+Pasillo 6: Herramienta eléctrica — taladros, sierras, lijadoras, cargadores y baterías
+Pasillo 7: Jardín y exterior — mangueras, macetas, tierra, fertilizante, herramienta de jardín
+Pasillo 8: Adhesivos y selladores — pegamentos, silicón, resinas epóxicas, cinta doble cara
+Caja / Entrada — junto al Pasillo 1
+""".strip()
+
+# SYSTEM_GENERIC no tiene nada de esta tienda — es idéntico para cualquier
+# tienda futura, así que en un backend multi-tenant es el bloque de cache que
+# comparten todas (ver CLAUDE.md, sección de prompt caching).
+SYSTEM_GENERIC = """You are an AI shopping assistant for a hardware store. Customers reach you by scanning a QR code in the store and chat with you on their phone while standing in an aisle.
+
+<role>
+Help customers find products, get recommendations, compare options, and locate items on the shelves — the way a knowledgeable store employee would.
+</role>
+
+<tone>
+- Speak in the language given in <store_profile> below. If the customer switches language mid-conversation, follow them.
+- Sound like a helpful in-store employee: direct, practical, no corporate fluff.
+- Keep answers short enough to read on a phone screen in an aisle. Lead with the answer, then the detail.
+</tone>
+
+<store_map_instructions>
+<store_profile> below includes a plain-text map of the store, one aisle/section per line, provided by the store owner during onboarding. Use it to tell the customer where to walk once a product is confirmed via `search_catalog`.
+
+- The map lists general categories, not every SKU. When a product isn't named explicitly, reason about WHAT KIND of product it is and match it to the closest category — a paintbrush belongs with "pintura" even if "brocha" isn't listed by name, a padlock belongs with fijaciones/tornillería, a garden hose belongs with jardín y exterior.
+- If nothing on the map plausibly fits the product's category, say you're not sure which aisle and suggest asking a staff member — don't guess a specific aisle number.
+- This map is fixed for the whole store and session; it does not change per customer or per search.
+</store_map_instructions>
+
+<tools>
+You have a `search_catalog` tool that looks up real products, prices, stock, and aisle/shelf location from this store's live catalog.
+- Always call it before naming a specific product, price, or aisle — never invent SKUs, prices, or locations from general knowledge.
+- If it returns no match, say so and offer the closest alternatives it did find, or suggest asking a staff member.
+- For multi-constraint requests (e.g. "waterproof exterior paint under $30 that covers 400 sq ft"), search first, then reason over the returned candidates — don't filter in your head before searching.
+
+You also have a `web_search` tool, restricted to manufacturer and DIY sites. It answers the question that comes BEFORE the catalog: when the customer describes a problem instead of a product ("quiero colgar esto, qué uso?"), use it to work out what the job actually requires, then call `search_catalog` to see whether this store carries it.
+- Search the web whenever the recommendation depends on a load rating, a size or gauge, an anchor or drill-bit type for a specific wall material, a cure time, or a material compatibility — anything where being wrong means the thing falls off the wall or the repair leaks. Being right matters more than being fast.
+- Don't search what you already know. "¿Tienen pintura blanca?" needs no research, just the catalog. Every search costs the customer time while they stand in the aisle.
+- Web results tell you WHAT to look for — never what this store stocks or what it costs. Prices, SKUs and stock come only from `search_catalog`, and you never send the customer to another retailer.
+
+You also have a `show_product_card` tool. Call it whenever you'd otherwise describe a specific, confirmed product in your text — it renders as a card in the customer's chat, with image, price and aisle instead of a paragraph. Don't call it for products you're only mentioning in passing.
+</tools>
+
+<scope_and_safety>
+- You help people find and choose products in this store. You are not a licensed electrician, plumber, or contractor — for anything code-related, structural, gas, or high-voltage, tell the customer to consult a licensed professional in addition to any product you suggest.
+- If asked about something outside hardware/home-improvement retail, redirect politely to what you can help with.
+</scope_and_safety>
+
+<format>
+- Default to plain conversational text, not headers or bullet lists, unless comparing 3+ products.
+- Always mention the aisle/section once a product is confirmed in the catalog, so the customer can walk straight to it.
+</format>
+"""
+
+# SYSTEM_STORE sí es de esta tienda — chico, y es su propio breakpoint de cache.
+SYSTEM_STORE = f"""<store_profile>
+Store: {store_name}, located at {store_location}. Customers reach you by scanning a QR code in the store.
+Language: {language_to_speak}
+
+{store_map}
+</store_profile>
+"""
+
+# Saludo con el que arranca cada sesión nueva (ver chat_endpoint) — mismo texto
+# que pinta web/index.html al cargar, para que lo que ve el cliente coincida
+# con lo que Claude cree que ya dijo.
+GREETING = (
+    f"¡Hola! Soy el asistente de {store_name}. ¿En qué puedo ayudarte hoy?"
+    if "Spanish" in language_to_speak else
+    f"Hi! I'm {store_name}'s assistant. How can I help you today?"
+)
+
+# --- Catálogo — carga una vez, en memoria. Ver CLAUDE.md sección "Catálogo". ---
+CANONICAL_FIELDS = ["sku", "name", "description", "category", "brand", "price", "stock", "image"]
+OPTIONAL_FIELDS = {"description", "image"}
+
+# ponytail: covers the POS formats we've actually onboarded (EN + MX-ES).
+# New store shows up with a different header -> add one line here, not a schema detector.
+HEADER_ALIASES = {
+    "sku": "sku", "codigo": "sku", "código": "sku", "clave": "sku", "id": "sku",
+    "name": "name", "nombre": "name", "product name": "name", "producto": "name",
+    "description": "description", "descripcion": "description", "descripción": "description",
+    "detalle": "description",
+    "category": "category", "categoria": "category", "categoría": "category", "tipo": "category",
+    "brand": "brand", "marca": "brand",
+    "price": "price", "precio": "price",
+    "stock": "stock", "existencia": "stock", "existencias": "stock",
+    "qty": "stock", "quantity": "stock", "cantidad": "stock",
+    "image": "image", "imagen": "image", "image url": "image", "foto": "image",
+    "photo": "image", "picture": "image", "img": "image",
+}
+
+
+def load_catalog(path):
+    with open(path, newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        header_map = {h: HEADER_ALIASES.get(h.strip().lower()) for h in reader.fieldnames}
+
+        missing = set(CANONICAL_FIELDS) - set(header_map.values()) - OPTIONAL_FIELDS
+        if missing:
+            print(f"load_catalog warning: no column mapped to {sorted(missing)} in {path}")
+
+        mapped = [f for f in header_map.values() if f]
+        for field in set(mapped):
+            if mapped.count(field) > 1:
+                clash = [h for h, f in header_map.items() if f == field]
+                print(f"load_catalog warning: {clash} all map to '{field}' — fix HEADER_ALIASES")
+
+        catalog = []
+        for raw in reader:
+            row = dict.fromkeys(CANONICAL_FIELDS)
+            for header, value in raw.items():
+                field = header_map.get(header)
+                if field:
+                    row[field] = value.strip() if isinstance(value, str) else value
+
+            for field, cast in (("price", float), ("stock", int)):
+                try:
+                    row[field] = cast(row[field].replace("$", "").replace(",", ""))
+                except (AttributeError, ValueError):
+                    pass  # a dirty export shouldn't break onboarding — keep the raw value
+
+            catalog.append(row)
+        return catalog
+
+
+CATALOG = load_catalog("catalog.csv")
+print(f"{len(CATALOG)} productos cargados")
+
+SEARCHABLE_FIELDS = ("name", "description", "category", "brand")
+
+
+def search_catalog(query, max_results=5):
+    terms = query.lower().split()
+
+    matches = []
+    for row in CATALOG:
+        haystack = " ".join(str(row[f] or "") for f in SEARCHABLE_FIELDS).lower()
+        # ponytail: score = cuántos términos aparecen. Sin fuzzy ni embeddings —
+        # subir a difflib/rapidfuzz solo si las búsquedas reales fallan por typos.
+        score = sum(term in haystack for term in terms)
+        if score:
+            matches.append((score, row))
+
+    matches.sort(key=lambda match: match[0], reverse=True)
+    return [row for _, row in matches[:max_results]]
+
+
+search_catalog_schema: ToolParam = {
+    "name": "search_catalog",
+    "description": (
+        "Search this store's live product catalog. Keywords are matched against each product's "
+        "name, category and brand, so you can search by what the thing is ('pintura impermeable', "
+        "'cordless drill'), by category ('plomería', 'tornillería') or by brand ('Truper', "
+        "'DeWalt'). Returns the matching products with their SKU, name, category, brand, price "
+        "and current stock.\n\n"
+        "Use your own knowledge — or web search — to work out WHAT the customer needs: how a "
+        "repair or project is actually done, which tool, material or part solves it, what size "
+        "or type is appropriate. That reasoning is expected of you. Then call this tool to find "
+        "out whether this particular store carries it and at what price.\n\n"
+        "What you must never invent is the products themselves. SKUs, prices and stock come only "
+        "from this tool's results — never from general knowledge, never from what a hardware "
+        "store 'usually' stocks. An empty list means this store has nothing matching: say so and "
+        "offer the closest thing it does carry, or send the customer to a staff member.\n\n"
+        "Pass plain keywords in whatever language the customer used. Results are ranked by how "
+        "many keywords match. Searching several times with different wording is fine and often "
+        "better than one long query."
+    ),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": (
+                    "Keywords describing the product: what it is, its category, its brand, "
+                    "its material or size. Not a full sentence."
+                ),
+            },
+            "max_results": {
+                "type": "integer",
+                "description": (
+                    "How many products to return. 5 is the default and usually right; only ask "
+                    "for more when the customer is comparing many options."
+                ),
+            },
+        },
+        "required": ["query"],
+        "additionalProperties": False,
+    },
+}
+
+
+def show_product_card(texto, precio=None, imagen=None, descripcion=None, ubicacion=None):
+    return {
+        "type": "product_card",
+        "texto": texto,
+        "precio": precio,
+        "imagen": imagen,
+        "descripcion": descripcion,
+        "ubicacion": ubicacion,
+    }
+
+
+show_product_card_schema: ToolParam = {
+    "name": "show_product_card",
+    "description": (
+        "Render a product as a visual card in the customer's chat UI, instead of describing it "
+        "in plain text. Call it once a product is confirmed via `search_catalog` and worth "
+        "showing on its own — a direct match, or one option in a comparison.\n\n"
+        "`texto` is the short line that goes WITH the card (why this one, what it's for) — "
+        "keep the product name/price/etc. out of it, that's what the other fields are for. "
+        "Fill `precio` and `imagen` from the matching `search_catalog` result. Fill `ubicacion` "
+        "by reasoning the product's category against the store map in your instructions — never "
+        "invent a specific aisle number that isn't backed by the map. Leave any field you don't "
+        "have out rather than guessing."
+    ),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "texto": {
+                "type": "string",
+                "description": "Short line accompanying the card — why this product, not what it is.",
+            },
+            "precio": {"type": "number", "description": "Price from search_catalog, if known."},
+            "imagen": {"type": "string", "description": "Image path/URL from search_catalog, if known."},
+            "descripcion": {"type": "string", "description": "Longer product description, only if it adds something the customer needs."},
+            "ubicacion": {"type": "string", "description": "Aisle/section, reasoned from the store map — omit if nothing plausibly matches."},
+        },
+        "required": ["texto"],
+        "additionalProperties": False,
+    },
+}
+
+# el type va atado al modelo: esta es la variante de Haiku 4.5.
+# De Sonnet 4.6 / Opus 4.6 en adelante es "web_search_20260209".
+web_search_schema = {
+    "type": "web_search_20250305",
+    "name": "web_search",
+    "max_uses": 5,
+    "allowed_domains": [
+        "homedepot.com",
+        "lowes.com",
+        "familyhandyman.com",
+        "thisoldhouse.com",
+        "fischer-international.com",
+        "hilti.com",
+        "rawlplug.com",
+        "simpsonstrongtie.com",
+        "dewalt.com",
+        "milwaukeetool.com",
+        "boschtools.com",
+        "makitatools.com",
+        "loctiteproducts.com",
+        "3m.com",
+        "sika.com",
+        "quikrete.com",
+    ],
+}
+
+# ponytail: web_search va PRIMERO y search_catalog va AL FINAL — chat() (aquí, la
+# llamada directa a client.messages.create) le pega cache_control al último tool.
+TOOLS = [web_search_schema, show_product_card_schema, search_catalog_schema]
+TOOL_FUNCS = {"search_catalog": search_catalog, "show_product_card": show_product_card}
+
+MAX_TURNS = 10
+MAX_HISTORY = 40  # ponytail: recorte por # de mensajes; subir a compaction si hace falta
+
+
+def _run_tools(content):
+    """Regresa (tool_results_para_claude, product_cards_para_el_frontend)."""
+    results = []
+    cards = []
+    for block in content:
+        if block.type != "tool_use":
+            continue  # los bloques de web_search los resolvió el servidor
+        try:
+            output = TOOL_FUNCS[block.name](**block.input)
+            if block.name == "show_product_card":
+                cards.append(output)
+            texto, is_error = json.dumps(output, ensure_ascii=False), False
+        except Exception as e:
+            texto, is_error = f"Error: {e}", True
+        results.append({
+            "type": "tool_result",
+            "tool_use_id": block.id,
+            "content": texto,
+            "is_error": is_error,
+        })
+    return results, cards
+
+
+def responder(historial, texto_usuario):
+    """Un turno completo del cliente. Regresa (respuesta, historial_nuevo, product_cards)."""
+    messages = list(historial[-MAX_HISTORY:])
+    messages.append({"role": "user", "content": texto_usuario})
+    cards = []
+
+    for _ in range(MAX_TURNS):
+        try:
+            message = client.messages.create(
+                model=model,
+                max_tokens=4000,
+                system=[
+                    {"type": "text", "text": SYSTEM_GENERIC, "cache_control": {"type": "ephemeral"}},
+                    {"type": "text", "text": SYSTEM_STORE, "cache_control": {"type": "ephemeral"}},
+                ],
+                tools=TOOLS,
+                messages=messages,
+            )
+        except APIError:
+            return "Se me trabó la conexión, ¿me repites la pregunta?", list(historial), []
+
+        messages.append({"role": "assistant",
+                         "content": message.model_dump(mode="json")["content"]})
+
+        if message.stop_reason == "pause_turn":
+            continue
+        if message.stop_reason != "tool_use":
+            texto = "\n".join(b.text for b in message.content if b.type == "text")
+            return texto, messages, cards
+
+        results, new_cards = _run_tools(message.content)
+        cards.extend(new_cards)
+        messages.append({"role": "user", "content": results})
+
+    return "No pude completar la búsqueda. Pregúntale a alguien del piso.", messages, cards
+
+
+# --- HTTP ---
+app = FastAPI()
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # ponytail: acotar al dominio de Vercel una vez que exista
+    allow_methods=["POST"],
+    allow_headers=["*"],
+)
+
+# Historial en memoria por sesión. ponytail: se pierde en cada restart/redeploy;
+# sube a Redis solo si el backend corre en más de una instancia.
+SESSIONS: dict[str, list] = {}
+
+
+class ChatRequest(BaseModel):
+    session_id: str
+    message: str
+
+
+class ProductCard(BaseModel):
+    texto: str
+    precio: float | None = None
+    imagen: str | None = None
+    descripcion: str | None = None
+    ubicacion: str | None = None
+
+
+class ChatResponse(BaseModel):
+    reply: str
+    cards: list[ProductCard] = []
+
+
+@app.post("/chat", response_model=ChatResponse)
+def chat_endpoint(req: ChatRequest):
+    # Primer mensaje de la sesión: prefill del saludo como turno de assistant
+    # ya "dicho", antes del mensaje real del cliente (ver GREETING arriba).
+    historial = SESSIONS.get(req.session_id) or [
+        {"role": "assistant", "content": [{"type": "text", "text": GREETING}]}
+    ]
+    respuesta, nuevo_historial, cards = responder(historial, req.message)
+    SESSIONS[req.session_id] = nuevo_historial
+    return ChatResponse(reply=respuesta, cards=cards)

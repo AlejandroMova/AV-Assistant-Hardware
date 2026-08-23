@@ -1,0 +1,200 @@
+"""Checks del asistente. Correr: python tests.py
+
+Asserts pelones, sin framework. La forma (funciones `test_*` sin argumentos) es
+compatible con pytest si algún día hace falta, pero hoy no es una dependencia.
+
+No gasta un token de API. El catálogo se prueba contra el CSV real y el loop contra
+un `chat` falso, así que esto corre igual sin llave y sin internet.
+
+El notebook no es importable, así que se ejecutan sus celdas de código en un namespace
+y se verifica sobre eso. Efecto secundario útil: si una celda truena, los checks truenan.
+"""
+
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+AQUI = Path(__file__).parent
+os.chdir(AQUI)  # load_catalog("catalog.csv") y load_dotenv() son relativos
+
+
+def cargar_notebook(path=AQUI / "main.ipynb"):
+    """Corre las celdas de código del notebook y regresa su namespace."""
+    nb = json.loads(path.read_text(encoding="utf-8"))
+    fuente = "\n".join(
+        "".join(celda["source"]) for celda in nb["cells"] if celda["cell_type"] == "code"
+    )
+    ns = {"__name__": "notebook"}
+    exec(compile(fuente, str(path), "exec"), ns)
+    return ns
+
+
+NB = cargar_notebook()  # al importar, para que pytest también lo agarre
+
+
+def test_catalogo():
+    """load_catalog normaliza los headers del POS y castea precio/existencia."""
+    CATALOG = NB["CATALOG"]
+    assert len(CATALOG) == 8, len(CATALOG)
+
+    pintura = CATALOG[0]
+    assert pintura["sku"] == "PT-2001"
+    assert isinstance(pintura["price"], float) and pintura["price"] == 28.50
+    assert isinstance(pintura["stock"], int) and pintura["stock"] == 34
+
+
+def test_search_catalog():
+    """El scoring por keywords, que es todo el retrieval que hay."""
+    search_catalog = NB["search_catalog"]
+
+    # por nombre / uso
+    assert [r["sku"] for r in search_catalog("pintura impermeable")] == ["PT-2001", "PT-2002"]
+    # por categoría
+    assert len(search_catalog("tornillería")) == 2
+    # por marca
+    assert [r["sku"] for r in search_catalog("dewalt")] == ["TL-1042"]
+    # el score ordena: 2 términos le ganan a 1
+    assert search_catalog("tubo pvc")[0]["sku"] == "PL-4410"
+    # sin match no inventa nada
+    assert search_catalog("unicornio") == []
+    # respeta max_results
+    assert len(search_catalog("pintura", max_results=1)) == 1
+
+
+def test_orden_de_tools():
+    """chat() le pone cache_control al último tool: ese tiene que ser el custom,
+    no el server tool. Si alguien reordena TOOLS, truena aquí y no en producción."""
+    assert NB["TOOLS"][-1] is NB["search_catalog_schema"]
+
+
+def test_show_product_card():
+    """La función solo empaqueta — nada que inventar, nada que validar."""
+    show_product_card = NB["show_product_card"]
+
+    tarjeta = show_product_card("Ideal para exteriores", precio=28.5)
+    assert tarjeta["texto"] == "Ideal para exteriores"
+    assert tarjeta["precio"] == 28.5
+    assert tarjeta["imagen"] is None and tarjeta["ubicacion"] is None
+
+    schema = NB["show_product_card_schema"]
+    assert schema["input_schema"]["required"] == ["texto"]
+
+
+def _con_chat_falso(guion, fn):
+    """Corre `fn(vistos)` con el `chat` del notebook reemplazado por el guion.
+
+    `vistos` acumula el largo del historial en cada llamada, que es como se
+    comprueba que el loop reenvía la conversación y no la reinicia.
+    """
+    vistos = []
+    real = NB["chat"]
+    NB["chat"] = lambda messages, **kw: (vistos.append(len(messages)), guion.pop(0))[1]
+    try:
+        return fn(vistos)
+    finally:
+        NB["chat"] = real
+
+
+def test_loop_despacha_el_tool():
+    """tool_use -> corre search_catalog -> manda tool_result -> vuelve a llamar."""
+    guion = [
+        SimpleNamespace(stop_reason="tool_use", content=[
+            SimpleNamespace(type="tool_use", id="t1", name="search_catalog",
+                            input={"query": "pintura impermeable"})]),
+        SimpleNamespace(stop_reason="end_turn", content=[
+            SimpleNamespace(type="text", text="Pasillo de pintura.")]),
+    ]
+
+    def correr(vistos):
+        messages = []
+        NB["add_user_message"](messages, "¿tienen pintura impermeable?")
+        assert NB["run_conversation"](messages) == "Pasillo de pintura."
+        return messages, vistos
+
+    messages, vistos = _con_chat_falso(guion, correr)
+
+    # user, assistant(tool_use), user(tool_result), assistant(texto)
+    assert len(messages) == 4, len(messages)
+    resultado = messages[2]["content"][0]
+    assert resultado["type"] == "tool_result" and resultado["tool_use_id"] == "t1"
+    assert not resultado["is_error"]
+    assert "PT-2001" in resultado["content"]  # el catálogo real entró al tool_result
+    assert vistos == [1, 3]  # el historial creció entre llamadas
+
+
+def test_loop_retoma_pause_turn():
+    """El server tool pausó a media investigación: se reenvía el historial tal cual,
+    SIN meter turno de usuario. Un 'continúa' arrancaría de cero y tiraría el trabajo."""
+    guion = [
+        SimpleNamespace(stop_reason="pause_turn", content=[
+            SimpleNamespace(type="text", text="")]),
+        SimpleNamespace(stop_reason="end_turn", content=[
+            SimpleNamespace(type="text", text="Taquete de expansión, pasillo 7.")]),
+    ]
+
+    def correr(vistos):
+        messages = []
+        NB["add_user_message"](messages, "¿cómo cuelgo 20 kg en concreto?")
+        assert NB["run_conversation"](messages) == "Taquete de expansión, pasillo 7."
+        return messages, vistos
+
+    messages, vistos = _con_chat_falso(guion, correr)
+
+    assert [m["role"] for m in messages] == ["user", "assistant", "assistant"]
+    assert vistos == [1, 2]  # la 2a llamada llevó el turno pausado, no uno nuevo
+
+
+def test_loop_no_se_cuelga_sin_end_turn():
+    """max_tokens / refusal / stop_sequence terminan igual que end_turn.
+    Cortar por == 'end_turn' dejaría el loop girando hasta agotar max_turns."""
+    guion = [
+        SimpleNamespace(stop_reason="max_tokens", content=[
+            SimpleNamespace(type="text", text="El taquete que necesitas es de")]),
+    ]
+
+    def correr(vistos):
+        messages = []
+        NB["add_user_message"](messages, "¿qué taquete uso?")
+        return NB["run_conversation"](messages), vistos
+
+    texto, vistos = _con_chat_falso(guion, correr)
+
+    assert texto == "El taquete que necesitas es de"
+    assert vistos == [1]  # una sola llamada: salió de inmediato
+
+
+def test_loop_devuelve_el_error_del_tool():
+    """Un tool que truena regresa is_error a Claude en vez de levantar la excepción:
+    puede reintentar con otra query en vez de tronarle la conversación al cliente."""
+    guion = [
+        SimpleNamespace(stop_reason="tool_use", content=[
+            SimpleNamespace(type="tool_use", id="t1", name="tool_que_no_existe",
+                            input={"query": "lo que sea"})]),
+        SimpleNamespace(stop_reason="end_turn", content=[
+            SimpleNamespace(type="text", text="Perdón, no encontré eso.")]),
+    ]
+
+    def correr(vistos):
+        messages = []
+        NB["add_user_message"](messages, "algo")
+        assert NB["run_conversation"](messages) == "Perdón, no encontré eso."
+        return messages, vistos
+
+    messages, _ = _con_chat_falso(guion, correr)
+
+    resultado = messages[2]["content"][0]
+    assert resultado["is_error"] is True
+    assert "Error" in resultado["content"]
+
+
+if __name__ == "__main__":
+    test_catalogo()
+    test_search_catalog()
+    test_orden_de_tools()
+    test_show_product_card()
+    test_loop_despacha_el_tool()
+    test_loop_retoma_pause_turn()
+    test_loop_no_se_cuelga_sin_end_turn()
+    test_loop_devuelve_el_error_del_tool()
+    print("todo OK")

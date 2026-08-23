@@ -1,0 +1,96 @@
+# Asistente de IA para ferreterías — altavision.ai/asistente
+
+Asistente de IA para tiendas físicas, activado por QR (sin hardware, sin instalación). El cliente escanea el código en tienda y accede a una web app donde puede preguntar por productos, recibir recomendaciones, comparar opciones y saber en qué parte de la tienda encontrarlos.
+
+**Vertical y mercado:** ferreterías, tanto en Estados Unidos como en México.
+
+## Tecnología / arquitectura
+
+- **Routing de modelos:** Claude Haiku 4.5 como modelo por default, para tool use estructurado y lookup de catálogo (consultas estándar). Cuando la consulta requiere razonamiento multi-restricción más complejo, se escala a Claude Sonnet 5.
+- **Prompt caching** sobre el system prompt (descripción del negocio, tono, definición de tools) para bajar costos — no sobre los resultados de catálogo, que son variables. El `system` está partido en dos bloques, cada uno con su propio `cache_control`: `SYSTEM_GENERIC` (rol, tono, tools, scope, format — idéntico para cualquier tienda futura) y `SYSTEM_STORE` (nombre, ubicación, idioma, mapa — chico, propio de cada tienda). Ver la sección "Prompt caching multi-tenant" más abajo para el porqué y la receta completa cuando exista una tienda #2. **Ojo: hoy no está cacheando nada en los turnos normales**, con o sin el split. El prefijo mínimo cacheable de Haiku 4.5 son 4096 tokens y `tools + system` va en ~1900, así que los `cache_control` son no-ops silenciosos (`cache_creation_input_tokens: 0`, sin error). Solo se activa cuando el contexto crece — por ejemplo con resultados de `web_search` dentro del loop interno del server tool. Se arregla con más contenido estable en el prefijo, o cambiando de modelo (Sonnet 5 son 1024, Opus 5 son 512).
+- **Búsqueda de catálogo:** tool custom que hace retrieval variable, en vez de meter todo el catálogo al contexto. Ver sección "Catálogo" abajo.
+- Costos reales se miden con el objeto `usage` de la API, en particular `cache_read_input_tokens`.
+- **Onboarding:** exportación de catálogo en CSV/Excel + carpeta de fotos. Para marcas conocidas, imágenes de sitios de fabricantes; para productos sin activos digitales, fotos tomadas durante el onboarding.
+- Stack de desarrollo: Python + Anthropic SDK, VS Code con extensión de Jupyter.
+
+## Catálogo
+
+Dos funciones que se confunden fácil. **`load_catalog` NO es un tool** — Claude no la puede llamar, no está en ningún schema, ni sabe que existe. Es una helper que corre una sola vez por sesión. **`search_catalog` sí es el tool**, y es el único que se le expone al modelo.
+
+### `load_catalog(path)` — helper, corre una vez
+
+Lee el CSV del POS y lo normaliza a un esquema interno fijo:
+`sku, name, description, category, brand, price, stock, image`.
+
+El problema real que resuelve: **cada POS exporta headers distintos** (`Código` vs `SKU` vs `Clave`, `Existencia` vs `Qty` vs `Cantidad`, en inglés y en español según si la tienda es de US o de México). La tabla `HEADER_ALIASES` mapea cada variante conocida al campo canónico, sin distinguir mayúsculas ni espacios. Columnas que no reconoce las ignora; columnas que faltan las avisa por `print` en vez de tronar.
+
+Onboarding de una tienda nueva = correrla, leer los warnings, y si aparece un header nuevo, agregar **una línea** a `HEADER_ALIASES`. No es un detector genérico de esquemas y no debe volverse uno.
+
+Deja el resultado en `CATALOG` (lista de dicts en memoria). `price` sale como `float`, `stock` como `int`; si el export viene sucio conserva el string crudo en vez de fallar.
+
+### `search_catalog(query, max_results=5)` — el tool
+
+Lee `CATALOG` **desde memoria, nunca el disco**. Esa es la razón de tener las dos funciones separadas: si estuvieran juntas, cada pregunta de cada cliente re-abriría y re-parsearía el CSV completo.
+
+Hace scoring por keywords sobre `name`, `description`, `category` y `brand` — el score es cuántos términos de la query aparecen — ordena descendente y regresa los primeros `max_results`. Eso es el "retrieval variable": regresa un subconjunto chico, no el catálogo entero.
+
+Sin fuzzy matching ni embeddings a propósito. Un catálogo de ferretería se busca por keywords, no por semántica profunda. Si las búsquedas reales empiezan a fallar por typos, el upgrade es `difflib.get_close_matches` (stdlib) antes que cualquier dependencia nueva.
+
+### La división que importa en el prompt
+
+El modelo **sí debe usar su general knowledge** (o web search) para razonar *qué* necesita el cliente: cómo se arregla una llave que gotea, qué material aguanta la intemperie, qué medida de tornillo va. Eso se espera de él.
+
+Lo que **no puede inventar son los productos**: SKUs, precios y existencias salen únicamente de lo que regresó `search_catalog`, nunca de lo que "normalmente" tiene una ferretería. Lista vacía significa que esta tienda no lo tiene — lo dice y ofrece la alternativa más cercana.
+
+El schema usa `strict: true`, lo cual obliga a `additionalProperties: false` en el `input_schema`.
+
+## `web_search` — server tool
+
+La otra mitad de esa división, ahora explícita. Es un **server tool** de Anthropic: se declara y ya. Lo ejecuta el servidor, no hay función local que escribir ni bloque `tool_use` que despachar — sus bloques son `server_tool_use` y `web_search_tool_result`, y llegan ya resueltos dentro de la misma respuesta.
+
+Cubre el paso *anterior* al catálogo: cuando el cliente trae un problema y no un producto ("quiero colgar esto, ¿qué uso?"), averigua **qué** se necesita — qué anclaje aguanta ese peso, qué broca va en ese material, qué medida corresponde. Después `search_catalog` averigua si esta tienda lo tiene. Ese orden no se invierte.
+
+`allowed_domains` está acotado a fabricantes de fijaciones, herramienta y adhesivos, más sitios DIY — no es búsqueda abierta, y evita que el asistente termine mandando al cliente a otra tienda. `max_uses: 5` por conversación. Se cobra aparte (~$10 / 1000 búsquedas) más los tokens del contenido que regresa, así que el prompt dice explícitamente cuándo *no* buscar: el disparador es "de esto depende que no se caiga de la pared", no "tengo dudas".
+
+`web_search_schema` va **primero** en `TOOLS`. `chat()` le pone `cache_control` a `tools[-1]`, y ese debe ser el custom tool; `test_orden_de_tools` truena si alguien reordena la lista. El `type` va atado al modelo: `web_search_20250305` con Haiku 4.5, `web_search_20260209` de Sonnet 4.6 / Opus 4.6 en adelante — hay que revisarlo cuando entre el routing.
+
+Dos detalles del server tool que el loop ya contempla: sus bloques nunca son `tool_use`, así que el filtro por `block.type == "tool_use"` los ignora solo; y `stop_reason` puede venir como `"pause_turn"` — el servidor pausa el turno al llegar a su límite interno de iteraciones y se retoma reenviando los mensajes tal cual, sin agregar turno de usuario.
+
+## El loop — `run_conversation` y `responder`
+
+Cierra el ciclo: ejecuta los tools que Claude pide y vuelve a llamar a la API hasta que hay respuesta final. Dos versiones de la misma lógica, a propósito — la de web app se copia a un módulo del backend y no debe arrastrar el REPL.
+
+- **`run_conversation(messages, max_turns=10)`** — versión notebook. Muta `messages` (historial en vivo) y regresa el texto final. `repl()` la envuelve con `input()` para probar en Jupyter.
+- **`responder(historial, texto_usuario)`** — versión web app. Sin estado global: regresa `(respuesta, historial_nuevo)` en JSON puro (`model_dump(mode="json")`, porque los objetos Pydantic del SDK no entran a Redis ni a una cookie) y atrapa `APIError` para no devolverle un 500 al cliente. El historial vive en el store del servidor, nunca en el navegador.
+
+Sigue llamando tools mientras `stop_reason == "tool_use"`, y solo entonces: encadena `web_search` → `search_catalog` → `search_catalog` sin límite fijo. `max_turns` cuenta idas y vueltas, no tools. Los `tool_use` paralelos de un mismo mensaje se responden con todos los `tool_result` en **un solo** mensaje de usuario — partirlos le enseña al modelo a dejar de llamar en paralelo.
+
+El corte es `!= "tool_use"`, no `== "end_turn"`, para que `max_tokens` o `refusal` no cuelguen el loop hasta agotar `max_turns`. Un tool que truena regresa `is_error: true` a Claude en vez de levantar la excepción: puede reintentar con otra query en vez de tronarle la conversación al cliente.
+
+Nota: al retomar un `pause_turn` quedan dos mensajes `assistant` seguidos en el historial. Es válido — la API combina turnos consecutivos del mismo rol (verificado con `count_tokens`).
+
+## `tests.py`
+
+Todos los checks, fuera del notebook para no estorbar. `python tests.py` desde `hardware/`. No gasta un token: el catálogo se prueba contra el CSV real y el loop contra un `chat` falso, así que corre sin llave y sin internet.
+
+El notebook no es importable, así que `cargar_notebook()` ejecuta sus celdas de código en un namespace y los checks verifican sobre eso. Efecto secundario útil: si una celda truena, los checks truenan.
+
+Cubre el catálogo (`load_catalog`, scoring de `search_catalog`, orden de `TOOLS`) y las cuatro salidas del loop: despacho normal de tool, retomar `pause_turn` sin meter turno de usuario, cortar en un `stop_reason` que no es `end_turn`, y devolverle el error del tool a Claude como `is_error`.
+
+## Saludo inicial (prefill)
+
+`GREETING` en `server.py` es el texto con el que arranca cada sesión — no se genera con una llamada a Claude, se mete directo como turno `assistant` al principio del `historial` la primera vez que `chat_endpoint` ve un `session_id` nuevo. Eso es un prefill: Claude ve ese turno como si ya lo hubiera dicho, y sigue la conversación desde ahí en el primer `/chat` real.
+
+`web/index.html` pinta ese mismo texto al cargar la página, hardcodeado en el JS. Los dos textos (`server.py` y `index.html`) tienen que decir lo mismo — mismo patrón que `store_name`/`store_map`, que ya están duplicados entre `main.ipynb` y `server.py` sin mecanismo compartido. Si cambia el saludo, cambia en los dos archivos.
+
+## Prompt caching multi-tenant
+
+Dudas frecuentes al pensar en más de una tienda bajo un solo backend (hoy solo hay una, ver `store_name` arriba):
+
+**¿Se pueden tener varios caches, uno por tienda?** Sí, automático, sin configurar nada. El cache no tiene noción de "tenant" — la clave es el hash de los bytes exactos del prefijo (`tools` → `system` → `messages`) en cada request. Cada `system` distinto genera su propio linaje de cache, independiente de los demás.
+
+**¿Cómo se le dice idioma/nombre de tienda sin romper el cache?** `SYSTEM_GENERIC` + `SYSTEM_STORE` (arriba) ya están separados para esto: el genérico es idéntico para toda tienda futura, el de perfil es chico y propio de cada una. El día que haya tienda #2 bajo un backend multi-tenant real, su primer request solo paga cache-write del `SYSTEM_STORE` (chico) — el `SYSTEM_GENERIC` ya lo escribió la tienda #1 y se lee. Esto asume que `store_name`/`store_map`/etc. se resuelven una sola vez por tienda (hoy: al importar el módulo) y no se recalculan en cada request — si en algún momento se vuelven dinámicos por request, hay que seguir garantizando bytes idénticos entre requests de la misma tienda, o cada llamada paga escritura y nunca lee.
+
+**¿Alcanza hoy para que el caching haga algo?** No. `system + tools` de esta tienda son ~1900 tokens, por debajo del piso de 4096 de Haiku 4.5 (ver arriba) — el split en dos bloques no baja ese piso, se mide sobre el prefijo acumulado hasta cada breakpoint. No hay parche sin inflar el prompt artificialmente. Se resuelve solo cuando el contenido estable crezca con el producto, o si se mueve el modelo por default a Sonnet 5 (piso 1024, ya superado hoy).
+
+**Multi-tenant real (store_id, un solo backend, N tiendas)** es más que caching — implica servir catálogo/system distintos por request, no solo partir el `system`. Ese refactor (pasar `system`/`TOOLS`/`catalog` como argumento en vez de global, ver comentario al final de la celda del loop web en `main.ipynb`) queda para cuando exista una tienda #2 real: hoy no hay un segundo catálogo contra el cual validar la forma (¿store_id por path? ¿header?), y `server.py` no tiene tests que lo cubran. Cuando llegue, un solo backend en un solo Railway (no uno por tienda) es la opción simple de operar.
