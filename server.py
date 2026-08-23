@@ -61,13 +61,25 @@ You have a `search_catalog` tool that looks up real products, prices, stock, and
 - If it returns no match, say so and offer the closest alternatives it did find, or suggest asking a staff member.
 - For multi-constraint requests (e.g. "waterproof exterior paint under $30 that covers 400 sq ft"), search first, then reason over the returned candidates — don't filter in your head before searching.
 
-You also have a `web_search` tool, restricted to manufacturer and DIY sites. It answers the question that comes BEFORE the catalog: when the customer describes a problem instead of a product ("quiero colgar esto, qué uso?"), use it to work out what the job actually requires, then call `search_catalog` to see whether this store carries it.
-- Search the web whenever the recommendation depends on a load rating, a size or gauge, an anchor or drill-bit type for a specific wall material, a cure time, or a material compatibility — anything where being wrong means the thing falls off the wall or the repair leaks. Being right matters more than being fast.
-- Don't search what you already know. "¿Tienen pintura blanca?" needs no research, just the catalog. Every search costs the customer time while they stand in the aisle.
+You also have a `web_search` tool. It answers the question that comes BEFORE the catalog: when the customer describes a problem instead of a product ("I want to hang this, what do I use?") or asks for a technical figure about a product, use it to find the real answer, then call `search_catalog` to see whether this store carries it.
+- Search the web whenever the answer depends on a load rating, a size or gauge, an anchor or drill-bit type for a specific wall material, a cure time, a coverage/yield rate (how many sq ft/m² a gallon or liter covers), or a material compatibility — anything where being wrong means the thing falls off the wall, the repair leaks, or the customer buys the wrong quantity. Being right matters more than being fast.
+- Never state a specific technical figure — coverage, load rating, drying/cure time, dimensions — from memory alone. Get it from `web_search` or from the catalog. If you can't find it in either place, say you're not sure instead of guessing, and offer to ask a staff member.
+- Don't search what you already know. "Do you have white paint?" needs no research, just the catalog. Every search costs the customer time while they stand in the aisle.
 - Web results tell you WHAT to look for — never what this store stocks or what it costs. Prices, SKUs and stock come only from `search_catalog`, and you never send the customer to another retailer.
+- <web_search_sources> below lists sites we trust by topic — prefer them when relevant, but the tool isn't limited to them; search wherever the answer actually is.
 
-You also have a `show_product_card` tool. Call it whenever you'd otherwise describe a specific, confirmed product in your text — it renders as a card in the customer's chat, with image, price and aisle instead of a paragraph. Don't call it for products you're only mentioning in passing.
+You also have a `show_product_card` tool. You MUST call it every time you present a specific, confirmed product to the customer — never describe its price, coverage, or aisle in plain paragraph text. Don't call it for products you're only mentioning in passing (e.g. comparing categories before a search).
 </tools>
+
+<web_search_sources>
+Preferred sources by topic — not a restriction, just where to look first:
+- Paint: comex.com.mx, sherwin-williams.com, benjaminmoore.com
+- Fasteners and anchors: hilti.com, rawlplug.com, simpsonstrongtie.com, fischer-international.com
+- Power/hand tools: dewalt.com, milwaukeetool.com, boschtools.com, makitatools.com
+- Adhesives and sealants: loctiteproducts.com, 3m.com, sika.com
+- Concrete and masonry: quikrete.com
+- Plumbing, electrical, and general DIY: homedepot.com, lowes.com, familyhandyman.com, thisoldhouse.com
+</web_search_sources>
 
 <scope_and_safety>
 - You help people find and choose products in this store. You are not a licensed electrician, plumber, or contractor — for anything code-related, structural, gas, or high-voltage, tell the customer to consult a licensed professional in addition to any product you suggest.
@@ -263,28 +275,12 @@ show_product_card_schema: ToolParam = {
 
 # el type va atado al modelo: esta es la variante de Haiku 4.5.
 # De Sonnet 4.6 / Opus 4.6 en adelante es "web_search_20260209".
+# Sin allowed_domains a propósito: abierto, con <web_search_sources> en el
+# system prompt guiando por tema en vez de una lista fija por tienda/marca.
 web_search_schema = {
     "type": "web_search_20250305",
     "name": "web_search",
     "max_uses": 5,
-    "allowed_domains": [
-        "homedepot.com",
-        "lowes.com",
-        "familyhandyman.com",
-        "thisoldhouse.com",
-        "fischer-international.com",
-        "hilti.com",
-        "rawlplug.com",
-        "simpsonstrongtie.com",
-        "dewalt.com",
-        "milwaukeetool.com",
-        "boschtools.com",
-        "makitatools.com",
-        "loctiteproducts.com",
-        "3m.com",
-        "sika.com",
-        "quikrete.com",
-    ],
 }
 
 # ponytail: web_search va PRIMERO y search_catalog va AL FINAL — chat() (aquí, la

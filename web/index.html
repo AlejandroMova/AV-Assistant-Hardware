@@ -36,6 +36,7 @@
 
   #messages {
     flex: 1;
+    min-height: 0; /* ponytail: sin esto el flex item no se encoge y el overflow no dispara scroll, empuja/comprime el contenido en vez */
     overflow-y: auto;
     padding: 24px 16px 8px;
     display: flex;
