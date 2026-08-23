@@ -14,6 +14,30 @@
     --muted: #8a8a90;
     --border: #e4e4e7;
     --accent: #18181b;
+    /* ponytail: valores default neutros — BRAND en el <script> los pisa en runtime, es lo único que cambia por cliente */
+    --navbar-bg: #18181b;
+    --navbar-text: #ffffff;
+  }
+
+  #navbar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    background: var(--navbar-bg);
+    color: var(--navbar-text);
+  }
+
+  #navbar img {
+    height: 32px;
+    width: auto;
+    display: block;
+  }
+
+  #navbar span {
+    font-weight: 600;
+    font-size: 15px;
   }
 
   * { box-sizing: border-box; }
@@ -176,6 +200,7 @@
 </head>
 <body>
   <div id="app">
+    <div id="navbar"></div>
     <div id="messages"></div>
     <form id="form">
       <textarea id="input" rows="1" placeholder="Escribe tu mensaje..."></textarea>
@@ -185,6 +210,38 @@
 
 <script>
   const API_URL = "http://localhost:8000"; // apuntar al backend de Railway al deployar
+
+  // ponytail: único bloque que cambia por tienda — logo, nombre y colores.
+  // No hay mecanismo de theming aparte a propósito: editar estos 4 valores
+  // y todo (navbar, botón enviar, burbuja de usuario, foco del input) se actualiza solo.
+  const BRAND = {
+    name: "Ferretería y Materiales Chiconcuac",
+    logo: "", // URL o ruta al logo del cliente (vacío = solo texto en el navbar)
+    accent: "#e21f26", // color principal del cliente (rojo del logo)
+    navbarBg: "#1c2a56", // fondo del navbar (azul del logo)
+    navbarText: "#ffffff",
+  };
+
+  function applyBrand(brand) {
+    document.documentElement.style.setProperty("--accent", brand.accent);
+    document.documentElement.style.setProperty("--bg-user", brand.accent);
+    document.documentElement.style.setProperty("--navbar-bg", brand.navbarBg);
+    document.documentElement.style.setProperty("--navbar-text", brand.navbarText);
+
+    const navbarEl = document.getElementById("navbar");
+    navbarEl.innerHTML = "";
+    if (brand.logo) {
+      const img = document.createElement("img");
+      img.src = brand.logo;
+      img.alt = brand.name;
+      navbarEl.appendChild(img);
+    }
+    const nameEl = document.createElement("span");
+    nameEl.textContent = brand.name;
+    navbarEl.appendChild(nameEl);
+  }
+
+  applyBrand(BRAND);
 
   const messagesEl = document.getElementById("messages");
   const formEl = document.getElementById("form");
@@ -292,9 +349,9 @@
     }
   }
 
-  // ponytail: mismo texto que GREETING en server.py — deben decir lo mismo,
-  // como store_name ya está duplicado sin mecanismo compartido entre archivos.
-  addMessage("assistant", "¡Hola! Soy el asistente de ACE Hardware Roma Norte. ¿En qué puedo ayudarte hoy?");
+  // ponytail: mismo patrón que GREETING en server.py — debe decir lo mismo (ahí
+  // usa store_name, aquí BRAND.name). Si cambia el saludo, cambia en los dos archivos.
+  addMessage("assistant", `¡Hola! Soy el asistente de ${BRAND.name}. ¿En qué puedo ayudarte hoy?`);
 
   formEl.addEventListener("submit", (e) => {
     e.preventDefault();

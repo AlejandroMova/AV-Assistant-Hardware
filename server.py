@@ -18,8 +18,8 @@ client = Anthropic()
 model = "claude-haiku-4-5"
 
 # --- Config de tienda — una de estas por tenant, se llena en onboarding ---
-store_name = "ACE Hardware Roma Norte"
-store_location = "Ciudad de México, México"
+store_name = "Ferretería y Materiales Chiconcuac"
+store_location = "Chiconcuac, Estado de México, México"
 language_to_speak = "Spanish (México)"
 
 store_map = """
