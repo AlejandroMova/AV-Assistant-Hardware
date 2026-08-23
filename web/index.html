@@ -45,6 +45,7 @@
   }
 
   .msg {
+    flex-shrink: 0; /* ponytail: sin esto el flex item se apachurra antes de que #messages scrollee */
     max-width: 80%;
     padding: 10px 14px;
     border-radius: 16px;
@@ -129,6 +130,7 @@
   }
 
   .card {
+    flex-shrink: 0;
     align-self: flex-start;
     max-width: 80%;
     border: 1px solid var(--border);
