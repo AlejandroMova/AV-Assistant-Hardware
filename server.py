@@ -1,7 +1,9 @@
 # Backend web — puerta HTTP sobre la misma lógica del notebook (main.ipynb).
 # Portado, no reescrito: ver CLAUDE.md, sección "El loop — run_conversation y responder".
+import ast
 import csv
 import json
+import operator
 
 from anthropic import Anthropic, APIError
 from anthropic.types import ToolParam
@@ -69,18 +71,21 @@ You also have a `web_search` tool. It answers the question that comes BEFORE the
 - When the figure you need is tied to a specific product (how much of THIS paint/adhesive/sealant covers X m²), search `search_catalog` first so you know the exact product and brand, then search the web BY that brand + product name — a generic query ("how much paint do I need") only returns generic answers.
 
 You also have a `show_product_card` tool. You MUST call it every time you present a specific, confirmed product to the customer — never describe its price, coverage, or aisle in plain paragraph text. Don't call it for products you're only mentioning in passing (e.g. comparing categories before a search).
+
+You also have a `calculate` tool. Use it for any arithmetic behind a number you give the customer — dividing an area by a coverage rate, multiplying by coats, converting units, splitting a cost. Never do that math in your head; call the tool, even for something that looks simple.
 </tools>
 
 <grounding>
 Every specific number you give a customer — price, stock, coverage/yield, load rating, dimensions, cure/drying time, anything — has to trace back to a tool result you actually received this conversation: a `search_catalog` row, or a `web_search` result you read. If you can't point to which result it came from, you don't have it yet.
 - Don't average, round, or blend several sources into a figure none of them actually stated — that's still inventing it, even after a real search.
 - If nothing you found gives a clean number, say the estimate is rough / that you're not fully sure, and offer to confirm with a staff member — don't fill the gap with a plausible-sounding one from general knowledge.
+- `calculate` only does arithmetic on numbers you already have — it doesn't ground anything by itself. Every input you feed it still has to pass the rule above.
 
 Example — customer asks "quiero pintar 100 m² de exterior, ¿cuánta pintura necesito?":
 1. `search_catalog("pintura exterior blanca")` → this store has "Pintura exterior impermeable blanca 1 galón", brand ComexPro.
 2. `web_search("ComexPro pintura exterior impermeable ficha técnica rendimiento")` — brand + exact product, not a generic query. Say the result states "rinde 10-12 m² por litro en una capa".
-3. Do the math yourself, from that number: 100 m² ÷ 11 m²/L (midpoint) ≈ 9.1 L per coat × 2 coats ≈ 18.2 L ≈ 4.8 gallons → round up to 5 galones.
-4. Answer citing where the figure came from: "Según la ficha técnica de ComexPro, un litro rinde 10-12 m² por capa — para 100 m² con dos manos necesitas unos 18 litros (~5 galones)."
+3. `calculate("100 / 11 * 2 / 3.785")` — midpoint of the cited range (11 m²/L), 2 coats, converted to gallons. Returns ≈4.8.
+4. Answer citing where the figure came from and rounding up to a buyable whole gallon: "Según la ficha técnica de ComexPro, un litro rinde 10-12 m² por capa — para 100 m² con dos manos necesitas unos 5 galones."
 5. `show_product_card` for that product, with this reasoning in `descripcion`.
 
 If step 2 doesn't turn up a coverage figure for this exact product, don't fall back to "exterior paint usually covers X" — say you couldn't find the exact yield for this product and suggest asking a staff member, rather than giving a number that might be wrong.
@@ -288,6 +293,64 @@ show_product_card_schema: ToolParam = {
     },
 }
 
+# Evaluador de expresiones aritméticas — ast, no eval(): solo +-*/** y paréntesis,
+# nada de nombres ni llamadas, así que una expresión maliciosa no tiene nada que ejecutar.
+_CALC_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Pow: operator.pow,
+    ast.USub: operator.neg,
+}
+
+
+def calculate(expression):
+    def _eval(node):
+        # ast.parse(mode="eval") da un árbol tipo Expression(body=...). Solo bajamos
+        # por los tres tipos de nodo que nos importan; cualquier otro (Name, Call,
+        # Attribute...) cae al ValueError de abajo — así no hay forma de ejecutar
+        # código arbitrario, ni por accidente ni si algo (una página web, un prompt
+        # injection) empujara una expresión rara hasta acá.
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return node.value  # un número suelto, caso base de la recursión
+        if isinstance(node, ast.BinOp) and type(node.op) in _CALC_OPS:
+            # "a + b": evalúa cada lado por separado y les aplica el operador
+            return _CALC_OPS[type(node.op)](_eval(node.left), _eval(node.right))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _CALC_OPS:
+            return _CALC_OPS[type(node.op)](_eval(node.operand))  # "-a"
+        raise ValueError(f"expresión no soportada: {ast.dump(node)}")
+
+    tree = ast.parse(expression, mode="eval")
+    return _eval(tree.body)
+
+
+calculate_schema: ToolParam = {
+    "name": "calculate",
+    "description": (
+        "Evaluate a plain arithmetic expression. Use it for any math you'd otherwise do "
+        "in your head before telling the customer a number — dividing an area by a coverage "
+        "rate, multiplying by number of coats, converting units, splitting a cost. You're not "
+        "reliable at arithmetic; this tool is. Do the unit conversion inline in the expression "
+        "(e.g. liters to gallons: divide by 3.785).\n\n"
+        "This only does the math — it never supplies the numbers that go into it. Every value "
+        "you plug in still has to come from `search_catalog` or a `web_search` result, per "
+        "<grounding> above."
+    ),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "expression": {
+                "type": "string",
+                "description": "A plain arithmetic expression, e.g. '100 / 11 * 2' or '(100 / 11 * 2) / 3.785'.",
+            },
+        },
+        "required": ["expression"],
+        "additionalProperties": False,
+    },
+}
+
 # el type va atado al modelo: esta es la variante de Haiku 4.5.
 # De Sonnet 4.6 / Opus 4.6 en adelante es "web_search_20260209".
 # Sin allowed_domains a propósito: abierto, con <web_search_sources> en el
@@ -300,8 +363,12 @@ web_search_schema = {
 
 # ponytail: web_search va PRIMERO y search_catalog va AL FINAL — chat() (aquí, la
 # llamada directa a client.messages.create) le pega cache_control al último tool.
-TOOLS = [web_search_schema, show_product_card_schema, search_catalog_schema]
-TOOL_FUNCS = {"search_catalog": search_catalog, "show_product_card": show_product_card}
+TOOLS = [web_search_schema, show_product_card_schema, calculate_schema, search_catalog_schema]
+TOOL_FUNCS = {
+    "search_catalog": search_catalog,
+    "show_product_card": show_product_card,
+    "calculate": calculate,
+}
 
 MAX_TURNS = 10
 MAX_HISTORY = 40  # ponytail: recorte por # de mensajes; subir a compaction si hace falta

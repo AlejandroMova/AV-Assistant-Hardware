@@ -81,6 +81,25 @@ def test_show_product_card():
     assert schema["input_schema"]["required"] == ["texto"]
 
 
+def test_calculate():
+    """El evaluador soporta la aritmética de una cotización real y rechaza cualquier
+    cosa que no sea +-*/**: nombres, llamadas, atributos. No es un sandbox de Python,
+    es una calculadora — si no es un operador aritmético, no debe correr."""
+    calculate = NB["calculate"]
+
+    assert calculate("2 + 2") == 4
+    assert calculate("100 / 11 * 2 / 3.785") == 100 / 11 * 2 / 3.785
+    assert calculate("-5 + 2") == -3
+    assert calculate("2 ** 3") == 8
+
+    for peligrosa in ["__import__('os').system('ls')", "open('/etc/passwd')", "x", "[1,2,3]"]:
+        try:
+            calculate(peligrosa)
+            assert False, f"debió rechazar: {peligrosa}"
+        except (ValueError, SyntaxError):
+            pass
+
+
 def _con_chat_falso(guion, fn):
     """Corre `fn(vistos)` con el `chat` del notebook reemplazado por el guion.
 
@@ -193,6 +212,7 @@ if __name__ == "__main__":
     test_search_catalog()
     test_orden_de_tools()
     test_show_product_card()
+    test_calculate()
     test_loop_despacha_el_tool()
     test_loop_retoma_pause_turn()
     test_loop_no_se_cuelga_sin_end_turn()

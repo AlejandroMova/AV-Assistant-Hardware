@@ -58,6 +58,14 @@ Sin `allowed_domains` a propósito — búsqueda abierta. Antes estaba acotada a
 
 Dos detalles del server tool que el loop ya contempla: sus bloques nunca son `tool_use`, así que el filtro por `block.type == "tool_use"` los ignora solo; y `stop_reason` puede venir como `"pause_turn"` — el servidor pausa el turno al llegar a su límite interno de iteraciones y se retoma reenviando los mensajes tal cual, sin agregar turno de usuario.
 
+## `calculate` — tool local
+
+Ataca un problema distinto al de `<grounding>`: aunque el número de entrada sea real (viene de `search_catalog` o de un `web_search` citado), la aritmética sobre ese número la seguía haciendo el modelo "de cabeza" — dividir m² entre rendimiento, multiplicar por manos, convertir litros a galones — y ahí también se cuelan errores. `calculate` no arregla que la fuente esté mal; arregla que la cuenta sobre una fuente buena esté mal.
+
+Evalúa la expresión con `ast.parse(mode="eval")` y una recursión a mano sobre tres tipos de nodo (`Constant`, `BinOp`, `UnaryOp`) — **no** `eval()`. Cualquier otro nodo (`Name`, `Call`, `Attribute`, ...) revienta con `ValueError` antes de tocar nada, así que no hay superficie de código arbitrario ni aunque el string llegue manipulado (p. ej. por una página que `web_search` trajo con un intento de inyección). `test_calculate` en `tests.py` prueba tanto la aritmética como que rechace `__import__(...)`, `open(...)`, nombres sueltos y listas.
+
+Va en `TOOLS` entre `show_product_card_schema` y `search_catalog_schema` — el orden no importa para la lógica, solo que `search_catalog_schema` se quede al final (ver nota de `cache_control` arriba). El ejemplo en `<grounding>` de `SYSTEM_GENERIC` ya modela el flujo completo: `search_catalog` → `web_search` (producto específico) → `calculate` sobre el número citado → respuesta citando la fuente.
+
 ## El loop — `run_conversation` y `responder`
 
 Cierra el ciclo: ejecuta los tools que Claude pide y vuelve a llamar a la API hasta que hay respuesta final. Dos versiones de la misma lógica, a propósito — la de web app se copia a un módulo del backend y no debe arrastrar el REPL.
@@ -84,6 +92,14 @@ Cubre el catálogo (`load_catalog`, scoring de `search_catalog`, orden de `TOOLS
 `GREETING` en `server.py` es el texto con el que arranca cada sesión — no se genera con una llamada a Claude, se mete directo como turno `assistant` al principio del `historial` la primera vez que `chat_endpoint` ve un `session_id` nuevo. Eso es un prefill: Claude ve ese turno como si ya lo hubiera dicho, y sigue la conversación desde ahí en el primer `/chat` real.
 
 `web/index.html` pinta ese mismo texto al cargar la página, hardcodeado en el JS. Los dos textos (`server.py` y `index.html`) tienen que decir lo mismo — mismo patrón que `store_name`/`store_map`, que ya están duplicados entre `main.ipynb` y `server.py` sin mecanismo compartido. Si cambia el saludo, cambia en los dos archivos.
+
+## `server.py` es una copia de `main.ipynb`, no un import
+
+No hay mecanismo compartido: `server.py` repite a mano el "cerebro" del agente que se prototipa en `main.ipynb` — `SYSTEM_GENERIC`, `SYSTEM_STORE`, `GREETING`, `TOOLS`/schemas, `HEADER_ALIASES`, `load_catalog`, `search_catalog`, y el loop (`run_conversation` en el notebook ↔ `responder` en `server.py`). Es a propósito (ver "El loop" arriba: la web app no debe arrastrar el REPL), pero implica que **cualquier cambio a la lógica del agente hecho en uno de los dos archivos se replica a mano en el otro** en el mismo cambio — no queda como pendiente. Aplica a: system prompts, tools y sus schemas, `HEADER_ALIASES`, scoring de `search_catalog`, el texto de `GREETING`, `store_name`/`store_map`, y la forma del loop (qué corta, qué reintenta, orden de tools).
+
+No aplica a lo que es de plataforma y no de agente: FastAPI/Pydantic (`ChatRequest`, `ChatResponse`, `chat_endpoint`) y el manejo de `historial`/Redis/sesión en `server.py` no tienen equivalente en el notebook y no hace falta que lo tengan.
+
+Antes de dar por cerrado un cambio a lo de arriba, correr `python tests.py` — cubre justo esto vía `cargar_notebook()` (ver sección `tests.py`), así que un desfase real entre notebook y `server.py` debería tronar ahí.
 
 ## Prompt caching multi-tenant
 
