@@ -122,3 +122,51 @@ Dudas frecuentes al pensar en más de una tienda bajo un solo backend (hoy solo 
 **¿Alcanza hoy para que el caching haga algo?** No. `system + tools` de esta tienda son ~1900 tokens, por debajo del piso de 4096 de Haiku 4.5 (ver arriba) — el split en dos bloques no baja ese piso, se mide sobre el prefijo acumulado hasta cada breakpoint. No hay parche sin inflar el prompt artificialmente. Se resuelve solo cuando el contenido estable crezca con el producto, o si se mueve el modelo por default a Sonnet 5 (piso 1024, ya superado hoy).
 
 **Multi-tenant real (store_id, un solo backend, N tiendas)** es más que caching — implica servir catálogo/system distintos por request, no solo partir el `system`. Ese refactor (pasar `system`/`TOOLS`/`catalog` como argumento en vez de global, ver comentario al final de la celda del loop web en `main.ipynb`) queda para cuando exista una tienda #2 real: hoy no hay un segundo catálogo contra el cual validar la forma (¿store_id por path? ¿header?), y `server.py` no tiene tests que lo cubran. Cuando llegue, un solo backend en un solo Railway (no uno por tienda) es la opción simple de operar.
+
+
+## Tecnología Web
+
+Todo lo que se construya de dashboard/web app para clientes y superadmin (distinto del prototipo notebook/`server.py`, que es el cerebro del agente) tiene que estar pensado para ser deployed con Vercel/Railway/Auth0:
+
+- **Frontend** (dashboard, panel de admin/superadmin) → Vercel.
+- **Backend** (API, lo que hoy vive en `server.py`) → Railway.
+- **Auth** → Auth0.
+
+Si el código generado requiere configuración en alguna de estas plataformas, agregar al final de la respuesta los pasos de setup (ej. variables de entorno en Vercel, flujos en Auth0, etc).
+
+Stack tentativo, aún no decidido en definitiva: Next.js (TypeScript) para el frontend, Python/FastAPI para el backend — para poder reciclar directamente la lógica de `server.py` sin reescribirla en otro lenguaje. Actualizar esta línea si cambia.
+
+### Multi-tenant real (dashboard)
+
+La sección "Prompt caching multi-tenant" ya cubre el refactor pendiente en el agente (`store_id`, catálogo/system por request). El dashboard web tiene que construirse *ya* pensando en ese modelo: muchos clientes, cada cliente con varias tiendas, cada tienda con su propio catálogo (CSV, API, u otro medio a futuro). No construir nada que asuma una sola tienda por cliente o un solo catálogo global.
+
+### Niveles de configuración: superadmin y admin
+
+- **Superadmin** = altavision (nosotros).
+- **Admin** = el cliente (retailer) que administra su propio dashboard.
+
+Antes de construir cualquier configuración nueva, preguntarse a qué nivel pertenece. Si es ambiguo, preguntar para confirmar — si es obvio por el contexto (ej. "editar el catálogo de mi tienda" es claramente admin), no hace falta confirmar cada vez.
+
+### Planes y features
+
+Hay distintos tiers con distintas features habilitadas. Antes de construir una feature nueva del dashboard, preguntar en qué plan(es) debe estar disponible — no asumir que aplica a todos.
+
+### Reciclar antes de crear
+
+Antes de construir algo nuevo para el dashboard, revisar si la lógica ya existe en `server.py` / `main.ipynb` y exponerla vía API en vez de reimplementarla. Si una pieza aún no existe, planearla explícitamente antes de construirla.
+
+### Diseño visual
+
+El diseño (colores, logos, botones, tipografía) del dashboard debe seguir el de altavision-landing (`/home/alex/dev/AV/AV-Landing/av-landing/`) — esto es **solo referencia visual**, no una dependencia de build; si el repo se mueve o se clona en otra máquina esta ruta puede no existir. Fuera de lo visual, no hay restricción de cómo construir cada módulo.
+
+### Construcción por módulos
+
+El desarrollo del dashboard avanza módulo por módulo (ej. primero la interfaz para subir CSV, luego cambiar colores, etc). Cada módulo nuevo debe integrarse con lo ya construido — verificar que la app siga funcionando como un todo coherente, no como piezas sueltas.
+
+### Comandos de desarrollo
+
+_(completar cuando el repo del dashboard exista: cómo correr frontend/backend localmente, cómo correr tests/lint)_
+
+### Privacidad (LFPDPPP)
+
+Dado que se procesan datos de clientes por tienda, nunca guardar o loggear PII sin que exista un Aviso de Privacidad asociado a esa captura de datos. Si una feature nueva del dashboard involucra datos personales, señalarlo explícitamente antes de construir.
