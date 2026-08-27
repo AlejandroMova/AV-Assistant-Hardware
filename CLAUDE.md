@@ -4,6 +4,18 @@ Asistente de IA para tiendas físicas, activado por QR (sin hardware, sin instal
 
 **Vertical y mercado:** ferreterías, tanto en Estados Unidos como en México.
 
+## "From Home" — producto aparte (incluido en el plan Pro)
+
+Producto separado del asistente en tienda. En vez de un QR en el pasillo, el retailer recibe **un solo link con su marca** (`your-brand.altavision.ai`) que le da a sus clientes: así los atiende **desde casa, antes de que lleguen a la tienda**.
+
+- **Atención en casa, no en el mostrador:** el cliente resuelve su duda antes de salir.
+- **Un link con marca, sin QR:** nada que escanear ni imprimir.
+- **Llegan a la tienda que sí lo tiene:** el asistente los dirige a la sucursal con stock (mismo `search_catalog` / disponibilidad por tienda).
+- **Captura la demanda que no veías:** consultas que hoy nunca llegan al piso quedan registradas.
+- También puede mandar al cliente a checkout online si lo prefiere.
+
+Comparte el cerebro del agente; cambia el punto de entrada (link con branding del tenant en vez de QR de tienda) y que la respuesta ruteé a sucursal/online en lugar de a un pasillo.
+
 ## Tecnología / arquitectura
 
 - **Routing de modelos:** Claude Haiku 4.5 como modelo por default, para tool use estructurado y lookup de catálogo (consultas estándar). Cuando la consulta requiere razonamiento multi-restricción más complejo, se escala a Claude Sonnet 5.
@@ -162,16 +174,6 @@ El diseño (colores, logos, botones, tipografía) del dashboard debe seguir el d
 ### Construcción por módulos
 
 El desarrollo del dashboard avanza módulo por módulo (ej. primero la interfaz para subir CSV, luego cambiar colores, etc). Cada módulo nuevo debe integrarse con lo ya construido — verificar que la app siga funcionando como un todo coherente, no como piezas sueltas.
-
-**Plan maestro:** `~/.claude/plans/hola-claude-ay-dame-a-floofy-teacup.md` ("Dashboard altavision — plan de construcción"). Es el plan completo para pasar del backend single-tenant de hoy (`server.py` con `store_name`/`store_map`/`catalog.csv` hardcodeados, sesiones en memoria, sin auth ni DB) a un backend multi-tenant en Railway + dashboard Next.js en Vercel con dos niveles (admin = retailer, superadmin = altavision) y el chat del cliente servido por `store_id`. Define arquitectura, schema Postgres (6 tablas: `tenants`, `stores`, `users`, `catalog_items`, `events`), análisis de concurrencia, y 11 módulos con dependencias y campo "No construir":
-
-- **MC** — blindar el chat actual (async de punta a punta, lock por sesión, errores tipados, semáforo/timeout). Independiente, arregla bugs de la tienda ya en producción, va primero.
-- **M0** — fundación: Postgres + Auth0. Bloquea todo lo demás.
-- **M1** — superadmin mínimo (crear tenant/tienda/usuario).
-- **M2** — chat multi-tenant: extraer el cerebro a `agent.py`, globals `CATALOG`/`SYSTEM_STORE` pasan como argumento `store`, rutas públicas por `slug`, instrumentar tabla `events`. El refactor central y más riesgoso.
-- **M3** catálogo CSV · **M4** generador de QRs (por tienda) · **M5** branding (logo/color) · **M6** planes y gating · **M7** analítica (SQL sobre `events`, sin LLM) · **M8** soporte · **M9** superadmin completo.
-
-Decisiones ya tomadas: branding por tenant · plan lo cambia solo superadmin · analítica por agregados SQL · pagos como registro manual (sin Stripe). El plan pide actualizar este CLAUDE.md en M2 (la regla de espejo con `main.ipynb` pasa a aplicar a `agent.py`; completar "Comandos de desarrollo") y confirmar la tabla de features por plan antes de M6.
 
 ### Comandos de desarrollo
 
