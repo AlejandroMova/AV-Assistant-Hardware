@@ -163,6 +163,16 @@ El diseño (colores, logos, botones, tipografía) del dashboard debe seguir el d
 
 El desarrollo del dashboard avanza módulo por módulo (ej. primero la interfaz para subir CSV, luego cambiar colores, etc). Cada módulo nuevo debe integrarse con lo ya construido — verificar que la app siga funcionando como un todo coherente, no como piezas sueltas.
 
+**Plan maestro:** `~/.claude/plans/hola-claude-ay-dame-a-floofy-teacup.md` ("Dashboard altavision — plan de construcción"). Es el plan completo para pasar del backend single-tenant de hoy (`server.py` con `store_name`/`store_map`/`catalog.csv` hardcodeados, sesiones en memoria, sin auth ni DB) a un backend multi-tenant en Railway + dashboard Next.js en Vercel con dos niveles (admin = retailer, superadmin = altavision) y el chat del cliente servido por `store_id`. Define arquitectura, schema Postgres (6 tablas: `tenants`, `stores`, `users`, `catalog_items`, `events`), análisis de concurrencia, y 11 módulos con dependencias y campo "No construir":
+
+- **MC** — blindar el chat actual (async de punta a punta, lock por sesión, errores tipados, semáforo/timeout). Independiente, arregla bugs de la tienda ya en producción, va primero.
+- **M0** — fundación: Postgres + Auth0. Bloquea todo lo demás.
+- **M1** — superadmin mínimo (crear tenant/tienda/usuario).
+- **M2** — chat multi-tenant: extraer el cerebro a `agent.py`, globals `CATALOG`/`SYSTEM_STORE` pasan como argumento `store`, rutas públicas por `slug`, instrumentar tabla `events`. El refactor central y más riesgoso.
+- **M3** catálogo CSV · **M4** generador de QRs (por tienda) · **M5** branding (logo/color) · **M6** planes y gating · **M7** analítica (SQL sobre `events`, sin LLM) · **M8** soporte · **M9** superadmin completo.
+
+Decisiones ya tomadas: branding por tenant · plan lo cambia solo superadmin · analítica por agregados SQL · pagos como registro manual (sin Stripe). El plan pide actualizar este CLAUDE.md en M2 (la regla de espejo con `main.ipynb` pasa a aplicar a `agent.py`; completar "Comandos de desarrollo") y confirmar la tabla de features por plan antes de M6.
+
 ### Comandos de desarrollo
 
 _(completar cuando el repo del dashboard exista: cómo correr frontend/backend localmente, cómo correr tests/lint)_
