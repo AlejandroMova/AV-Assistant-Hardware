@@ -33,15 +33,29 @@ export async function apiPost<T = unknown>(path: string, body: unknown): Promise
   return res.json() as Promise<T>;
 }
 
-// Sube el CSV crudo (text/csv). NO lanza en 4xx: el 400 de M3 trae los warnings
-// que la pantalla necesita mostrar. Devuelve status + cuerpo parseado.
+// M5: PUT JSON — mismo contrato que apiPost, verbo distinto.
+export async function apiPut<T = unknown>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${API_URL}${path}`, {
+    method: "PUT",
+    headers: { ...(await authHeaders()), "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`${path} -> ${res.status} ${await res.text()}`);
+  return res.json() as Promise<T>;
+}
+
+// Sube un archivo crudo (sin multipart). NO lanza en 4xx: el 400/413 trae el detalle
+// que la pantalla necesita mostrar (warnings del CSV en M3, o el motivo en M5).
+// contentType default 'text/csv' por compatibilidad con las llamadas de M3.
 export async function apiUpload<T = unknown>(
   path: string,
   body: ArrayBuffer,
+  contentType = "text/csv",
 ): Promise<{ status: number; data: T }> {
   const res = await fetch(`${API_URL}${path}`, {
     method: "POST",
-    headers: { ...(await authHeaders()), "Content-Type": "text/csv" },
+    headers: { ...(await authHeaders()), "Content-Type": contentType },
     body,
     cache: "no-store",
   });

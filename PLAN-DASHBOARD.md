@@ -925,6 +925,79 @@ ya sabe aplicar (`index.html:236-253`), ni uno más.
 **Aceptación:** cambiar el acento a rojo y guardar → el chat de todas las tiendas del tenant abre en rojo
 en <60s (TTL del caché de M2).
 
+#### Estado de la implementación (2026-08-30)
+
+Construido y verificado contra Postgres local (`GET/PUT /api/branding`, colores
+inválidos, 403 de superadmin, dos sucursales del mismo tenant reflejando el mismo
+cambio de color vía `/public/config`):
+
+- **`hardware/branding_routes.py`** (NUEVO) — `APIRouter(prefix="/api/branding")`
+  bajo `current_user` (nivel admin, no superadmin): `_require_tenant()` rechaza con
+  403 a un usuario sin `tenant_id` (un superadmin no tiene tenant propio, este
+  módulo no le presta el de nadie). `GET` devuelve los 4 `brand_*` de `tenants` +
+  la lista de sucursales del tenant (`id, name, qr_token`) — solo para que el
+  preview arme el `iframe` sin un segundo endpoint. `PUT` acepta los 3 colores
+  (`brand_accent`, `brand_navbar_bg`, `brand_navbar_text`), validados con
+  `field_validator` contra `^#[0-9a-fA-F]{6}$` (422 si no matchea), y hace
+  `UPDATE` solo de los campos que llegaron (`exclude_unset`). `POST /logo` — body
+  = imagen cruda (mismo patrón sin-multipart de `catalog_routes.py`), valida
+  `Content-Type` contra png/jpeg/webp/svg y tamaño ≤512KB, sube a Vercel Blob por
+  su API REST directa (`PUT https://blob.vercel-storage.com/branding/{tenant_id}.{ext}`,
+  `Authorization: Bearer BLOB_READ_WRITE_TOKEN`, `x-add-random-suffix: 0` para
+  pisar la misma URL en cada reemplazo) y guarda la URL devuelta en
+  `tenants.brand_logo_url`. Sin `BLOB_READ_WRITE_TOKEN` en el entorno, responde 500
+  con mensaje claro en vez de fallar oscuro — así se probó en local.
+  **Ojo:** esa llamada REST replica el contrato del SDK oficial de `@vercel/blob`
+  de memoria (no hay SDK de Python ni doc pública de la API REST cruda que haya
+  podido confirmar en vivo); no se pudo probar de punta a punta contra un
+  `BLOB_READ_WRITE_TOKEN` real. Antes de confiar en producción, correr una subida
+  real y ajustar si el shape de la respuesta (`.json()["url"]`) no coincide.
+  `brand_logo_url` **no** se acepta por `PUT` a propósito — solo entra validado
+  por `/logo`, para no aceptar una URL de imagen arbitraria sin pasar por
+  content-type/tamaño. Schema sin cambios: los 4 campos ya existían desde
+  `001_init.sql` (M0). Self-check offline en `python branding_routes.py`.
+- **`server.py`** — `import branding_routes` + `app.include_router(branding_routes.router)`
+  (`# M5: logo y color por tenant bajo /api/branding`). `tests.py` sigue verde
+  (no toca el cerebro).
+- **`dashboard/`** — `lib/api.ts` gana `apiPut` (mismo contrato que `apiPost`,
+  verbo distinto) y `apiUpload` gana un tercer parámetro `contentType` (default
+  `text/csv`, no rompe las llamadas de M3). `app/admin/marca/page.tsx` (server,
+  `GET /api/branding`), `branding-form.tsx` (client: `input type=color` nativo +
+  hex a mano — sin librería de picker — para los 3 colores, `input type=file`
+  para el logo, botón "Recargar preview" que remonta un `<iframe src="/{qr_token}">`
+  de la primera sucursal del tenant — reusa `applyBrand()` de `chat.html` tal
+  cual, sin tocarlo), `actions.ts` (server actions → `apiPut` / `apiUpload` +
+  `revalidatePath`). `app/admin/page.tsx` gana el link a `/admin/marca` (mismo
+  patrón que el link a `/admin/catalogo` de M3). Estilos inline como el resto —
+  M10 es quien estila. **Front sin correr de punta a punta** (`npm install`
+  pendiente, Node 18 en la máquina), pero `npx tsc --noEmit` sí corre con el
+  `node_modules` existente: los 3 archivos nuevos de M5 compilan sin error (los
+  2 errores que sí reporta `tsc` son preexistentes de M3/M4 — `qrcode` sin
+  instalar y un `status` duplicado en `catalogo/actions.ts` — no se tocaron, no
+  son de este módulo).
+
+Prueba manual del backend (con `DEV_AUTH_BYPASS`, contra el tenant "Ferretería
+Chiconcuac" con 2 sucursales):
+
+```bash
+cd hardware && DEV_AUTH_BYPASS=alexmova13@gmail.com ../venv/bin/uvicorn server:app --port 8011
+AD='-H X-Dev-Email:admin@chiconcuac.com'   # admin del tenant, no superadmin
+curl -s $AD localhost:8011/api/branding                      # -> defaults + stores[]
+curl -s $AD -H content-type:application/json -XPUT localhost:8011/api/branding \
+  -d '{"brand_accent":"#e21f26"}'
+curl -s "localhost:8011/public/config?t=<qr_token_sucursal_1>" | python3 -m json.tool  # accent rojo
+curl -s "localhost:8011/public/config?t=<qr_token_sucursal_2>" | python3 -m json.tool  # accent rojo también
+curl -s -o /dev/null -w '%{http_code}\n' $AD -H content-type:application/json -XPUT \
+  localhost:8011/api/branding -d '{"brand_accent":"rojo"}'    # -> 422
+curl -s -o /dev/null -w '%{http_code}\n' -H X-Dev-Email:alexmova13@gmail.com \
+  localhost:8011/api/branding                                 # -> 403 (superadmin sin tenant)
+```
+
+Setup en Vercel/Railway (producción): `BLOB_READ_WRITE_TOKEN` en las env del
+backend (Railway, no del dashboard — la subida de logo la hace el FastAPI, no
+Next). Sin él, `/admin/marca` funciona para colores pero la subida de logo
+responde 500 con el mensaje explícito.
+
 ---
 
 ### M6 — Planes y gating (req. 4)
@@ -935,8 +1008,7 @@ en <60s (TTL del caché de M2).
   enforcear no es gating, es decoración.
 - `PUT /api/admin/tenants/{id}/plan` (superadmin). El admin ve su plan y un botón "Contactar ventas".
 
-**Tabla propuesta — CONFIRMAR CON EL USUARIO ANTES DE CONSTRUIR** (CLAUDE.md pide preguntar el plan de
-cada feature nueva):
+**Tabla confirmada** (CLAUDE.md pide preguntar el plan de cada feature nueva — ya se preguntó):
 
 | | esencial | pro | escala |
 |---|---|---|---|
@@ -970,9 +1042,8 @@ funcionalidad. Sin este contador no hay forma de saber a quién llamarle.
 **Se cuenta y se muestra; no se corta.** Nadie se queda sin asistente por un sábado bueno: rebasar el
 límite es una conversación comercial, no un 403. Decisión explícita del usuario.
 
-**Bloqueado por:** los límites reales por plan. El landing (`AV-Landing`, solo referencia) maneja
-500 / 1,500 / 3,000 al mes para esencial / pro / escala, pero eso **no está confirmado como spec** —
-confirmarlo junto con la tabla de features de arriba antes de construir M6.
+**Límites confirmados** (mismos que `AV-Landing`, `AsistentePrecios.jsx`): 500 / 1,500 / 3,000
+conversaciones al mes para esencial / pro / escala, por tienda. `PLAN_LIMITS = {"esencial": 500, "pro": 1500, "escala": 3000}`.
 
 **No construir:** checkout, prorrateo, webhooks, trials, corte de servicio por cuota. Decisión tomada: sin Stripe.
 
@@ -1114,16 +1185,55 @@ Después de M5, el recorrido completo debe funcionar de corrido:
 
 ## Setup de plataformas (CLAUDE.md pide listarlo)
 
+### Cómo corre hoy (local, sin nada de esto configurado)
+
+M0 arrancó en modo stub para no bloquearse esperando cuentas externas — así sigue hasta que se haga
+el setup real de abajo:
+
+- **Postgres:** `docker-compose up` en `hardware/` — Postgres 16 en `localhost:5433` (5432 suele estar
+  ocupado). `DATABASE_URL` en `hardware/.env` ya apunta ahí.
+- **Auth0:** no existe todavía. `hardware/.env` con `DEV_AUTH_BYPASS=<tu email>` salta la verificación
+  de JWT — la identidad se manda por header `X-Dev-Email` en vez de token real, pero el lookup en
+  `users` y el 403 de siempre corren igual. `dashboard/.env.local` con `DEV_AUTH_EMAIL=<tu email>` hace
+  lo mismo del lado del dashboard.
+- **Vercel Blob:** no existe todavía. Sin `BLOB_READ_WRITE_TOKEN`, todo M5 funciona (colores, preview)
+  excepto subir un logo — responde 500 con mensaje explícito en vez de fallar oscuro.
+
+### Qué falta configurar para producción, paso a paso
+
+**1. Auth0** — reemplaza el bypass de arriba:
+- Crear cuenta en [auth0.com](https://auth0.com) → un tenant nuevo.
+- **APIs** → crear una con audience `https://api.altavision.ai` (identificador, no URL real) → firma RS256.
+- **Applications** → crear una **Regular Web App** → en su config, **Allowed Callback URLs**:
+  `http://localhost:3000/api/auth/callback, https://<tu-dominio-vercel>/api/auth/callback`.
+- De esa Application salen `AUTH0_CLIENT_ID` y `AUTH0_CLIENT_SECRET`. De la cuenta sale `AUTH0_DOMAIN`
+  (`algo.us.auth0.com`). `AUTH0_AUDIENCE` es la que pusiste en el paso de la API.
+- Sin Actions ni custom claims — el rol (`admin`/`superadmin`) y el `tenant_id` salen de la tabla
+  `users` de nuestra base, no de Auth0. Ver la tabla de M0 arriba para la duda abierta sobre `email`
+  en el access token.
+
+**2. Vercel Blob** (guarda el logo que sube el admin en M5):
+- En el proyecto de Vercel → pestaña **Storage** → **Create Database** → **Blob**.
+- Te da un `BLOB_READ_WRITE_TOKEN`. **Va en Railway, no en Vercel** — quien sube el archivo es el
+  backend de FastAPI (`branding_routes.py`), no el dashboard de Next. Es un error que tenía este
+  documento antes: la lista de abajo ya está corregida.
+- *¿Por qué Blob y no guardar el archivo en el propio Railway?* El disco de un contenedor de Railway
+  es efímero — se borra en cada redeploy, igual que ya pasa con el CSV del catálogo (ver M3). Un logo
+  guardado ahí desaparecería con el siguiente push. Vercel Blob da una URL permanente, hecha para esto,
+  sin cuenta nueva que crear porque ya usas Vercel para el dashboard.
+- Antes de confiar en esto: subir un logo real una vez y confirmar que `branding_routes.py` lee bien
+  la respuesta (ver nota de M5 arriba — el código replica el contrato del SDK de memoria, sin poder
+  probarlo contra un token real todavía).
+
+**3. Postgres real** — plugin de Postgres en el proyecto de Railway → te da `DATABASE_URL` → se pega
+en las env de Railway. El schema se aplica solo (`db.migrate()` corre al arrancar).
+
+### Variables de entorno, por plataforma
+
 - **Railway** (backend): `ANTHROPIC_API_KEY`, `DATABASE_URL` (del plugin de Postgres),
-  `AUTH0_DOMAIN`, `AUTH0_AUDIENCE`, `ALLOWED_ORIGINS`, `ANTHROPIC_MAX_CONCURRENCY`.
+  `AUTH0_DOMAIN`, `AUTH0_AUDIENCE`, `ALLOWED_ORIGINS`, `ANTHROPIC_MAX_CONCURRENCY`,
+  `BLOB_READ_WRITE_TOKEN` (M5 — aquí, no en Vercel).
   Cron diario para la retención de `events`. **Mantener en 1 instancia** hasta mover `SESSIONS`
   fuera del proceso (ver "Regla de escalado horizontal").
 - **Vercel** (dashboard): `AUTH0_SECRET`, `AUTH0_BASE_URL`, `AUTH0_ISSUER_BASE_URL`, `AUTH0_CLIENT_ID`,
-  `AUTH0_CLIENT_SECRET`, `AUTH0_AUDIENCE`, `NEXT_PUBLIC_API_URL`, `BLOB_READ_WRITE_TOKEN` (M5).
-- **Auth0**: una API (`https://api.altavision.ai`, RS256) + una Regular Web App con callbacks
-  `/api/auth/callback` en localhost y en el dominio de Vercel. **Sin Actions ni custom claims** — el rol
-  sale de nuestra tabla `users`.
-
-## Pendiente antes de M6
-
-Confirmar la tabla de features por plan. No bloquea M0–M5.
+  `AUTH0_CLIENT_SECRET`, `AUTH0_AUDIENCE`, `NEXT_PUBLIC_API_URL`.
