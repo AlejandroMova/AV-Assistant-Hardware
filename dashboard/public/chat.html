@@ -277,19 +277,20 @@
 
   applyBrand(BRAND);
 
-  // M2: trae nombre + colores de la sucursal. Si el token no resuelve (tienda
-  // borrada, tenant suspendido, QR viejo) el backend contesta 404 y se muestra
-  // un mensaje en vez de un chat que no va a funcionar.
+  // M2/M9: trae nombre + colores de la sucursal. Si el token no resuelve (tienda
+  // borrada, QR viejo) el backend contesta 404; si el tenant está suspendido
+  // (M9, superadmin) contesta 403 — son dos mensajes distintos para el cliente.
   async function loadBrand() {
-    if (!token) return false;
+    if (!token) return { ok: false, suspended: false };
     try {
       const res = await fetch(`${API_URL}/public/config?t=${encodeURIComponent(token)}`);
-      if (!res.ok) return false;
+      if (res.status === 403) return { ok: false, suspended: true };
+      if (!res.ok) return { ok: false, suspended: false };
       BRAND = await res.json();
       applyBrand(BRAND);
-      return true;
+      return { ok: true, suspended: false };
     } catch (err) {
-      return false;
+      return { ok: false, suspended: false };
     }
   }
 
@@ -394,6 +395,7 @@
     addMessage("user", text);
     const loadingEl = addLoadingBubble();
     sendEl.disabled = true;
+    let suspended = false;
 
     try {
       const res = await fetch(API_URL + "/chat", {
@@ -401,6 +403,17 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ session_id: sessionId, message: text, token }),
       });
+
+      // M9: tenant suspendido a media conversación (el superadmin lo suspendió
+      // mientras el cliente escribía) -> 403 explícito, no el error genérico de
+      // conexión, y se bloquea el input igual que si el link nunca hubiera abierto.
+      if (res.status === 403) {
+        suspended = true;
+        loadingEl.remove();
+        addMessage("assistant", "Este negocio tiene el servicio suspendido temporalmente.");
+        return;
+      }
+      if (!res.ok) throw new Error("http " + res.status);
 
       // El backend manda SSE ("data: {...}\n\n"): eventos {status} mientras
       // trabaja, y un último evento {reply, cards} que cierra el turno.
@@ -434,16 +447,21 @@
       loadingEl.remove();
       addMessage("assistant", "No pude conectarme al servidor. Intenta de nuevo.");
     } finally {
-      sendEl.disabled = false;
+      inputEl.disabled = sendEl.disabled = suspended;
     }
   }
 
   // ponytail: mismo patrón que agent.make_greeting() — debe decir lo mismo. Si
   // cambia el saludo, cambia en los dos lados. Se pinta después de loadBrand()
   // para que lleve el nombre real de la sucursal.
-  loadBrand().then((ok) => {
-    if (!ok) {
-      addMessage("assistant", "Este enlace no es válido o la tienda ya no está disponible.");
+  loadBrand().then((result) => {
+    if (!result.ok) {
+      addMessage(
+        "assistant",
+        result.suspended
+          ? "Este negocio tiene el servicio suspendido temporalmente."
+          : "Este enlace no es válido o la tienda ya no está disponible.",
+      );
       inputEl.disabled = sendEl.disabled = true;
       return;
     }

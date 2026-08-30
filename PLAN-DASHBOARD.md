@@ -1302,6 +1302,101 @@ confirmar.
 
 **No construir:** impersonation con sesión real, auditoría, facturación.
 
+#### Estado de la implementación (2026-08-30)
+
+Construido y verificado contra Postgres local (crear tenant + tienda, editar
+fechas de pago, suspender/reactivar con el efecto real en `/chat` y
+`/public/config`, un admin normal no puede suspender):
+
+- **`hardware/admin_routes.py`** — `GET /tenants` gana `store_count` (subquery),
+  `GET /tenants/{tid}/stores` gana `item_count` (subquery sobre
+  `catalog_items`) — ninguno es endpoint nuevo, solo columnas extra sobre lo
+  que M1 ya devolvía. Dos endpoints nuevos, ambos bajo `require_superadmin`
+  (todo el router ya cuelga de ahí): `PUT /tenants/{tid}/payment`
+  (`last_payment_at`/`next_due_at`, `date | None` — `None` limpia el campo) y
+  `PUT /tenants/{tid}/status` (`activo`/`suspendido`, 422 si no es uno de los
+  dos). Self-check offline ampliado en `python admin_routes.py`.
+- **`hardware/db.py`** — `load_store_by_token` deja de filtrar
+  `t.status = 'activo'` en el SQL y ahora regresa `(store, suspended)`: `store`
+  es `None` solo si el token no existe en absoluto, `suspended` es `True`
+  cuando la tienda existe pero su tenant no está activo. Antes de este cambio
+  un tenant suspendido y un token borrado eran indistinguibles (ambos `None`).
+  Mismo caché TTL 60s de siempre — suspender tarda hasta 60s en reflejarse en
+  `/chat`, igual que un cambio de marca (M5).
+- **`server.py`** — `GET /public/config` y `POST /chat` leen la tupla nueva:
+  `suspended` → 403 `"Servicio no disponible"` (antes del cambio caían al mismo
+  404 que "tienda no encontrada"); `store is None` sigue siendo 404. Verificado
+  en vivo: token inexistente → 404, token de tenant suspendido → 403, y el 403
+  aparece solo después de que expira el caché de 60s (esperado, no un bug).
+- **`dashboard/public/chat.html`** — `loadBrand()` distingue `res.status===403`
+  (tenant suspendido) de cualquier otro `!res.ok` (token inválido/borrado) y
+  pinta un mensaje distinto para cada caso. `sendMessage()` ganaba un bug real
+  encontrado durante la verificación: antes de este cambio, un 403 a media
+  conversación (el superadmin suspende mientras el cliente escribe) se leía
+  como si fuera un stream SSE vacío — el bloque de "escribiendo…" se quedaba
+  colgado para siempre sin mensaje de error. Ahora corta antes de entrar al
+  lector de SSE, muestra "servicio suspendido temporalmente" y bloquea el
+  input; cualquier otro `!res.ok` cae al mensaje genérico de conexión de
+  siempre.
+- **`dashboard/`** — `app/superadmin/page.tsx`: columna "Tiendas" (`store_count`)
+  y badge rojo "pago vencido" cuando `next_due_at < hoy` (comparación de
+  strings ISO), además de un formulario "Nuevo superadmin" (alta de usuario sin
+  tenant — el que ya existía en M1 solo daba de alta admins atados a un
+  tenant). `app/superadmin/actions.ts` gana `updatePayment`, `updateStatus`,
+  `createSuperadmin`. `app/superadmin/[tid]/page.tsx`: formulario de fechas de
+  pago, botón Suspender/Reactivar (rojo/verde según el estado actual, con el
+  nuevo `status` en un `<input hidden>` — mismo patrón de `.bind` que el resto
+  de las acciones de esta pantalla), sección de Marca **solo lectura** (swatches
+  de los 4 campos `brand_*` de M5 — sin formulario de edición, a propósito: eso
+  es un módulo de admin, no de superadmin, y editar desde aquí sería la
+  impersonation que el plan prohíbe construir), tabla de Tiendas con columna
+  "Catálogo" (`item_count` + `catalog_updated_at`, reusa el formato de
+  `/admin/catalogo` de M3), y links a "QRs de esta cadena" / "Analítica".
+  **`app/superadmin/[tid]/analitica/page.tsx`** (NUEVO) — importa y reusa
+  `AnalyticsView` de `app/admin/analitica/view.tsx` (M7) **tal cual, sin
+  copiarlo**: como ese componente ya es de solo lectura (consulta + exporta
+  CSV, nunca escribe), reusarlo cumple literalmente "modo lectura" sin
+  construir una vista aparte — solo cambia de dónde sale la lista de tiendas
+  (`GET /api/admin/tenants/{tid}/stores` en vez de `GET /api/stores`).
+  **`app/superadmin/qr/page.tsx`** — gana `?tenant=<slug>` para filtrar a las
+  sucursales de un tenant (reusa M4 sin tocar `qr-card.tsx`); el link "QRs de
+  esta cadena" de `[tid]/page.tsx` apunta ahí. `npx tsc --noEmit` no reporta
+  errores nuevos — los 3 que sí salen (`qrcode` sin instalar, un `status`
+  duplicado) son preexistentes de M3/M4, no tocados aquí. **Front sin correr
+  de punta a punta** (`npm install` pendiente, Node 18 en la máquina), igual
+  que M0–M8.
+
+Prueba manual del backend (con `DEV_AUTH_BYPASS`), incluyendo el efecto real de
+suspender más allá del caché de 60s:
+
+```bash
+cd hardware && DEV_AUTH_BYPASS=alexmova13@gmail.com ../venv/bin/uvicorn server:app --port 8090
+SA='-H X-Dev-Email:alexmova13@gmail.com'
+TID=$(curl -s $SA -H content-type:application/json -XPOST localhost:8090/api/admin/tenants \
+  -d '{"name":"M9 Test Co","slug":"m9test"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
+curl -s $SA -H content-type:application/json -XPOST localhost:8090/api/admin/tenants/$TID/stores -d '{"name":"Sucursal Uno"}'
+TOKEN=$(curl -s $SA localhost:8090/api/admin/tenants/$TID/stores | python3 -c 'import sys,json;print(json.load(sys.stdin)[0]["qr_token"])')
+curl -s $SA localhost:8090/api/admin/tenants | python3 -c 'import sys,json;print([t for t in json.load(sys.stdin) if t["slug"]=="m9test"][0])'
+#   -> store_count: 1
+curl -s $SA -H content-type:application/json -XPUT localhost:8090/api/admin/tenants/$TID/payment \
+  -d '{"last_payment_at":"2026-07-01","next_due_at":"2026-08-01"}'
+curl -s $SA -H content-type:application/json -XPUT localhost:8090/api/admin/tenants/$TID/status -d '{"status":"suspendido"}'
+# ... esperar 60s (TTL del caché de load_store_by_token) ...
+curl -s -o /dev/null -w '%{http_code}\n' "localhost:8090/public/config?t=$TOKEN"                              # -> 403
+curl -s -XPOST localhost:8090/chat -H content-type:application/json \
+  -d "{\"session_id\":\"s1\",\"message\":\"hola\",\"token\":\"$TOKEN\"}"                                       # -> {"detail":"Servicio no disponible"}
+curl -s -o /dev/null -w '%{http_code}\n' -XPOST localhost:8090/chat -H content-type:application/json \
+  -d '{"session_id":"s1","message":"hola","token":"noexiste"}'                                                 # -> 404 (token inexistente, no 403)
+curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Dev-Email: nadie@m9test.com' -H content-type:application/json \
+  -XPUT localhost:8090/api/admin/tenants/$TID/status -d '{"status":"activo"}'                                  # -> 403 (no es superadmin)
+```
+
+**Duda/decisión de alcance a señalar:** el plan no escribió una línea
+"**Aceptación:**" explícita para M9. Se verificó contra los 4 bullets + "No
+construir", igual que hizo M6/M7. No se agregó ninguna variable/cuenta/servicio
+nueva a "## Setup de plataformas" — M9 no toca nada que no estuviera ya
+provisionado (mismo Postgres, mismo Auth0 en stub).
+
 ---
 
 ### M10 — Diseño visual del dashboard

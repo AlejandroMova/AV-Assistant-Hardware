@@ -9,14 +9,18 @@ import { QrCard, type QrStore } from "./qr-card";
 
 export const dynamic = "force-dynamic";
 
-export default async function QrPage() {
-  let stores: QrStore[] = [];
+// M9: ?tenant=<slug> filtra a las sucursales de un solo tenant — el link "QRs de
+// esta cadena" de /superadmin/{tid} apunta aquí en vez de duplicar la pantalla.
+export default async function QrPage({ searchParams }: { searchParams: { tenant?: string } }) {
+  let allStores: QrStore[] = [];
   let error = "";
   try {
-    stores = await apiGet<QrStore[]>("/api/admin/stores");
+    allStores = await apiGet<QrStore[]>("/api/admin/stores");
   } catch (e) {
     error = String(e);
   }
+  const tenant = searchParams.tenant;
+  const stores = tenant ? allStores.filter((s) => s.tenant_slug === tenant) : allStores;
 
   return (
     <main style={{ padding: 24, fontFamily: "system-ui, sans-serif", maxWidth: 820 }}>
@@ -26,6 +30,11 @@ export default async function QrPage() {
         Descarga el SVG y pásalo a Claude Design para componer el cartel. El logo y los
         colores vienen de M5; si aún no existen, se llenan a mano.
       </p>
+      {tenant && (
+        <p>
+          Mostrando solo <b>{tenant}</b> — <Link href="/superadmin/qr">ver todas →</Link>
+        </p>
+      )}
       {error && <pre style={{ color: "#c00" }}>{error}</pre>}
       {stores.map((s) => (
         <QrCard key={s.id} store={s} />

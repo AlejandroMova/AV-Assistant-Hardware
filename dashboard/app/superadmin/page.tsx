@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { apiGet } from "@/lib/api";
-import { createTenant } from "./actions";
+import { createTenant, createSuperadmin } from "./actions";
 
 // M1: tabla de tenants + alta. Detalle (tiendas y usuarios) en /superadmin/[tid].
 // ponytail: estilos inline como /admin/page.tsx — Tailwind/shadcn no están
@@ -15,6 +15,9 @@ type Tenant = {
   slug: string;
   plan: string;
   status: string;
+  last_payment_at: string | null;
+  next_due_at: string | null;
+  store_count: number; // M9
   created_at: string;
 };
 
@@ -44,6 +47,10 @@ export default async function SuperadminPage() {
     maxPctByTenant.set(u.tenant_id, Math.max(maxPctByTenant.get(u.tenant_id) ?? 0, u.pct));
   }
 
+  // M9: badge rojo de "pago vencido" — comparación de strings ISO (YYYY-MM-DD)
+  // funciona igual que comparar fechas, sin parsear nada.
+  const today = new Date().toISOString().slice(0, 10);
+
   return (
     <main style={{ padding: 24, fontFamily: "system-ui, sans-serif", maxWidth: 820 }}>
       <h1>Tenants</h1>
@@ -59,12 +66,15 @@ export default async function SuperadminPage() {
             <th style={td}>Slug</th>
             <th style={td}>Plan</th>
             <th style={td}>Status</th>
+            <th style={td}>Tiendas</th>
             <th style={td}>Uso del mes</th>
+            <th style={td}>Próximo pago</th>
           </tr>
         </thead>
         <tbody>
           {tenants.map((t) => {
             const pct = maxPctByTenant.get(t.id) ?? 0;
+            const overdue = Boolean(t.next_due_at && t.next_due_at < today);
             return (
               <tr key={t.id}>
                 <td style={td}>
@@ -72,7 +82,14 @@ export default async function SuperadminPage() {
                 </td>
                 <td style={td}>{t.slug}</td>
                 <td style={td}>{t.plan}</td>
-                <td style={td}>{t.status}</td>
+                <td style={td}>
+                  {t.status === "suspendido" ? (
+                    <span style={{ color: "#c0201c", fontWeight: 600 }}>suspendido</span>
+                  ) : (
+                    t.status
+                  )}
+                </td>
+                <td style={td}>{t.store_count}</td>
                 <td style={td}>
                   {pct.toFixed(0)}%
                   {pct >= 80 && (
@@ -90,12 +107,29 @@ export default async function SuperadminPage() {
                     </span>
                   )}
                 </td>
+                <td style={td}>
+                  {t.next_due_at ?? "—"}
+                  {overdue && (
+                    <span
+                      style={{
+                        marginLeft: 8,
+                        padding: "1px 6px",
+                        borderRadius: 4,
+                        background: "#fecaca",
+                        color: "#991b1b",
+                        fontSize: 12,
+                      }}
+                    >
+                      pago vencido
+                    </span>
+                  )}
+                </td>
               </tr>
             );
           })}
           {tenants.length === 0 && !error && (
             <tr>
-              <td style={td} colSpan={5}>
+              <td style={td} colSpan={7}>
                 Sin tenants todavía.
               </td>
             </tr>
@@ -104,7 +138,7 @@ export default async function SuperadminPage() {
       </table>
 
       <h2>Nuevo tenant</h2>
-      <form action={createTenant} style={{ display: "grid", gap: 8, maxWidth: 360 }}>
+      <form action={createTenant} style={{ display: "grid", gap: 8, maxWidth: 360, marginBottom: 32 }}>
         <input name="name" placeholder="Nombre (Ferretería Chiconcuac)" required />
         <input
           name="slug"
@@ -119,6 +153,15 @@ export default async function SuperadminPage() {
           <option value="escala">escala</option>
         </select>
         <button type="submit">Crear</button>
+      </form>
+
+      {/* M9: alta de un usuario superadmin (sin tenant) — la pre-autorización de
+          M0, para dar de alta a otra persona de altavision. Un admin de tenant se
+          da de alta desde /superadmin/{tid}. */}
+      <h2>Nuevo superadmin</h2>
+      <form action={createSuperadmin} style={{ display: "flex", gap: 8, maxWidth: 360 }}>
+        <input name="email" type="email" placeholder="email@altavision.ai" required />
+        <button type="submit">Pre-autorizar</button>
       </form>
     </main>
   );

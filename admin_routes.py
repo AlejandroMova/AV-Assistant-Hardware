@@ -8,6 +8,7 @@ y estas rutas solo las toca altavision.
 """
 import base64
 import secrets
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -52,11 +53,28 @@ class PlanIn(BaseModel):
     plan: str  # M6
 
 
+class PaymentIn(BaseModel):
+    # M9: fechas de pago, registro manual (sin Stripe). None limpia el campo.
+    last_payment_at: date | None = None
+    next_due_at: date | None = None
+
+
+class StatusIn(BaseModel):
+    status: str  # M9: activo | suspendido
+
+
+STATUSES = {"activo", "suspendido"}
+
+
 @router.get("/tenants")
 async def list_tenants():
+    # M9: + store_count — la tabla de /superadmin necesita "# tiendas" sin un
+    # segundo roundtrip por tenant.
     return await db.query(
-        "SELECT id, name, slug, plan, status, last_payment_at, next_due_at, created_at"
-        " FROM tenants ORDER BY created_at DESC"
+        "SELECT t.id, t.name, t.slug, t.plan, t.status, t.last_payment_at, t.next_due_at,"
+        " t.created_at,"
+        " (SELECT count(*) FROM stores s WHERE s.tenant_id = t.id) AS store_count"
+        " FROM tenants t ORDER BY t.created_at DESC"
     )
 
 
@@ -89,10 +107,13 @@ async def get_tenant(tid: str):
 
 @router.get("/tenants/{tid}/stores")
 async def list_stores(tid: str):
+    # M9: + item_count — alimenta la vista de lectura del catálogo por tienda en
+    # /superadmin/{tid} sin reimplementar catalog_routes.
     return await db.query(
-        "SELECT id, name, location, language, qr_token, store_map, catalog_source,"
-        " catalog_updated_at, created_at FROM stores"
-        " WHERE tenant_id = %s ORDER BY created_at",
+        "SELECT s.id, s.name, s.location, s.language, s.qr_token, s.store_map,"
+        " s.catalog_source, s.catalog_updated_at, s.created_at,"
+        " (SELECT count(*) FROM catalog_items c WHERE c.store_id = s.id) AS item_count"
+        " FROM stores s WHERE s.tenant_id = %s ORDER BY s.created_at",
         (tid,),
     )
 
@@ -199,6 +220,37 @@ async def update_plan(tid: str, body: PlanIn):
     return row
 
 
+@router.put("/tenants/{tid}/payment")
+async def update_payment(tid: str, body: PaymentIn):
+    # M9: registro manual de pagos (sin Stripe, decisión tomada) — last_payment_at /
+    # next_due_at son las dos únicas fechas del contrato; el badge de "vencido" en
+    # la tabla de tenants se calcula en el frontend contra next_due_at < hoy.
+    row = await db.query_one(
+        "UPDATE tenants SET last_payment_at = %s, next_due_at = %s WHERE id = %s"
+        " RETURNING id, name, last_payment_at, next_due_at",
+        (body.last_payment_at, body.next_due_at, tid),
+    )
+    if row is None:
+        raise HTTPException(404, "tenant no encontrado")
+    return row
+
+
+@router.put("/tenants/{tid}/status")
+async def update_status(tid: str, body: StatusIn):
+    # M9: suspender/reactivar. db.load_store_by_token (M2) ya distingue "tienda
+    # inexistente" (404) de "tenant suspendido" (403 explícito) — este endpoint
+    # solo cambia el flag que ese chequeo lee, con el mismo TTL de 60s de siempre.
+    if body.status not in STATUSES:
+        raise HTTPException(422, f"status inválido: {body.status}")
+    row = await db.query_one(
+        "UPDATE tenants SET status = %s WHERE id = %s RETURNING id, name, status",
+        (body.status, tid),
+    )
+    if row is None:
+        raise HTTPException(404, "tenant no encontrado")
+    return row
+
+
 if __name__ == "__main__":
     # Self-check offline (sin DB): forma del token y que los validators rechacen basura.
     import pydantic
@@ -217,4 +269,11 @@ if __name__ == "__main__":
     # M6: PLANS sale de plans.py, no de un set duplicado a mano.
     assert PLANS == {"esencial", "pro", "escala"}
     PlanIn(plan="pro")
+
+    # M9: fechas de pago y status.
+    assert STATUSES == {"activo", "suspendido"}
+    p = PaymentIn(last_payment_at="2026-01-15", next_due_at=None)
+    assert p.last_payment_at.isoformat() == "2026-01-15" and p.next_due_at is None
+    StatusIn(status="suspendido")
+
     print("admin_routes offline OK")

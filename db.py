@@ -54,49 +54,56 @@ async def execute(sql, params=None):
 # funciona igual con varias instancias de Railway (ver PLAN-DASHBOARD.md).
 # Un cambio de catálogo o de branding tarda <=60s en verse en el chat.
 STORE_TTL = 60
-_store_cache: dict[str, tuple[float, Store | None]] = {}
+_store_cache: dict[str, tuple[float, tuple[Store | None, bool]]] = {}
 
 
 async def load_store_by_token(qr_token):
-    """El Store completo (perfil + catálogo + branding) de la sucursal cuyo
-    stores.qr_token == qr_token. None si no existe o su tenant está suspendido."""
+    """(store, suspended) de la sucursal cuyo stores.qr_token == qr_token.
+    store es None si el token no existe en absoluto. suspended es True cuando la
+    tienda sí existe pero su tenant tiene status != 'activo' — distinción que pide
+    M9: un token borrado da 404 ("tienda no encontrada"), un tenant suspendido da
+    403 ("Servicio no disponible") en vez de confundirse con el mismo 404."""
     now = time.monotonic()
     hit = _store_cache.get(qr_token)
     if hit and now - hit[0] < STORE_TTL:
         return hit[1]
 
     row = await query_one(
-        "SELECT s.id, s.name, s.location, s.language, s.store_map,"
+        "SELECT s.id, s.name, s.location, s.language, s.store_map, t.status,"
         "       t.brand_logo_url, t.brand_accent, t.brand_navbar_bg, t.brand_navbar_text"
         "  FROM stores s JOIN tenants t ON t.id = s.tenant_id"
-        " WHERE s.qr_token = %s AND t.status = 'activo'",
+        " WHERE s.qr_token = %s",
         (qr_token,),
     )
-    store = None
+    store, suspended = None, False
     if row is not None:
-        items = await query(
-            "SELECT sku, name, description, category, brand, price, stock, image"
-            "  FROM catalog_items WHERE store_id = %s",
-            (row["id"],),
-        )
-        catalog = [_clean_item(it) for it in items]
-        store = Store(
-            id=str(row["id"]),
-            name=row["name"],
-            location=row["location"] or "",
-            language=row["language"],
-            store_map=row["store_map"] or "",
-            catalog=catalog,
-            catalog_by_sku={it["sku"]: it for it in catalog},
-            brand={
-                "logo": row["brand_logo_url"],
-                "accent": row["brand_accent"],
-                "navbar_bg": row["brand_navbar_bg"],
-                "navbar_text": row["brand_navbar_text"],
-            },
-        )
-    _store_cache[qr_token] = (now, store)
-    return store
+        if row["status"] != "activo":
+            suspended = True
+        else:
+            items = await query(
+                "SELECT sku, name, description, category, brand, price, stock, image"
+                "  FROM catalog_items WHERE store_id = %s",
+                (row["id"],),
+            )
+            catalog = [_clean_item(it) for it in items]
+            store = Store(
+                id=str(row["id"]),
+                name=row["name"],
+                location=row["location"] or "",
+                language=row["language"],
+                store_map=row["store_map"] or "",
+                catalog=catalog,
+                catalog_by_sku={it["sku"]: it for it in catalog},
+                brand={
+                    "logo": row["brand_logo_url"],
+                    "accent": row["brand_accent"],
+                    "navbar_bg": row["brand_navbar_bg"],
+                    "navbar_text": row["brand_navbar_text"],
+                },
+            )
+    result = (store, suspended)
+    _store_cache[qr_token] = (now, result)
+    return result
 
 
 async def replace_catalog(store_id, rows, warnings):

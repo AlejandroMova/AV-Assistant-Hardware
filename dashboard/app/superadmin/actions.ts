@@ -46,3 +46,34 @@ export async function updatePlan(tid: string, formData: FormData) {
   revalidatePath(`/superadmin/${tid}`);
   revalidatePath("/superadmin");
 }
+
+// M9: fechas de pago, registro manual (sin Stripe). Un input date vacío llega
+// como "" en el FormData — se manda como null para limpiar el campo en vez de
+// que pydantic truene intentando parsear una fecha vacía.
+export async function updatePayment(tid: string, formData: FormData) {
+  await apiPut(`/api/admin/tenants/${tid}/payment`, {
+    last_payment_at: formData.get("last_payment_at") || null,
+    next_due_at: formData.get("next_due_at") || null,
+  });
+  revalidatePath(`/superadmin/${tid}`);
+  revalidatePath("/superadmin");
+}
+
+// M9: suspender/reactivar — el status que cambia lo lleva un <input hidden> en
+// el propio <form>, mismo patrón que el resto de las acciones de esta pantalla.
+export async function updateStatus(tid: string, formData: FormData) {
+  await apiPut(`/api/admin/tenants/${tid}/status`, { status: formData.get("status") });
+  revalidatePath(`/superadmin/${tid}`);
+  revalidatePath("/superadmin");
+}
+
+// M9: alta de un usuario superadmin — sin tenant, a diferencia de createUser (que
+// siempre ata el nuevo usuario al tenant de la pantalla en la que vive).
+export async function createSuperadmin(formData: FormData) {
+  await apiPost("/api/admin/users", {
+    email: formData.get("email"),
+    role: "superadmin",
+    tenant_id: null,
+  });
+  revalidatePath("/superadmin");
+}

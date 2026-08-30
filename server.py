@@ -87,7 +87,11 @@ async def me(user: dict = Depends(auth.current_user)):
 # token) que está diferido — eso lo resuelve el middleware de Vercel, no esto.
 @app.get("/public/config")
 async def public_config(t: str):
-    store = await db.load_store_by_token(t)
+    store, suspended = await db.load_store_by_token(t)
+    if suspended:
+        # M9: tenant suspendido — distinto de token inválido, chat.html lo muestra
+        # con su propio mensaje en vez de "enlace no válido".
+        raise HTTPException(403, "Servicio no disponible")
     if store is None:
         raise HTTPException(404, "tienda no encontrada")
     b = store.brand
@@ -194,7 +198,10 @@ class ChatRequest(BaseModel):
 
 @app.post("/chat")
 async def chat_endpoint(req: ChatRequest):
-    store = await db.load_store_by_token(req.token)
+    store, suspended = await db.load_store_by_token(req.token)
+    if suspended:
+        # M9: status='suspendido' -> 403, no el mismo 404 que un token borrado.
+        raise HTTPException(403, "Servicio no disponible")
     if store is None:
         raise HTTPException(404, "tienda no encontrada")
     log_event = _event_logger(store.id, req.session_id)
