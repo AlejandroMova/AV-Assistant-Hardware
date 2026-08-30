@@ -84,6 +84,8 @@ export default async function AdminPage() {
         <a href="/admin/catalogo">Catálogo →</a>
         {" · "}
         <a href="/admin/marca">Marca →</a>
+        {" · "}
+        <a href="/admin/analitica">Analítica →</a>
       </p>
       {process.env.AUTH0_ISSUER_BASE_URL ? (
         <a href="/api/auth/logout">Cerrar sesión</a>

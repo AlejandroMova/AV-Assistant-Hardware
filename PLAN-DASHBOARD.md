@@ -1164,6 +1164,92 @@ Todo es SQL sobre `events` — sin LLM, sin job nocturno, sin costo por token.
 *ponytail: si los agregados se quedan cortos, el upgrade es un job nocturno con Haiku etiquetando
 conversaciones — decidido explícitamente como fuera de alcance hoy.*
 
+#### Estado de la implementación (2026-08-30)
+
+Construido y verificado contra Postgres local (eventos de prueba insertados a mano —
+40 `user_message` + búsquedas correlacionadas en varias horas/días, 2 tenants
+distintos para probar aislamiento):
+
+- **`hardware/analytics_routes.py`** (NUEVO) — `APIRouter(prefix="/api/analytics")`,
+  bajo `current_user`. Un solo `GET /api/analytics?store_id=&from=&to=&format=`.
+  `_store_and_features()` valida la tienda contra el tenant del usuario (mismo
+  patrón que `catalog_routes._owned_store`) y saca las features del **plan del
+  tenant dueño de la tienda** — nunca del usuario que mira, así un superadmin (sin
+  plan propio) ve siempre todo, como pide M9 ("modo lectura" de cualquier tenant).
+  Gating real (403, no decorativo): sin `analytics_basic` el endpoint entero 403;
+  sin `analytics_advanced`, `zero_results` viaja como `null` (el dato nunca sale
+  del backend) y `?format=csv` da 403. 5 queries SQL puras sobre `events`
+  (`_sections`): top búsquedas, sin-resultado, heatmap hora×día (`extract(dow/hour
+  from ts)`), categorías (`events.skus` ⋈ `catalog_items.category` vía
+  `CROSS JOIN LATERAL jsonb_array_elements_text` — el `JOIN` explícito con
+  `catalog_items` tiene más precedencia que la coma con `events`; sin el
+  `LATERAL` explícito Postgres no resuelve la referencia, bug real encontrado y
+  corregido durante la verificación), volumen por día (`session_id` distintos +
+  mensajes). `?format=csv` arma un CSV con las 5 secciones (`csv` de stdlib) vía
+  `Response` con `Content-Disposition: attachment`. Self-check offline en
+  `python analytics_routes.py` (parseo de rango de fechas, CSV de un dataset a
+  mano).
+- **`hardware/retention.py`** (NUEVO) — el cron de retención que pide la nota de
+  privacidad del plan: `DELETE FROM events WHERE ts < now() - EVENTS_RETENTION_DAYS
+  interval` (default 180). Sync, conexión propia (como `db.migrate()`) — un cron es
+  un proceso corto, no necesita el pool async del servidor. Verificado insertando un
+  evento de 200 días de antigüedad: se borró exactamente ese, los demás intactos.
+  No vive dentro de FastAPI a propósito — Railway ya da cron jobs de plataforma
+  (ver "Setup de plataformas" abajo, sección nueva "4.").
+- **`dashboard/public/privacidad.html`** (NUEVO) — aviso de privacidad LFPDPPP
+  simple: qué se recibe (el texto del mensaje), para qué, cuánto se guarda (180
+  días, mismo número que `retention.py`), derechos ARCO.
+  **`dashboard/public/chat.html`** — franja `#privacy-notice` siempre visible arriba
+  del input (nunca un modal que se salte sin leer), con el link a
+  `/privacidad.html` y una línea pidiendo no escribir teléfono/correo/nombre
+  completo en el chat.
+- **`server.py`** — `import analytics_routes` + `include_router(analytics_routes.router)`
+  (`# M7: agregados de events bajo /api/analytics`).
+- **`dashboard/`** — `lib/api.ts` gana `apiGetText` (como `apiGet` pero para el CSV,
+  expone el `filename` del `Content-Disposition`). `app/admin/analitica/` (NUEVO):
+  `page.tsx` (server component, reusa `GET /api/stores` de M3 — "reciclar antes de
+  crear", no duplica ese endpoint), `actions.ts` (`fetchAnalytics`/`exportCsv`,
+  mismo patrón `"use server"` que M3/M5), `charts.tsx` (barras/heatmap en HTML+CSS
+  puro, **sin librería de gráficas ni dependencia nueva** — mismo criterio que el
+  resto del dashboard, M10 estila; paleta y forma siguen la skill `dataviz`: un
+  hue para magnitud, dos hues categóricos fijos con leyenda cuando hay 2 series,
+  valores siempre en texto, heatmap con rampa secuencial de un solo hue,
+  `<title>` nativo como capa de hover mínima), `view.tsx` (client component:
+  selector de tienda + rango de fechas nativo `<input type=date>`, banner de
+  "disponible en plan Pro" en vez de la sección cuando falta `analytics_advanced`,
+  botón de exportar que arma el CSV en un `Blob` y lo descarga). Link agregado en
+  `/admin`. `npx tsc --noEmit` no reporta errores nuevos (los 3 que salen son
+  preexistentes de M4/M3, no tocados). `npm run build` sigue fallando por el mismo
+  motivo ya documentado en M4 (`qrcode` sin instalar, Node 18) — ajeno a M7, no se
+  tocó. Verificado en `npm run dev`: `/admin/analitica` respondió 200 y el HTML
+  server-rendered ya trae la tienda real (`GET /api/stores` vivo) en el `<select>`.
+
+Prueba manual del backend (con `DEV_AUTH_BYPASS`), tenant en plan `esencial`:
+
+```bash
+cd hardware && DEV_AUTH_BYPASS=alexmova13@gmail.com ../venv/bin/uvicorn server:app --port 8030
+AD='-H X-Dev-Email:admin@m7esencial.com'
+curl -s $AD "localhost:8030/api/analytics?store_id=$SID" | python3 -m json.tool
+#   -> analytics_advanced:false, zero_results:null, top_searches/peak_hours/categories/volume con datos
+curl -s -o /dev/null -w '%{http_code}\n' $AD "localhost:8030/api/analytics?store_id=$SID&format=csv"
+#   -> 403 (plan esencial no exporta)
+curl -s -o /dev/null -w '%{http_code}\n' $AD "localhost:8030/api/analytics?store_id=<tienda de OTRO tenant>"
+#   -> 403 (regla de frontera)
+```
+
+Subir el tenant a `pro` (`PUT /api/admin/tenants/{id}/plan`) hace aparecer
+`zero_results` con datos reales y el export CSV pasa a 200 con las 5 secciones.
+Un superadmin (`X-Dev-Email` del email sembrado) ve `analytics_advanced:true` y
+exporta sin importar el plan del tenant que esté mirando.
+
+**Duda/decisión de alcance a señalar:** la tabla de M6 solo gatea explícitamente
+"top búsquedas, horas" (`analytics_basic`) vs. "zero-results, export"
+(`analytics_advanced`); no menciona categorías ni volumen. Se trataron como parte
+de `analytics_basic` (visibles en los tres planes) por ser lectura agregada sin
+riesgo, dejando `analytics_advanced` únicamente para lo que la tabla nombra
+explícito. Si la intención era otra, es un cambio de una palabra en
+`analytics_routes.py::_sections` (mover esas dos queries detrás del flag).
+
 ---
 
 ### M8 — Soporte (req. 8)
@@ -1316,12 +1402,23 @@ el setup real de abajo:
 **3. Postgres real** — plugin de Postgres en el proyecto de Railway → te da `DATABASE_URL` → se pega
 en las env de Railway. El schema se aplica solo (`db.migrate()` corre al arrancar).
 
+**4. Cron de retención de `events`** (M7, privacidad LFPDPPP) — el script ya existe
+(`hardware/retention.py`, verificado contra Postgres local: borra solo lo más viejo que
+`EVENTS_RETENTION_DAYS`, deja el resto intacto), falta programarlo:
+- En el proyecto de Railway → el servicio del backend → **Settings → Cron Schedule** (o un
+  servicio nuevo "Cron Job" apuntando al mismo repo/imagen) → comando `python retention.py`,
+  horario diario (p. ej. `0 4 * * *`). Necesita la misma `DATABASE_URL` que el backend.
+- `EVENTS_RETENTION_DAYS` es opcional — default 180 (el número que promete `privacidad.html`).
+  Solo agregarla a las env de Railway si se quiere otro valor.
+
 ### Variables de entorno, por plataforma
 
 - **Railway** (backend): `ANTHROPIC_API_KEY`, `DATABASE_URL` (del plugin de Postgres),
   `AUTH0_DOMAIN`, `AUTH0_AUDIENCE`, `ALLOWED_ORIGINS`, `ANTHROPIC_MAX_CONCURRENCY`,
-  `BLOB_READ_WRITE_TOKEN` (M5 — aquí, no en Vercel).
-  Cron diario para la retención de `events`. **Mantener en 1 instancia** hasta mover `SESSIONS`
+  `BLOB_READ_WRITE_TOKEN` (M5 — aquí, no en Vercel), `EVENTS_RETENTION_DAYS` (M7, opcional,
+  default 180 en `retention.py`).
+  Cron diario para la retención de `events`: `python retention.py` (ver "4." arriba).
+  **Mantener en 1 instancia** hasta mover `SESSIONS`
   fuera del proceso (ver "Regla de escalado horizontal").
 - **Vercel** (dashboard): `AUTH0_SECRET`, `AUTH0_BASE_URL`, `AUTH0_ISSUER_BASE_URL`, `AUTH0_CLIENT_ID`,
   `AUTH0_CLIENT_SECRET`, `AUTH0_AUDIENCE`, `NEXT_PUBLIC_API_URL`.
