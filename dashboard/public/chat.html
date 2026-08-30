@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asistente de ferretería</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --bg-assistant: #f4f4f5;
+    --bg-user: #18181b;
+    --text-user: #ffffff;
+    --text: #18181b;
+    --muted: #8a8a90;
+    --border: #e4e4e7;
+    --accent: #18181b;
+    /* ponytail: valores default neutros — BRAND en el <script> los pisa en runtime, es lo único que cambia por cliente */
+    --navbar-bg: #18181b;
+    --navbar-text: #ffffff;
+  }
+
+  #navbar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    background: var(--navbar-bg);
+    color: var(--navbar-text);
+  }
+
+  #navbar img {
+    height: 32px;
+    width: auto;
+    display: block;
+  }
+
+  #navbar span {
+    font-weight: 600;
+    font-size: 15px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    height: 100%;
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  #app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    max-width: 720px;
+    margin: 0 auto;
+  }
+
+  #messages {
+    flex: 1;
+    min-height: 0; /* ponytail: sin esto el flex item no se encoge y el overflow no dispara scroll, empuja/comprime el contenido en vez */
+    overflow-y: auto;
+    padding: 24px 16px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .msg {
+    flex-shrink: 0; /* ponytail: sin esto el flex item se apachurra antes de que #messages scrollee */
+    max-width: 80%;
+    padding: 10px 14px;
+    border-radius: 16px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    font-size: 15px;
+  }
+
+  .msg.user {
+    align-self: flex-end;
+    background: var(--bg-user);
+    color: var(--text-user);
+    border-bottom-right-radius: 4px;
+  }
+
+  .msg.assistant {
+    align-self: flex-start;
+    background: var(--bg-assistant);
+    color: var(--text);
+    border-bottom-left-radius: 4px;
+  }
+
+  .dots {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    padding: 4px 2px;
+  }
+
+  .dots span {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--muted);
+    animation: blink 1.2s infinite ease-in-out both;
+  }
+
+  .dots span:nth-child(2) { animation-delay: 0.2s; }
+  .dots span:nth-child(3) { animation-delay: 0.4s; }
+
+  .status-text {
+    font-size: 13px;
+    color: var(--muted);
+    vertical-align: middle;
+  }
+
+  @keyframes blink {
+    0%, 80%, 100% { opacity: 0.25; }
+    40% { opacity: 1; }
+  }
+
+  form {
+    display: flex;
+    gap: 8px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  #input {
+    flex: 1;
+    resize: none;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 10px 16px;
+    font-size: 15px;
+    font-family: inherit;
+    outline: none;
+    max-height: 120px;
+  }
+
+  #input:focus { border-color: var(--accent); }
+
+  #send {
+    border: none;
+    background: var(--accent);
+    color: #fff;
+    border-radius: 20px;
+    padding: 0 18px;
+    font-size: 15px;
+    cursor: pointer;
+  }
+
+  #send:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  .card {
+    flex-shrink: 0;
+    align-self: flex-start;
+    max-width: 80%;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  .card img {
+    width: 100%;
+    max-height: 280px;
+    object-fit: contain;
+    background: var(--bg-assistant);
+    display: block;
+  }
+
+  .msg strong {
+    font-weight: 700;
+  }
+
+  .card-body {
+    padding: 10px 14px;
+  }
+
+  .card-name {
+    font-size: 15px;
+    margin: 0 0 2px;
+  }
+
+  .card-text {
+    font-size: 15px;
+    margin: 0 0 6px;
+  }
+
+  .card-meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .card-price {
+    font-weight: 600;
+    color: var(--text);
+  }
+</style>
+</head>
+<body>
+  <div id="app">
+    <div id="navbar"></div>
+    <div id="messages"></div>
+    <form id="form">
+      <textarea id="input" rows="1" placeholder="Escribe tu mensaje..."></textarea>
+      <button id="send" type="submit">Enviar</button>
+    </form>
+  </div>
+
+<script>
+  const API_URL = "http://localhost:8000"; // apuntar al backend de Railway al deployar
+
+  // M2: la sucursal se identifica por el token de su QR. next.config reescribe
+  // /<token> -> /chat.html?t=<token>, así que sale del query string.
+  const token = new URLSearchParams(location.search).get("t") || "";
+
+  // M2: BRAND ya no es constante — sale de GET /public/config?t=<token>.
+  // applyBrand() no cambió: sigue recibiendo {name, logo, accent, navbarBg, navbarText}.
+  let BRAND = { name: "", logo: "", accent: "#18181b", navbarBg: "#18181b", navbarText: "#ffffff" };
+
+  function applyBrand(brand) {
+    document.documentElement.style.setProperty("--accent", brand.accent);
+    document.documentElement.style.setProperty("--bg-user", brand.accent);
+    document.documentElement.style.setProperty("--navbar-bg", brand.navbarBg);
+    document.documentElement.style.setProperty("--navbar-text", brand.navbarText);
+
+    const navbarEl = document.getElementById("navbar");
+    navbarEl.innerHTML = "";
+    if (brand.logo) {
+      const img = document.createElement("img");
+      img.src = brand.logo;
+      img.alt = brand.name;
+      navbarEl.appendChild(img);
+    }
+    const nameEl = document.createElement("span");
+    nameEl.textContent = brand.name;
+    navbarEl.appendChild(nameEl);
+  }
+
+  applyBrand(BRAND);
+
+  // M2: trae nombre + colores de la sucursal. Si el token no resuelve (tienda
+  // borrada, tenant suspendido, QR viejo) el backend contesta 404 y se muestra
+  // un mensaje en vez de un chat que no va a funcionar.
+  async function loadBrand() {
+    if (!token) return false;
+    try {
+      const res = await fetch(`${API_URL}/public/config?t=${encodeURIComponent(token)}`);
+      if (!res.ok) return false;
+      BRAND = await res.json();
+      applyBrand(BRAND);
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  const messagesEl = document.getElementById("messages");
+  const formEl = document.getElementById("form");
+  const inputEl = document.getElementById("input");
+  const sendEl = document.getElementById("send");
+
+  // Sesión nueva en cada carga: el refresh resetea al agente, no solo la UI.
+  const sessionId = crypto.randomUUID();
+
+  function escapeHtml(str) {
+    const div = document.createElement("div");
+    div.textContent = str;
+    return div.innerHTML;
+  }
+
+  // ponytail: solo **negritas**, no un parser de markdown completo — es lo único
+  // que el prompt del asistente usa hoy (ver system prompt en server.py).
+  function formatText(str) {
+    return escapeHtml(str).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  }
+
+  function addMessage(role, text) {
+    const el = document.createElement("div");
+    el.className = "msg " + role;
+    if (role === "assistant") {
+      el.innerHTML = formatText(text);
+    } else {
+      el.textContent = text;
+    }
+    messagesEl.appendChild(el);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    return el;
+  }
+
+  function addLoadingBubble() {
+    const el = document.createElement("div");
+    el.className = "msg assistant";
+    el.innerHTML = '<span class="dots"><span></span><span></span><span></span></span>';
+    messagesEl.appendChild(el);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    return el;
+  }
+
+  function addProductCard(card) {
+    const el = document.createElement("div");
+    el.className = "card";
+
+    if (card.imagen) {
+      const img = document.createElement("img");
+      img.src = card.imagen;
+      img.alt = card.nombre || card.texto || "";
+      img.loading = "lazy";
+      // La imagen es opcional para el cliente — si la URL no carga (link roto,
+      // catálogo desactualizado), se quita en vez de dejar el ícono de "rota".
+      img.onerror = () => img.remove();
+      el.appendChild(img);
+    }
+
+    const body = document.createElement("div");
+    body.className = "card-body";
+
+    if (card.nombre) {
+      const nombre = document.createElement("p");
+      nombre.className = "card-name";
+      nombre.innerHTML = "<strong>" + escapeHtml(card.nombre) + "</strong>";
+      body.appendChild(nombre);
+    }
+
+    const text = document.createElement("p");
+    text.className = "card-text";
+    text.innerHTML = formatText(card.texto);
+    body.appendChild(text);
+
+    if (card.precio != null || card.ubicacion) {
+      const meta = document.createElement("div");
+      meta.className = "card-meta";
+      const price = document.createElement("span");
+      price.className = "card-price";
+      price.textContent = card.precio != null ? "$" + card.precio : "";
+      const loc = document.createElement("span");
+      loc.textContent = card.ubicacion || "";
+      meta.appendChild(price);
+      meta.appendChild(loc);
+      body.appendChild(meta);
+    }
+
+    el.appendChild(body);
+    messagesEl.appendChild(el);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function setLoadingStatus(el, text) {
+    el.innerHTML =
+      '<span class="dots"><span></span><span></span><span></span></span>' +
+      (text ? ' <span class="status-text">' + escapeHtml(text) + "</span>" : "");
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  async function sendMessage(text) {
+    addMessage("user", text);
+    const loadingEl = addLoadingBubble();
+    sendEl.disabled = true;
+
+    try {
+      const res = await fetch(API_URL + "/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId, message: text, token }),
+      });
+
+      // El backend manda SSE ("data: {...}\n\n"): eventos {status} mientras
+      // trabaja, y un último evento {reply, cards} que cierra el turno.
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const eventos = buffer.split("\n\n");
+        buffer = eventos.pop(); // resto sin terminar, se completa en la próxima lectura
+
+        for (const evento of eventos) {
+          const linea = evento.trim();
+          if (!linea.startsWith("data:")) continue;
+          const data = JSON.parse(linea.slice(5));
+
+          if (data.status) {
+            setLoadingStatus(loadingEl, data.status);
+          } else {
+            loadingEl.remove();
+            addMessage("assistant", data.reply);
+            (data.cards || []).forEach(addProductCard);
+          }
+        }
+      }
+    } catch (err) {
+      loadingEl.remove();
+      addMessage("assistant", "No pude conectarme al servidor. Intenta de nuevo.");
+    } finally {
+      sendEl.disabled = false;
+    }
+  }
+
+  // ponytail: mismo patrón que agent.make_greeting() — debe decir lo mismo. Si
+  // cambia el saludo, cambia en los dos lados. Se pinta después de loadBrand()
+  // para que lleve el nombre real de la sucursal.
+  loadBrand().then((ok) => {
+    if (!ok) {
+      addMessage("assistant", "Este enlace no es válido o la tienda ya no está disponible.");
+      inputEl.disabled = sendEl.disabled = true;
+      return;
+    }
+    addMessage("assistant", `¡Hola! Soy el asistente de ${BRAND.name}. ¿En qué puedo ayudarte hoy?`);
+  });
+
+  formEl.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = inputEl.value.trim();
+    if (!text) return;
+    inputEl.value = "";
+    inputEl.style.height = "auto";
+    sendMessage(text);
+  });
+
+  inputEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      formEl.requestSubmit();
+    }
+  });
+
+  inputEl.addEventListener("input", () => {
+    inputEl.style.height = "auto";
+    inputEl.style.height = inputEl.scrollHeight + "px";
+  });
+</script>
+</body>
+</html>

@@ -1001,6 +1001,39 @@ y la tienda prellenados en el mensaje para saber quién escribe sin preguntarlo.
 
 ---
 
+### M10 — Diseño visual del dashboard
+**Depende de:** M3–M9 (todas las pantallas construidas). **Va el último, siempre.** **Nivel:** ninguno —
+es infraestructura de frontend, no una feature que admin o superadmin consuman.
+
+Hoy el dashboard **no tiene diseño**: cada módulo (M0–M9) se construyó con estilos inline pelones a
+propósito y lo dejó anotado ("estilos inline como el resto"). Tailwind y shadcn/ui, que la tabla de
+stack da por hechos, **nunca se instalaron**. M10 es esa pasada, y va al final por una razón concreta:
+estilar contra un blanco móvil —pantallas que todavía cambian de forma con cada módulo— es retrabajo
+garantizado. Cuando M10 arranca, las 8 pantallas ya existen y no se van a mover.
+
+- Instalar **Tailwind + shadcn/ui** en `dashboard/` (`npx shadcn@latest init`).
+- Copiar los **valores** de color y tipografía de `av-landing/tailwind.config.cjs` al config del
+  dashboard. Es referencia visual, no dependencia de build: se copian los tokens, no se importa el
+  archivo (CLAUDE.md, "Diseño visual" — la ruta puede no existir en otra máquina).
+- Reestilar las pantallas que ya existen, sin tocar su comportamiento: `/superadmin`,
+  `/superadmin/[tid]`, `/admin`, `/admin/catalogo` (M3), `/admin/marca` (M5), `/admin/analitica` (M7),
+  el botón de soporte (M8) y la vista de lectura de superadmin (M9). Componentes compartidos —tabla,
+  formulario, drop zone, tarjeta, badge— salen de shadcn una vez y se reusan.
+- Un **layout con navegación** (barra lateral o superior) que reemplace los `<Link>` sueltos de hoy y
+  separe visualmente el árbol `/admin/*` del `/superadmin/*`.
+- **`chat.html` queda fuera.** Es estático y ya tiene su identidad por tenant vía `applyBrand()`
+  (M2/M5); no se le mete Tailwind ni build.
+
+**No construir:** rediseño de UX o de flujos (M10 cambia el aspecto, no el recorrido), dark mode,
+theming por usuario, fuentes por cliente, animaciones, un design system propio más allá de lo que
+shadcn ya trae, pantallas nuevas que no correspondan a un módulo ya construido.
+**Aceptación:** las pantallas existentes se ven con la identidad de altavision (colores, tipografía y
+botones de `av-landing`); `npm run build` pasa; ninguna ruta cambió de comportamiento — solo de piel;
+`python tests.py` sigue verde (M10 no toca el backend). Todo módulo posterior a M10, si lo hubiera,
+entrega su pantalla ya estilada.
+
+---
+
 ## Orden y paralelismo
 
 ```
@@ -1015,11 +1048,13 @@ M0 Fundación
      ├─ M6 Planes     (paralelo)
      └─ M9 Superadmin completo  (después de M6)
 M8 Soporte — paralelo a cualquier cosa después de M0
+M10 Diseño visual del dashboard — el último, cuando M3–M9 ya están construidas
 ```
 
 MC → M0 → M1 → M2 es la ruta crítica y va en serie. MC no depende de nada y se puede empezar hoy;
 es el único módulo que entrega valor a la tienda que ya está en producción. Después, M3/M4/M5/M6/M8 pueden repartirse entre agentes
-distintos: tocan tablas y pantallas distintas. M7 va al final porque quiere datos acumulados.
+distintos: tocan tablas y pantallas distintas. M7 va al final porque quiere datos acumulados, y
+**M10 va después de M7** — estila pantallas que ya no cambian de forma.
 
 **Regla para todo agente** (CLAUDE.md, "Construcción por módulos"): al terminar tu módulo, la app entera
 sigue funcionando. Correr `python tests.py` y abrir el chat de una tienda real antes de dar por cerrado.
