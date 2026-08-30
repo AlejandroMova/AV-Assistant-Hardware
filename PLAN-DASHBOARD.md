@@ -1261,6 +1261,32 @@ y la tienda prellenados en el mensaje para saber quién escribe sin preguntarlo.
 **No construir:** widget de tickets, Intercom, base de conocimiento, chatbot de soporte. Son ~15 líneas.
 *ponytail: si el volumen de mensajes deja de ser manejable por WhatsApp, ahí se evalúa ticketing.*
 
+#### Estado de la implementación (2026-08-30)
+
+Construido, 100% frontend — M8 no toca `server.py` ni ninguna tabla:
+
+- **`dashboard/app/admin/support-button.tsx`** (NUEVO) — dos pills fijos (WhatsApp + Correo),
+  sin `"use client"` (son solo `<a href>`, no hay estado). El mensaje se arma con el tenant
+  y los nombres de las tiendas del admin (`Hola, soy de <tenant> (<tiendas>). Necesito ayuda
+  con...`). Sin `SUPPORT_WHATSAPP` configurado, el pill de WhatsApp no se renderiza y solo
+  queda mailto — mismo patrón de degradación que Vercel Blob (M5) o Auth0 (M0) en stub.
+- **`dashboard/app/admin/layout.tsx`** (NUEVO) — no existía layout propio para `/admin/*`;
+  este trae `/api/me` y `/api/stores` (ambos ya existían, M0/M3 — "reciclar antes de crear")
+  y monta `SupportButton` una sola vez para que lo hereden `/admin`, `/admin/catalogo`,
+  `/admin/marca` y `/admin/analitica` sin repetirlo en cada página.
+- **Nivel: admin, no superadmin.** El plan no trae una línea `**Nivel:**` explícita en M8; se
+  interpretó como admin-only porque el superadmin *es* altavision — no tiene sentido que se
+  contacte a sí mismo, y no tiene `tenant`/`tienda` que prellenar. Queda anotado aquí por si
+  esa lectura no era la intención.
+- **`dashboard/.env.local.example`** — `SUPPORT_WHATSAPP` y `SUPPORT_EMAIL` documentadas (ver
+  "Setup de plataformas" abajo). Sin ellas en dev, el botón sigue funcionando solo con mailto
+  a `soporte@altavision.ai` (default hardcodeado, mismo patrón que `ventas@altavision.ai` en
+  `/admin`).
+
+Sin correr en el navegador — `npm install` sigue pendiente en esta máquina (Node 18), igual
+que M0–M7. `python tests.py` no debería moverse (M8 no toca el backend); se corrió para
+confirmar.
+
 ---
 
 ### M9 — Superadmin completo (req. 9)
@@ -1402,7 +1428,16 @@ el setup real de abajo:
 **3. Postgres real** — plugin de Postgres en el proyecto de Railway → te da `DATABASE_URL` → se pega
 en las env de Railway. El schema se aplica solo (`db.migrate()` corre al arrancar).
 
-**4. Cron de retención de `events`** (M7, privacidad LFPDPPP) — el script ya existe
+**4. Soporte por WhatsApp** (M8) — el botón flotante de `/admin` necesita un número real:
+- Número de WhatsApp Business de altavision (o el que atienda soporte), en formato `wa.me`:
+  código de país + número, solo dígitos, sin `+` ni espacios (ej. `5215500000000`).
+- Se pega como `SUPPORT_WHATSAPP` en las env de Vercel. **No requiere cuenta ni API de
+  WhatsApp Business** — `wa.me/<numero>?text=...` abre WhatsApp Web/app con el mensaje
+  prellenado, es un link, no una integración.
+- `SUPPORT_EMAIL` es opcional (default `soporte@altavision.ai` si no se setea) — solo
+  agregarla si el correo de soporte real es otro.
+
+**5. Cron de retención de `events`** (M7, privacidad LFPDPPP) — el script ya existe
 (`hardware/retention.py`, verificado contra Postgres local: borra solo lo más viejo que
 `EVENTS_RETENTION_DAYS`, deja el resto intacto), falta programarlo:
 - En el proyecto de Railway → el servicio del backend → **Settings → Cron Schedule** (o un
@@ -1421,4 +1456,6 @@ en las env de Railway. El schema se aplica solo (`db.migrate()` corre al arranca
   **Mantener en 1 instancia** hasta mover `SESSIONS`
   fuera del proceso (ver "Regla de escalado horizontal").
 - **Vercel** (dashboard): `AUTH0_SECRET`, `AUTH0_BASE_URL`, `AUTH0_ISSUER_BASE_URL`, `AUTH0_CLIENT_ID`,
-  `AUTH0_CLIENT_SECRET`, `AUTH0_AUDIENCE`, `NEXT_PUBLIC_API_URL`.
+  `AUTH0_CLIENT_SECRET`, `AUTH0_AUDIENCE`, `NEXT_PUBLIC_API_URL`, `SUPPORT_WHATSAPP` (M8, opcional —
+  sin ella el botón de soporte solo muestra mailto), `SUPPORT_EMAIL` (M8, opcional, default
+  `soporte@altavision.ai`).
