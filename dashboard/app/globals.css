@@ -2,12 +2,15 @@
 @tailwind components;
 @tailwind utilities;
 
-/* M10 — variables de shadcn/ui mapeadas a los VALORES de av-landing/tailwind.config.cjs
-   (navy #091147, signal #2bbffe, ink #0A0A0A, cream #F7F7F5, rule #E5E5E3, muted #5B6478).
+/* M10 (redo) — variables de shadcn/ui mapeadas a los VALORES de
+   av-landing/tailwind.config.cjs (navy #091147, signal #2bbffe, ink #0A0A0A,
+   cream #F7F7F5, rule #E5E5E3, muted #5B6478), con el mismo canvas gris que
+   AV-Platform/frontend (bg-zinc-100 detrás de tarjetas blancas, ver
+   DashboardLayout.jsx) en vez de fondo blanco plano.
    Un solo tema, sin dark mode a propósito (PLAN-DASHBOARD.md M10, "No construir"). */
 @layer base {
   :root {
-    --background: 0 0% 100%;
+    --background: 240 5% 96%;
     --foreground: 0 0% 4%;
 
     --card: 0 0% 100%;

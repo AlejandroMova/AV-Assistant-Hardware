@@ -1,22 +1,15 @@
 import Link from "next/link";
-import { QrCode } from "lucide-react";
+import { Building2, QrCode, Store as StoreIcon, ChevronRight } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { createTenant, createSuperadmin } from "./actions";
 
-// M1: tabla de tenants + alta. Detalle (tiendas y usuarios) en /superadmin/[tid].
+// M1: cuadrícula de tenants (M10 redo: antes era una tabla) + alta. Detalle
+// (tiendas y usuarios) en /superadmin/[tid].
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +30,73 @@ type Usage = { tenant_id: string; conversaciones: number; limite: number; pct: n
 
 const selectClass =
   "h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+
+// M10 (redo) — un color de plan por nivel, mismo criterio que PLAN_COLORS de
+// AV-Platform/frontend/src/pages/superadmin/SuperAdminDashboards.jsx: la
+// tarjeta se lee de un vistazo sin abrir el detalle.
+const PLAN_BADGE: Record<string, string> = {
+  esencial: "bg-zinc-100 text-zinc-700",
+  pro: "bg-accent-50 text-accent-700",
+  escala: "bg-success-50 text-success-700",
+};
+
+function TenantCard({ tenant, pct, overdue }: { tenant: Tenant; pct: number; overdue: boolean }) {
+  const suspended = tenant.status === "suspendido";
+  return (
+    <Card className="flex flex-col gap-4 p-5 transition-shadow hover:shadow-soft-md">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <Link href={`/superadmin/${tenant.id}`} className="truncate text-sm font-semibold text-brand-ink hover:underline">
+            {tenant.name}
+          </Link>
+          <p className="truncate text-xs text-muted-foreground">{tenant.slug}.altavision.ai</p>
+        </div>
+        <span
+          className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${PLAN_BADGE[tenant.plan] ?? "bg-zinc-100 text-zinc-700"}`}
+        >
+          {tenant.plan}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-3 gap-2">
+        <div className="flex flex-col items-center gap-1 rounded-lg bg-zinc-50 p-2.5">
+          <StoreIcon className="h-3.5 w-3.5 text-zinc-400" />
+          <p className="text-base font-bold leading-none text-brand-ink">{tenant.store_count}</p>
+          <p className="text-center text-[10px] text-muted-foreground">Tiendas</p>
+        </div>
+        <div className="flex flex-col items-center gap-1 rounded-lg bg-zinc-50 p-2.5">
+          <p className="text-base font-bold leading-none text-brand-ink">{pct.toFixed(0)}%</p>
+          <p className="text-center text-[10px] text-muted-foreground">Uso del mes</p>
+        </div>
+        <div className="flex flex-col items-center gap-1 rounded-lg bg-zinc-50 p-2.5">
+          <p className="text-center text-[11px] font-semibold leading-tight text-brand-ink">
+            {tenant.next_due_at ?? "—"}
+          </p>
+          <p className="text-center text-[10px] text-muted-foreground">Próximo pago</p>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {suspended ? (
+          <Badge variant="destructive">Suspendido</Badge>
+        ) : (
+          <Badge variant="success" className="capitalize">
+            {tenant.status}
+          </Badge>
+        )}
+        {pct >= 80 && <Badge variant="warning">Cerca del límite</Badge>}
+        {overdue && <Badge variant="destructive">Pago vencido</Badge>}
+      </div>
+
+      <Link
+        href={`/superadmin/${tenant.id}`}
+        className="mt-auto flex items-center justify-center gap-1 rounded-lg border py-1.5 text-xs font-medium text-accent-600 hover:bg-accent-50"
+      >
+        Ver detalle <ChevronRight className="h-3.5 w-3.5" />
+      </Link>
+    </Card>
+  );
+}
 
 export default async function SuperadminPage() {
   let tenants: Tenant[] = [];
@@ -64,11 +124,19 @@ export default async function SuperadminPage() {
   const today = new Date().toISOString().slice(0, 10);
 
   return (
-    <main className="mx-auto max-w-4xl p-8">
-      <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-2xl font-semibold tracking-tight text-brand-ink">Tenants</h1>
-        <Link href="/superadmin/qr" className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline">
-          <QrCode className="h-4 w-4" /> QRs por sucursal →
+    <div className="mx-auto max-w-6xl px-6 py-8 sm:px-8">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-50 text-accent-600">
+            <Building2 className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight text-brand-ink">Tenants</h1>
+            <p className="text-sm text-muted-foreground">{tenants.length} {tenants.length === 1 ? "cliente" : "clientes"}</p>
+          </div>
+        </div>
+        <Link href="/superadmin/qr" className="inline-flex items-center gap-1.5 text-sm text-accent-600 hover:underline">
+          <QrCode className="h-4 w-4" /> QRs por sucursal
         </Link>
       </div>
       {error && (
@@ -77,69 +145,20 @@ export default async function SuperadminPage() {
         </Alert>
       )}
 
-      <div className="mb-8 overflow-x-auto rounded-lg border">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Nombre</TableHead>
-              <TableHead>Slug</TableHead>
-              <TableHead>Plan</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Tiendas</TableHead>
-              <TableHead>Uso del mes</TableHead>
-              <TableHead>Próximo pago</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {tenants.map((t) => {
-              const pct = maxPctByTenant.get(t.id) ?? 0;
-              const overdue = Boolean(t.next_due_at && t.next_due_at < today);
-              return (
-                <TableRow key={t.id}>
-                  <TableCell>
-                    <Link href={`/superadmin/${t.id}`} className="font-medium text-primary hover:underline">
-                      {t.name}
-                    </Link>
-                  </TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">{t.slug}</TableCell>
-                  <TableCell className="capitalize">{t.plan}</TableCell>
-                  <TableCell>
-                    {t.status === "suspendido" ? (
-                      <Badge variant="destructive">suspendido</Badge>
-                    ) : (
-                      t.status
-                    )}
-                  </TableCell>
-                  <TableCell>{t.store_count}</TableCell>
-                  <TableCell>
-                    {pct.toFixed(0)}%
-                    {pct >= 80 && (
-                      <Badge className="ml-2 border-transparent bg-amber-200 text-amber-900 hover:bg-amber-200">
-                        cerca del límite
-                      </Badge>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {t.next_due_at ?? "—"}
-                    {overdue && (
-                      <Badge variant="destructive" className="ml-2">
-                        pago vencido
-                      </Badge>
-                    )}
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-            {tenants.length === 0 && !error && (
-              <TableRow>
-                <TableCell colSpan={7} className="text-muted-foreground">
-                  Sin tenants todavía.
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
+      {tenants.length === 0 && !error ? (
+        <p className="mb-8 text-sm text-muted-foreground">Sin tenants todavía.</p>
+      ) : (
+        <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {tenants.map((t) => (
+            <TenantCard
+              key={t.id}
+              tenant={t}
+              pct={maxPctByTenant.get(t.id) ?? 0}
+              overdue={Boolean(t.next_due_at && t.next_due_at < today)}
+            />
+          ))}
+        </div>
+      )}
 
       <div className="grid gap-6 sm:grid-cols-2">
         <Card>
@@ -183,6 +202,6 @@ export default async function SuperadminPage() {
           </CardContent>
         </Card>
       </div>
-    </main>
+    </div>
   );
 }

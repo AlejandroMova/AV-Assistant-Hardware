@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { updateBranding, uploadLogo, type Branding } from "./actions";
@@ -96,83 +97,99 @@ export function BrandingForm({
   }
 
   return (
-    <div className="flex flex-wrap gap-10">
-      <div className="min-w-[320px]">
-        <h2 className="mb-3 text-lg font-semibold text-brand-ink">Colores</h2>
-        <div className="mb-3 flex items-center gap-3">
-          <Label className="w-36 font-normal text-muted-foreground">Acento</Label>
-          <ColorField
-            value={colors.brand_accent}
-            onChange={(v) => setColors((c) => ({ ...c, brand_accent: v }))}
-          />
-        </div>
-        <div className="mb-3 flex items-center gap-3">
-          <Label className="w-36 font-normal text-muted-foreground">Fondo de la barra</Label>
-          <ColorField
-            value={colors.brand_navbar_bg}
-            onChange={(v) => setColors((c) => ({ ...c, brand_navbar_bg: v }))}
-          />
-        </div>
-        <div className="mb-4 flex items-center gap-3">
-          <Label className="w-36 font-normal text-muted-foreground">Texto de la barra</Label>
-          <ColorField
-            value={colors.brand_navbar_text}
-            onChange={(v) => setColors((c) => ({ ...c, brand_navbar_text: v }))}
-          />
-        </div>
-        <Button onClick={() => void save()} disabled={saving}>
-          {saving ? "Guardando…" : "Guardar colores"}
-        </Button>
-        {savedMsg && (
-          <p className={`mt-2 text-sm ${savedMsg.startsWith("Error") ? "text-destructive" : "text-emerald-700"}`}>
-            {savedMsg}
-          </p>
-        )}
-
-        <h2 className="mb-3 mt-8 text-lg font-semibold text-brand-ink">Logo</h2>
-        {logoUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={logoUrl} alt="logo" className="mb-2 h-12 rounded bg-secondary p-1" />
-        ) : (
-          <p className="mb-2 text-sm text-muted-foreground">Sin logo todavía.</p>
-        )}
-        <Input
-          ref={fileRef}
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/svg+xml"
-          onChange={(e) => void pickLogo(e.target.files?.[0])}
-          disabled={logoBusy}
-          className="max-w-xs"
-        />
-        <p className="mt-1 text-xs text-muted-foreground">PNG, JPG, WebP o SVG · máximo 512KB.</p>
-        {logoErr && <p className="text-sm text-destructive">{logoErr}</p>}
-      </div>
-
-      <div className="min-w-[280px] flex-1">
-        <h2 className="mb-3 text-lg font-semibold text-brand-ink">Preview en vivo</h2>
-        {qrToken ? (
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setPreviewKey((k) => k + 1)}
-              className="mb-2"
-            >
-              <RotateCw className="h-3.5 w-3.5" /> Recargar preview
+    <div className="flex flex-wrap items-start gap-6">
+      <div className="flex min-w-[320px] flex-col gap-5">
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Colores</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="mb-3 flex items-center gap-3">
+              <Label className="w-36 font-normal text-muted-foreground">Acento</Label>
+              <ColorField
+                value={colors.brand_accent}
+                onChange={(v) => setColors((c) => ({ ...c, brand_accent: v }))}
+              />
+            </div>
+            <div className="mb-3 flex items-center gap-3">
+              <Label className="w-36 font-normal text-muted-foreground">Fondo de la barra</Label>
+              <ColorField
+                value={colors.brand_navbar_bg}
+                onChange={(v) => setColors((c) => ({ ...c, brand_navbar_bg: v }))}
+              />
+            </div>
+            <div className="mb-4 flex items-center gap-3">
+              <Label className="w-36 font-normal text-muted-foreground">Texto de la barra</Label>
+              <ColorField
+                value={colors.brand_navbar_text}
+                onChange={(v) => setColors((c) => ({ ...c, brand_navbar_text: v }))}
+              />
+            </div>
+            <Button onClick={() => void save()} disabled={saving}>
+              {saving ? "Guardando…" : "Guardar colores"}
             </Button>
-            <iframe
-              key={previewKey}
-              src={`/${qrToken}`}
-              title="preview del chat"
-              className="h-[560px] w-full rounded-lg border"
+            {savedMsg && (
+              <p className={`mt-2 text-sm ${savedMsg.startsWith("Error") ? "text-destructive" : "text-success-700"}`}>
+                {savedMsg}
+              </p>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Logo</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {logoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={logoUrl} alt="logo" className="mb-3 h-12 rounded bg-secondary p-1" />
+            ) : (
+              <p className="mb-3 text-sm text-muted-foreground">Sin logo todavía.</p>
+            )}
+            <Input
+              ref={fileRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/svg+xml"
+              onChange={(e) => void pickLogo(e.target.files?.[0])}
+              disabled={logoBusy}
+              className="max-w-xs"
             />
-          </>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            Este tenant no tiene sucursales todavía — sin token no hay chat que previsualizar.
-          </p>
-        )}
+            <p className="mt-1 text-xs text-muted-foreground">PNG, JPG, WebP o SVG · máximo 512KB.</p>
+            {logoErr && <p className="text-sm text-destructive">{logoErr}</p>}
+          </CardContent>
+        </Card>
       </div>
+
+      <Card className="min-w-[280px] flex-1">
+        <CardHeader>
+          <CardTitle className="text-base">Preview en vivo</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {qrToken ? (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPreviewKey((k) => k + 1)}
+                className="mb-3"
+              >
+                <RotateCw className="h-3.5 w-3.5" /> Recargar preview
+              </Button>
+              <iframe
+                key={previewKey}
+                src={`/${qrToken}`}
+                title="preview del chat"
+                className="h-[560px] w-full rounded-lg border"
+              />
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Este tenant no tiene sucursales todavía — sin token no hay chat que previsualizar.
+            </p>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

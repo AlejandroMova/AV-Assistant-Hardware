@@ -1,6 +1,8 @@
+import { LayoutDashboard, Mail } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -32,8 +34,14 @@ export default async function AdminPage() {
   }
 
   return (
-    <main className="mx-auto max-w-3xl p-8">
-      <h1 className="mb-6 text-2xl font-semibold tracking-tight text-brand-ink">Panel</h1>
+    <div className="mx-auto max-w-4xl px-6 py-8 sm:px-8">
+      <div className="mb-6 flex items-center gap-3">
+        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-50 text-accent-600">
+          <LayoutDashboard className="h-5 w-5" />
+        </div>
+        <h1 className="text-2xl font-semibold tracking-tight text-brand-ink">Panel</h1>
+      </div>
+
       {body && (
         <Alert variant="destructive" className="mb-6">
           <AlertDescription className="font-mono text-xs">{body}</AlertDescription>
@@ -43,9 +51,10 @@ export default async function AdminPage() {
       {me?.tenant && (
         <Card className="mb-6">
           <CardHeader>
-            <CardTitle className="text-lg">
-              Plan: {me.plan} — {me.tenant}
-            </CardTitle>
+            <div className="flex flex-wrap items-center gap-2">
+              <CardTitle className="text-lg">{me.tenant}</CardTitle>
+              <Badge className="uppercase tracking-wide">{me.plan}</Badge>
+            </div>
             <p className="text-sm text-muted-foreground">
               Features activas: {me.features.join(", ") || "ninguna"}
             </p>
@@ -57,33 +66,42 @@ export default async function AdminPage() {
                   `Subir de plan — ${me.tenant}`,
                 )}`}
               >
-                Contactar ventas
+                <Mail className="h-4 w-4" /> Contactar ventas
               </a>
             </Button>
 
             {usage.length > 0 && (
               <div className="mt-6">
                 <h3 className="mb-2 text-sm font-semibold text-brand-ink">Consumo de {usage[0].mes}</h3>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Tienda</TableHead>
-                      <TableHead>Conversaciones</TableHead>
-                      <TableHead>Límite</TableHead>
-                      <TableHead>%</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {usage.map((u) => (
-                      <TableRow key={u.store_name}>
-                        <TableCell>{u.store_name}</TableCell>
-                        <TableCell>{u.conversaciones}</TableCell>
-                        <TableCell>{u.limite}</TableCell>
-                        <TableCell>{u.pct}%</TableCell>
+                <div className="overflow-x-auto rounded-lg border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead>Tienda</TableHead>
+                        <TableHead>Conversaciones</TableHead>
+                        <TableHead>Límite</TableHead>
+                        <TableHead>%</TableHead>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                    </TableHeader>
+                    <TableBody>
+                      {usage.map((u) => (
+                        <TableRow key={u.store_name}>
+                          <TableCell className="font-medium">{u.store_name}</TableCell>
+                          <TableCell>{u.conversaciones}</TableCell>
+                          <TableCell>{u.limite}</TableCell>
+                          <TableCell>
+                            {u.pct}%
+                            {u.pct >= 80 && (
+                              <Badge variant="warning" className="ml-2">
+                                Cerca del límite
+                              </Badge>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
               </div>
             )}
           </CardContent>
@@ -97,18 +115,6 @@ export default async function AdminPage() {
         </pre>
       </details>
 
-      <nav className="mb-6 flex gap-4 text-sm">
-        <a className="text-primary underline-offset-4 hover:underline" href="/admin/catalogo">
-          Catálogo →
-        </a>
-        <a className="text-primary underline-offset-4 hover:underline" href="/admin/marca">
-          Marca →
-        </a>
-        <a className="text-primary underline-offset-4 hover:underline" href="/admin/analitica">
-          Analítica →
-        </a>
-      </nav>
-
       {process.env.AUTH0_ISSUER_BASE_URL ? (
         <a className="text-sm text-muted-foreground underline-offset-4 hover:underline" href="/api/auth/logout">
           Cerrar sesión
@@ -116,6 +122,6 @@ export default async function AdminPage() {
       ) : (
         <p className="text-sm text-muted-foreground">Auth0 en stub — identidad vía DEV_AUTH_EMAIL.</p>
       )}
-    </main>
+    </div>
   );
 }

@@ -71,7 +71,7 @@ export function AnalyticsView({ stores }: { stores: Store[] }) {
 
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-end gap-4">
+      <div className="mb-6 flex flex-wrap items-end gap-4 rounded-xl border bg-card p-4 shadow-soft">
         <div className="flex flex-col gap-1">
           <Label htmlFor="analitica-tienda" className="text-xs font-normal text-muted-foreground">
             Tienda

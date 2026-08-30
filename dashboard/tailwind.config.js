@@ -1,7 +1,8 @@
 /** @type {import('tailwindcss').Config} */
-// M10 — tokens de color/tipografía copiados A MANO de los VALORES de
-// av-landing/tailwind.config.cjs (ver CLAUDE.md "Diseño visual"): es referencia
-// visual, no una dependencia de build, así que no se importa ese archivo.
+// M10 (redo) — tokens de color/tipografía copiados A MANO de los VALORES de
+// av-landing/tailwind.config.cjs y del NIVEL DE PULIDO de AV-Platform/frontend
+// (ver CLAUDE.md "Diseño visual"): es referencia visual, no una dependencia de
+// build, así que no se importa ninguno de los dos archivos.
 module.exports = {
   content: [
     "./app/**/*.{ts,tsx}",
@@ -69,11 +70,54 @@ module.exports = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        // Escalas de AV-Platform/frontend/tailwind.config.js (dashboard hermano en
+        // producción) — mismo nivel de pulido: tiles de icono, badges de plan/estado
+        // y el pill activo del sidebar necesitan una rampa completa, no solo el hex
+        // suelto de av-landing. `accent` conserva DEFAULT/foreground de shadcn arriba
+        // y agrega los pasos numéricos: mismo azul de marca (accent-500 = #2BBFFE).
+        accent: {
+          50: "#DAF7FF",
+          100: "#C2F1FF",
+          200: "#97E0F8",
+          300: "#6CD0F2",
+          400: "#4CC8F8",
+          500: "#2BBFFE",
+          600: "#2294D0",
+          700: "#1A68A2",
+          800: "#123C75",
+          900: "#091147",
+          950: "#050A2B",
+        },
+        success: {
+          50: "#ECFDF5",
+          100: "#D1FAE5",
+          200: "#A7F3D0",
+          500: "#10B981",
+          600: "#059669",
+          700: "#047857",
+          800: "#065F46",
+        },
+        warning: {
+          50: "#FFFBEB",
+          100: "#FEF3C7",
+          200: "#FDE68A",
+          500: "#F59E0B",
+          600: "#D97706",
+          700: "#B45309",
+          800: "#92400E",
+        },
       },
       borderRadius: {
         lg: "var(--radius)",
         md: "calc(var(--radius) - 2px)",
         sm: "calc(var(--radius) - 4px)",
+      },
+      boxShadow: {
+        // Sombras suaves de AV-Platform — menos duras que el `shadow` default de
+        // Tailwind, mismo criterio "Bitso-cálido" de su config.
+        soft: "0 1px 2px 0 rgba(15, 23, 42, 0.04), 0 1px 3px 0 rgba(15, 23, 42, 0.06)",
+        "soft-md": "0 2px 4px -1px rgba(15, 23, 42, 0.04), 0 4px 8px -2px rgba(15, 23, 42, 0.06)",
+        "soft-lg": "0 4px 8px -2px rgba(15, 23, 42, 0.05), 0 12px 24px -4px rgba(15, 23, 42, 0.08)",
       },
     },
   },

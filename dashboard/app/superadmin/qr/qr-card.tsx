@@ -87,7 +87,7 @@ export function QrCard({ store }: { store: QrStore }) {
     <Card>
       <CardContent className="flex gap-4 p-4">
         <div
-          className="h-40 w-40 shrink-0 [&>svg]:h-full [&>svg]:w-full"
+          className="h-40 w-40 shrink-0 rounded-lg border bg-white p-2 [&>svg]:h-full [&>svg]:w-full"
           dangerouslySetInnerHTML={{ __html: svg }}
         />
         <div className="min-w-0 flex-1">

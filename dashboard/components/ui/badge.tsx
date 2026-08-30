@@ -15,6 +15,12 @@ const badgeVariants = cva(
         destructive:
           "border-transparent bg-destructive text-destructive-foreground shadow hover:bg-destructive/80",
         outline: "text-foreground",
+        // M10 (redo) — tonos semánticos al estilo Badge.jsx de AV-Platform (fondo
+        // claro + texto oscuro de la misma familia, sin fill sólido) para estado
+        // "activo" y avisos como "cerca del límite" — antes eran clases sueltas
+        // (bg-amber-200) repetidas inline en cada pantalla.
+        success: "border-transparent bg-success-100 text-success-800 hover:bg-success-100",
+        warning: "border-transparent bg-warning-100 text-warning-800 hover:bg-warning-100",
       },
     },
     defaultVariants: {

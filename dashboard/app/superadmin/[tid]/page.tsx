@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowLeft, BarChart3, QrCode } from "lucide-react";
+import { ArrowLeft, BarChart3, QrCode, Store as StoreIcon, Users } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -74,14 +74,14 @@ export default async function TenantDetail({ params }: { params: { tid: string }
 
   if (error || !tenant) {
     return (
-      <main className="mx-auto max-w-4xl p-8">
+      <div className="mx-auto max-w-4xl px-6 py-8 sm:px-8">
         <Link href="/superadmin" className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="h-3.5 w-3.5" /> Tenants
         </Link>
         <Alert variant="destructive">
           <AlertDescription className="font-mono text-xs">{error || "no encontrado"}</AlertDescription>
         </Alert>
-      </main>
+      </div>
     );
   }
 
@@ -97,15 +97,19 @@ export default async function TenantDetail({ params }: { params: { tid: string }
   const overdue = Boolean(tenant.next_due_at && tenant.next_due_at < today);
 
   return (
-    <main className="mx-auto max-w-4xl p-8">
+    <div className="mx-auto max-w-4xl px-6 py-8 sm:px-8">
       <Link href="/superadmin" className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="h-3.5 w-3.5" /> Tenants
       </Link>
       <h1 className="text-2xl font-semibold tracking-tight text-brand-ink">{tenant.name}</h1>
-      <p className="mb-6 flex items-center gap-2 text-sm text-muted-foreground">
+      <p className="mb-6 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         {tenant.slug}.altavision.ai · plan {tenant.plan} ·{" "}
-        {suspended ? <Badge variant="destructive">suspendido</Badge> : tenant.status}
-        {overdue && <Badge variant="destructive">pago vencido</Badge>}
+        {suspended ? (
+          <Badge variant="destructive">Suspendido</Badge>
+        ) : (
+          <Badge variant="success" className="capitalize">{tenant.status}</Badge>
+        )}
+        {overdue && <Badge variant="destructive">Pago vencido</Badge>}
       </p>
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2">
@@ -189,7 +193,9 @@ export default async function TenantDetail({ params }: { params: { tid: string }
         </CardContent>
       </Card>
 
-      <h2 className="mb-2 mt-8 text-lg font-semibold text-brand-ink">Tiendas</h2>
+      <h2 className="mb-2 mt-8 flex items-center gap-2 text-lg font-semibold text-brand-ink">
+        <StoreIcon className="h-4 w-4 text-zinc-400" /> Tiendas
+      </h2>
       <div className="mb-2 overflow-x-auto rounded-lg border">
         <Table>
           <TableHeader>
@@ -227,11 +233,11 @@ export default async function TenantDetail({ params }: { params: { tid: string }
       </div>
 
       {/* M9: vista de lectura reusando M4 (QR) y M7 (analítica), filtrada a este tenant */}
-      <p className="mb-6 flex gap-4 text-sm">
-        <Link href={`/superadmin/qr?tenant=${tenant.slug}`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
+      <p className="mb-6 flex flex-wrap gap-4 text-sm">
+        <Link href={`/superadmin/qr?tenant=${tenant.slug}`} className="inline-flex items-center gap-1.5 text-accent-600 hover:underline">
           <QrCode className="h-3.5 w-3.5" /> QRs de esta cadena →
         </Link>
-        <Link href={`/superadmin/${tid}/analitica`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
+        <Link href={`/superadmin/${tid}/analitica`} className="inline-flex items-center gap-1.5 text-accent-600 hover:underline">
           <BarChart3 className="h-3.5 w-3.5" /> Analítica →
         </Link>
       </p>
@@ -251,7 +257,9 @@ export default async function TenantDetail({ params }: { params: { tid: string }
         </CardContent>
       </Card>
 
-      <h2 className="mb-2 text-lg font-semibold text-brand-ink">Usuarios</h2>
+      <h2 className="mb-2 flex items-center gap-2 text-lg font-semibold text-brand-ink">
+        <Users className="h-4 w-4 text-zinc-400" /> Usuarios
+      </h2>
       <div className="mb-6 overflow-x-auto rounded-lg border">
         <Table>
           <TableHeader>
@@ -291,6 +299,6 @@ export default async function TenantDetail({ params }: { params: { tid: string }
           </form>
         </CardContent>
       </Card>
-    </main>
+    </div>
   );
 }

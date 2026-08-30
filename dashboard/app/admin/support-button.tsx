@@ -34,7 +34,7 @@ export function SupportButton({
         </a>
       )}
       <a href={mail} className={`${pill} bg-brand-navy`}>
-        Correo
+        Ayuda
       </a>
     </div>
   );

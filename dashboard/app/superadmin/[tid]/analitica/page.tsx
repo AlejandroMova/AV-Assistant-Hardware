@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, BarChart3 } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AnalyticsView } from "@/app/admin/analitica/view";
@@ -29,13 +29,18 @@ export default async function TenantAnalytics({ params }: { params: { tid: strin
   }
 
   return (
-    <main className="mx-auto max-w-5xl p-8">
+    <div className="mx-auto max-w-5xl px-6 py-8 sm:px-8">
       <Link href={`/superadmin/${tid}`} className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="h-3.5 w-3.5" /> {tenant?.name ?? "Tenant"}
       </Link>
-      <h1 className="mb-6 text-2xl font-semibold tracking-tight text-brand-ink">
-        Analítica{tenant ? ` — ${tenant.name}` : ""}
-      </h1>
+      <div className="mb-6 flex items-center gap-3">
+        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-50 text-accent-600">
+          <BarChart3 className="h-5 w-5" />
+        </div>
+        <h1 className="text-2xl font-semibold tracking-tight text-brand-ink">
+          Analítica{tenant ? ` — ${tenant.name}` : ""}
+        </h1>
+      </div>
       {error && (
         <Alert variant="destructive" className="mb-6">
           <AlertDescription className="font-mono text-xs">{error}</AlertDescription>
@@ -44,6 +49,6 @@ export default async function TenantAnalytics({ params }: { params: { tid: strin
       {!error && (
         <AnalyticsView stores={stores.map((s) => ({ ...s, tenant: tenant?.name ?? "" }))} />
       )}
-    </main>
+    </div>
   );
 }

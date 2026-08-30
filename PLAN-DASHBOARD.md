@@ -1430,6 +1430,55 @@ botones de `av-landing`); `npm run build` pasa; ninguna ruta cambió de comporta
 `python tests.py` sigue verde (M10 no toca el backend). Todo módulo posterior a M10, si lo hubiera,
 entrega su pantalla ya estilada.
 
+#### Estado de la implementación (2026-08-30) — redo
+
+La primera pasada de M10 instaló Tailwind + shadcn/ui y copió solo los **valores** de color/tipografía
+de `av-landing/tailwind.config.cjs` (hex sueltos, sin ver el código real de ningún producto terminado)
+y quedó demasiado plana: sidebar de un solo color sin logo real ni iconos, tablas sin jerarquía, texto
+plano en vez de badges/iconos. No era el nivel de pulido que el usuario esperaba de un producto en
+producción. Este redo estudió el código y diseño completo de las dos referencias antes de tocar nada
+(no solo hex sueltos):
+
+- **`av-landing/`** — paleta y tipografía (ya se seguía) confirmadas contra `tailwind.config.cjs` y
+  varias `src/pages/*.jsx` reales.
+- **`AV-Platform/frontend/`** (`app.altavision.ai`, dashboard hermano en producción) — nivel de pulido:
+  `src/components/layout/{Sidebar,SuperAdminSidebar,Header,DashboardLayout,SuperAdminLayout}.jsx`, su
+  `tailwind.config.js` (escalas `accent`/`success`/`warning`/`danger`, `boxShadow.soft*`), y varias
+  pantallas (`Dashboard.jsx`, `superadmin/SuperAdminDashboards.jsx`, `StatCard.jsx`, `Badge.jsx`).
+
+**Cambios concretos:**
+- Logo real (`public/brand/logo-horizontal-color.svg`, copiado de `AV-Platform/frontend/public/brand/`
+  a `dashboard/public/brand/` — antes había un SVG suelto en la raíz de `public/`, sin esa carpeta).
+- `dashboard-shell.tsx` + `nav-link.tsx` rehechos: sidebar blanco con iconos `lucide-react` reales por
+  sección (ya estaban importados, M10 v1 no los usaba visualmente), pill activo con gradiente
+  verde→azul de marca (mismo que `Sidebar.jsx`), y footer de usuario con avatar de iniciales + email +
+  rol (`/api/me`), antes ausente. `/admin` y `/superadmin` ya no se distinguen por color de sidebar
+  (navy vs ink) sino por el label del grupo y el contenido del nav — mismo criterio que AV-Platform
+  (dos sidebars, mismo componente `NavItem`).
+- `tailwind.config.js`: agregadas las escalas `accent-{50..950}`, `success-*`, `warning-*` y
+  `boxShadow.soft/-md/-lg` de AV-Platform, mezcladas con los tokens shadcn existentes (no reemplazadas).
+- `globals.css`: `--background` pasó de blanco plano a un gris claro (`240 5% 96%`, ~zinc-100) para que
+  las tarjetas blancas con `shadow-soft` tengan contraste, igual que el canvas de `DashboardLayout.jsx`.
+- `/superadmin` (tabla de tenants) se convirtió en una cuadrícula de tarjetas (`TenantCard`), mismo
+  patrón que `SuperAdminDashboards.jsx` — antes era una `<Table>` plana.
+- Badges de estado/plan con tonos semánticos (`success`/`warning`, variantes nuevas en
+  `components/ui/badge.tsx`) en vez de clases sueltas (`bg-amber-200`) repetidas por pantalla.
+- Texto de UI revisado por mayúsculas/minúsculas consistentes (títulos, badges, botones); "altavision"
+  en minúsculas se dejó intacto donde aparece como texto de marca (igual que en `av-landing`).
+- La premisa de que `lucide-react: "^1.37.0"` en `package.json` era una versión inventada resultó
+  **falsa** — se verificó contra el registro real de npm (`npm view lucide-react versions`) y 1.37.0
+  existe y ya estaba instalada funcionando; no se tocó.
+
+**Verificado:** `npm run build` pasa limpio (10 rutas, sin errores de tipo); `python tests.py` sigue en
+verde (M10 no toca el backend). Ninguna ruta, Server Action ni endpoint cambió de comportamiento.
+
+**Lo que no se pudo igualar 1:1 con Next.js/shadcn tal cual:** AV-Platform es Vite + React Router con
+dark mode real (`darkMode: 'class'`, toggle en el Header) — este dashboard es Next.js App Router sin
+dark mode a propósito (mismo "No construir" de arriba), así que el sidebar/header no tienen el par de
+clases `dark:*` que sí existen en `Sidebar.jsx`/`Header.jsx`; se tradujo solo la versión clara. Tampoco
+se replicó el sidebar colapsable en móvil (`open`/`onClose` + overlay) de `Sidebar.jsx` — es interacción
+nueva, no estaba en el alcance ("cero comportamiento nuevo") y las 8 pantallas ya no tenían ese patrón.
+
 ---
 
 ## Orden y paralelismo

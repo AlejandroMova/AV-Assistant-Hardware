@@ -59,7 +59,7 @@ export function UploadForm({ storeId }: { storeId: string }) {
   return (
     <div className="mt-3">
       <div
-        className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border-2 border-dashed border-brand-ruleHi bg-secondary/50 px-5 py-6 text-center transition-colors hover:border-primary/50"
+        className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border-2 border-dashed border-zinc-300 bg-zinc-50 px-5 py-6 text-center transition-colors hover:border-accent-500/50 hover:bg-accent-50/40"
         onClick={() => inputRef.current?.click()}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
@@ -74,26 +74,26 @@ export function UploadForm({ storeId }: { storeId: string }) {
           className="hidden"
           onChange={(e) => void pick(e.target.files?.[0])}
         />
-        <UploadCloud className="h-5 w-5 text-muted-foreground" />
+        <UploadCloud className="h-5 w-5 text-accent-600" />
         <span className="text-sm">
           {file ? <b>{file.name}</b> : "Arrastra un CSV aquí o haz clic para elegirlo"}
         </span>
       </div>
 
       {busy && <p className="mt-2 text-sm text-muted-foreground">Procesando…</p>}
-      {done && <p className="mt-2 text-sm font-medium text-emerald-700">{done}</p>}
+      {done && <p className="mt-2 text-sm font-medium text-success-700">{done}</p>}
 
       {errors.length > 0 && (
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-destructive">
           {errors.map((e) => (
             <li key={e}>{e}</li>
           ))}
-          <li className="list-none text-muted-foreground">El catálogo anterior NO se tocó.</li>
+          <li className="list-none text-muted-foreground">El catálogo anterior no se tocó.</li>
         </ul>
       )}
 
       {warnings.length > 0 && (
-        <ul className="mt-2 list-disc space-y-1 rounded-md border border-amber-300 bg-amber-50 py-2 pl-8 pr-3 text-sm text-amber-900">
+        <ul className="mt-2 list-disc space-y-1 rounded-md border border-warning-200 bg-warning-50 py-2 pl-8 pr-3 text-sm text-warning-800">
           {warnings.map((w) => (
             <li key={w}>{w}</li>
           ))}
@@ -105,7 +105,7 @@ export function UploadForm({ storeId }: { storeId: string }) {
           <p className="mt-3 text-sm text-muted-foreground">
             Vista previa ({result?.item_count} productos en total):
           </p>
-          <div className="overflow-x-auto">
+          <div className="mt-1 overflow-x-auto rounded-lg border">
             <Table>
               <TableHeader>
                 <TableRow>

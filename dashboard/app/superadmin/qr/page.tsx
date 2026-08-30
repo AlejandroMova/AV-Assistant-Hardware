@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, QrCode } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { QrCard, type QrStore } from "./qr-card";
@@ -24,11 +24,18 @@ export default async function QrPage({ searchParams }: { searchParams: { tenant?
   const stores = tenant ? allStores.filter((s) => s.tenant_slug === tenant) : allStores;
 
   return (
-    <main className="mx-auto max-w-4xl p-8">
-      <Link href="/superadmin" className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="h-3.5 w-3.5" /> Tenants
-      </Link>
-      <h1 className="mb-2 text-2xl font-semibold tracking-tight text-brand-ink">QRs por sucursal</h1>
+    <div className="mx-auto max-w-4xl px-6 py-8 sm:px-8">
+      {tenant && (
+        <Link href="/superadmin" className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+          <ArrowLeft className="h-3.5 w-3.5" /> Tenants
+        </Link>
+      )}
+      <div className="mb-2 flex items-center gap-3">
+        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-50 text-accent-600">
+          <QrCode className="h-5 w-5" />
+        </div>
+        <h1 className="text-2xl font-semibold tracking-tight text-brand-ink">QRs por sucursal</h1>
+      </div>
       <p className="mb-6 text-sm text-muted-foreground">
         Descarga el SVG y pásalo a Claude Design para componer el cartel. El logo y los
         colores vienen de M5; si aún no existen, se llenan a mano.
@@ -36,7 +43,7 @@ export default async function QrPage({ searchParams }: { searchParams: { tenant?
       {tenant && (
         <p className="mb-4 text-sm">
           Mostrando solo <b>{tenant}</b> —{" "}
-          <Link href="/superadmin/qr" className="text-primary hover:underline">
+          <Link href="/superadmin/qr" className="text-accent-600 hover:underline">
             ver todas →
           </Link>
         </p>
@@ -52,6 +59,6 @@ export default async function QrPage({ searchParams }: { searchParams: { tenant?
         ))}
       </div>
       {stores.length === 0 && !error && <p className="text-sm text-muted-foreground">Sin sucursales todavía.</p>}
-    </main>
+    </div>
   );
 }

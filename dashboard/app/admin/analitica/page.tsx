@@ -1,5 +1,4 @@
-import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { BarChart3 } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AnalyticsView } from "./view";
@@ -21,17 +20,19 @@ export default async function AnaliticaPage() {
   }
 
   return (
-    <main className="mx-auto max-w-5xl p-8">
-      <Link href="/admin" className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="h-3.5 w-3.5" /> Panel
-      </Link>
-      <h1 className="mb-6 text-2xl font-semibold tracking-tight text-brand-ink">Analítica</h1>
+    <div className="mx-auto max-w-5xl px-6 py-8 sm:px-8">
+      <div className="mb-6 flex items-center gap-3">
+        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-50 text-accent-600">
+          <BarChart3 className="h-5 w-5" />
+        </div>
+        <h1 className="text-2xl font-semibold tracking-tight text-brand-ink">Analítica</h1>
+      </div>
       {error && (
         <Alert variant="destructive" className="mb-6">
           <AlertDescription className="font-mono text-xs">{error}</AlertDescription>
         </Alert>
       )}
       {!error && <AnalyticsView stores={stores} />}
-    </main>
+    </div>
   );
 }

@@ -213,7 +213,7 @@ Antes de construir algo nuevo para el dashboard, revisar si la lógica ya existe
 
 ### Diseño visual
 
-El diseño (colores, logos, botones, tipografía) del dashboard debe seguir el de altavision-landing (`/home/alex/dev/AV/AV-Landing/av-landing/`) — esto es **solo referencia visual**, no una dependencia de build; si el repo se mueve o se clona en otra máquina esta ruta puede no existir. Fuera de lo visual, no hay restricción de cómo construir cada módulo.
+El diseño (colores, logos, botones, tipografía) del dashboard debe seguir el de altavision-landing (`/home/alex/dev/AV/AV-Landing/av-landing/`) para paleta y tipografía — pero **el nivel de pulido** (spacing, sombras, radios, composición de tarjetas, sidebar con avatar, iconos reales en vez de texto plano) tiene que igualar el de `/home/alex/dev/AV/AV-Platform/frontend/` (`app.altavision.ai`), el dashboard hermano ya en producción: mismo lenguaje visual de `src/components/layout/` (Sidebar, Header, DashboardLayout) y de sus pantallas reales, no solo los valores de color de av-landing. La primera pasada de M10 solo copió valores de av-landing y quedó plana — ver PLAN-DASHBOARD.md M10 "Estado de la implementación" para el redo y por qué. Esto es **solo referencia visual**, no una dependencia de build; ambas rutas son locales a esta máquina y pueden no existir si el repo se mueve o se clona en otra.
 
 ### Construcción por módulos
 
