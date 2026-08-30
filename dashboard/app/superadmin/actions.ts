@@ -26,6 +26,11 @@ export async function createStore(tid: string, formData: FormData) {
   revalidatePath(`/superadmin/${tid}`);
 }
 
+export async function rotateToken(sid: string) {
+  await apiPost(`/api/admin/stores/${sid}/rotate-token`, {});
+  revalidatePath("/superadmin/qr");
+}
+
 export async function createUser(tid: string, formData: FormData) {
   await apiPost("/api/admin/users", {
     email: formData.get("email"),

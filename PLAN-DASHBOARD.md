@@ -877,6 +877,38 @@ agregarlo solo si el operador se queja de bajarlas una por una.*
 **chats distintos**, cada uno con el catálogo y el nombre de SU tienda. Abrir el SVG en un editor
 vectorial y escalarlo a tamaño carta se ve nítido.
 
+#### Estado de la implementación (2026-08-30)
+
+Construido y verificado contra Postgres local (`GET /api/admin/stores`, rotate,
+404 en id inexistente):
+
+- **`hardware/admin_routes.py`** — dos endpoints nuevos bajo `require_superadmin`:
+  - `GET /api/admin/stores` — lista plana de TODAS las sucursales + `tenant_name`,
+    `tenant_slug`, `brand_logo_url`, `brand_accent`, `brand_navbar_bg`. Es lo único
+    que consume `/superadmin/qr`; no hay endpoint que "genere" ni guarde el QR.
+  - `POST /api/admin/stores/{sid}/rotate-token` — `UPDATE stores SET qr_token`
+    (mismo `_qr_token()` de M1, 8 chars base32), 404 si no existe. El caché de
+    `load_store_by_token` (TTL 60s) recoge el token nuevo solo.
+  - Self-check offline (`python admin_routes.py`) sin cambios — cubre la forma del
+    token. `tests.py` no toca el cerebro, sigue verde.
+- **`dashboard/`**:
+  - `app/superadmin/qr/page.tsx` (server) — fetch `GET /api/admin/stores`, lista de tarjetas.
+  - `app/superadmin/qr/qr-card.tsx` (client) — `qrcode` v1.5.4: preview SVG inline,
+    descarga SVG (`Blob`) + PNG (`toDataURL` width 2048), `errorCorrectionLevel:'H'`,
+    `margin:2`, negro sobre blanco. Colores con click-to-copy, link de descarga al
+    logo, botón "Rotar token" (`confirm()` → server action `rotateToken`).
+  - **Gate de dominio:** la descarga solo se habilita si
+    `NEXT_PUBLIC_QR_BASE_DOMAIN === 'altavision.ai'` (se setea solo en Vercel prod).
+    En dev/preview la pantalla muestra el QR y la URL pero bloquea la baja — evita
+    imprimir carteles apuntando a `localhost` o a una preview.
+  - `app/superadmin/actions.ts` gana `rotateToken(sid)`; `app/superadmin/page.tsx`
+    enlaza a `/superadmin/qr`. `package.json`: `qrcode@1.5.4` + `@types/qrcode`.
+  - **Front sin correr** — `npm install` sigue pendiente (Node 18 en la máquina),
+    igual que M0–M3.
+
+Setup en Vercel (producción): agregar env `NEXT_PUBLIC_QR_BASE_DOMAIN=altavision.ai`.
+Sin eso, `/superadmin/qr` funciona pero no deja descargar.
+
 ---
 
 ### M5 — Branding: logo y color (req. 1)

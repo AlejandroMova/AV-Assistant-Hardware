@@ -32,6 +32,9 @@ export default async function SuperadminPage() {
   return (
     <main style={{ padding: 24, fontFamily: "system-ui, sans-serif", maxWidth: 820 }}>
       <h1>Tenants</h1>
+      <p>
+        <Link href="/superadmin/qr">QRs por sucursal →</Link>
+      </p>
       {error && <pre style={{ color: "#c00" }}>{error}</pre>}
 
       <table style={{ borderCollapse: "collapse", width: "100%", marginBottom: 32 }}>

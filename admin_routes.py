@@ -106,6 +106,33 @@ async def create_store(tid: str, body: StoreIn):
     )
 
 
+@router.get("/stores")
+async def all_stores():
+    # Lista plana de todas las sucursales + slug y colores de marca del tenant.
+    # La usa /superadmin/qr: el QR y los assets son función pura de estos campos,
+    # no hay endpoint que "genere" ni guarde nada (M4).
+    return await db.query(
+        "SELECT s.id, s.name, s.qr_token, t.name AS tenant_name, t.slug AS tenant_slug,"
+        "       t.brand_logo_url, t.brand_accent, t.brand_navbar_bg"
+        "  FROM stores s JOIN tenants t ON t.id = s.tenant_id"
+        " ORDER BY t.name, s.created_at"
+    )
+
+
+@router.post("/stores/{sid}/rotate-token")
+async def rotate_token(sid: str):
+    # Regenera qr_token: el cartel viejo y toda copia en historiales ajenos dejan
+    # de resolver. El caché de load_store_by_token expira solo (TTL 60s) — sin
+    # invalidación explícita, igual que el resto del proyecto.
+    row = await db.query_one(
+        "UPDATE stores SET qr_token = %s WHERE id = %s RETURNING id, name, qr_token",
+        (_qr_token(), sid),
+    )
+    if row is None:
+        raise HTTPException(404, "tienda no encontrada")
+    return row
+
+
 @router.post("/users", status_code=201)
 async def create_user(body: UserIn):
     if body.role not in ROLES:
