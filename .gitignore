@@ -36,6 +36,9 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
+# Claude Code — permisos/config personales, no van al repo
+.claude/settings.local.json
+
 # Temporary files
 *.tmp
 *.swp

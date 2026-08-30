@@ -14,10 +14,11 @@ from pydantic import BaseModel, Field
 
 import auth
 import db
+import plans
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(auth.require_superadmin)])
 
-PLANS = {"esencial", "pro", "escala"}
+PLANS = set(plans.PLAN_FEATURES)  # única fuente de verdad: plans.py (M6)
 ROLES = {"admin", "superadmin"}
 
 
@@ -45,6 +46,10 @@ class UserIn(BaseModel):
     email: str = Field(min_length=3)
     role: str
     tenant_id: str | None = None
+
+
+class PlanIn(BaseModel):
+    plan: str  # M6
 
 
 @router.get("/tenants")
@@ -94,8 +99,20 @@ async def list_stores(tid: str):
 
 @router.post("/tenants/{tid}/stores", status_code=201)
 async def create_store(tid: str, body: StoreIn):
-    if not await db.query_one("SELECT 1 FROM tenants WHERE id = %s", (tid,)):
+    tenant = await db.query_one("SELECT plan FROM tenants WHERE id = %s", (tid,))
+    if tenant is None:
         raise HTTPException(404, "tenant no encontrado")
+    # M6: gating real, no decorativo — el límite de tiendas por plan se enforcea
+    # aquí, no solo se esconde en el frontend.
+    max_stores = plans.PLAN_FEATURES[tenant["plan"]]["max_stores"]
+    if max_stores is not None:
+        count = await db.query_one("SELECT count(*) AS n FROM stores WHERE tenant_id = %s", (tid,))
+        if count["n"] >= max_stores:
+            raise HTTPException(
+                403,
+                f"el plan {tenant['plan']} permite hasta {max_stores} tienda(s) —"
+                " sube de plan para agregar otra",
+            )
     # qr_token se genera solo, no se pide (ver contrato de M1). UNIQUE choca ~nunca
     # con 40 bits de entropía; si chocara, el INSERT tira IntegrityError -> 500 y
     # el operador reintenta. No vale la pena un retry loop.
@@ -140,10 +157,24 @@ async def create_user(body: UserIn):
     if body.role == "admin" and not body.tenant_id:
         raise HTTPException(422, "un admin necesita tenant_id")
     email = body.email.strip().lower()
-    if body.tenant_id and not await db.query_one(
-        "SELECT 1 FROM tenants WHERE id = %s", (body.tenant_id,)
-    ):
-        raise HTTPException(404, "tenant no encontrado")
+    if body.tenant_id:
+        tenant = await db.query_one("SELECT plan FROM tenants WHERE id = %s", (body.tenant_id,))
+        if tenant is None:
+            raise HTTPException(404, "tenant no encontrado")
+        # M6: límite de usuarios admin por plan, enforceado aquí (no solo en la UI).
+        if body.role == "admin":
+            max_users = plans.PLAN_FEATURES[tenant["plan"]]["max_admin_users"]
+            if max_users is not None:
+                count = await db.query_one(
+                    "SELECT count(*) AS n FROM users WHERE tenant_id = %s AND role = 'admin'",
+                    (body.tenant_id,),
+                )
+                if count["n"] >= max_users:
+                    raise HTTPException(
+                        403,
+                        f"el plan {tenant['plan']} permite hasta {max_users} usuario(s)"
+                        " admin — sube de plan para agregar otro",
+                    )
     row = await db.query_one(
         "INSERT INTO users (email, role, tenant_id) VALUES (%s, %s, %s)"
         " ON CONFLICT (email) DO NOTHING RETURNING email, role, tenant_id, created_at",
@@ -151,6 +182,20 @@ async def create_user(body: UserIn):
     )
     if row is None:
         raise HTTPException(409, f"el email '{email}' ya está registrado")
+    return row
+
+
+@router.put("/tenants/{tid}/plan")
+async def update_plan(tid: str, body: PlanIn):
+    # M6: solo el superadmin cambia el plan (el router entero cuelga de
+    # require_superadmin) — el admin únicamente lo ve en /api/me.
+    if body.plan not in PLANS:
+        raise HTTPException(422, f"plan inválido: {body.plan}")
+    row = await db.query_one(
+        "UPDATE tenants SET plan = %s WHERE id = %s RETURNING id, name, plan", (body.plan, tid)
+    )
+    if row is None:
+        raise HTTPException(404, "tenant no encontrado")
     return row
 
 
@@ -168,4 +213,8 @@ if __name__ == "__main__":
             raise SystemExit(f"TenantIn aceptó algo inválido: {bad}")
         except pydantic.ValidationError:
             pass
+
+    # M6: PLANS sale de plans.py, no de un set duplicado a mano.
+    assert PLANS == {"esencial", "pro", "escala"}
+    PlanIn(plan="pro")
     print("admin_routes offline OK")

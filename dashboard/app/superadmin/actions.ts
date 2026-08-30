@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { apiPost } from "@/lib/api";
+import { apiPost, apiPut } from "@/lib/api";
 
 // ponytail: si el POST falla (slug duplicado, etc.) la acción lanza y Next pinta
 // su error boundary. Para una herramienta interna de un solo operador alcanza;
@@ -38,4 +38,11 @@ export async function createUser(tid: string, formData: FormData) {
     tenant_id: tid,
   });
   revalidatePath(`/superadmin/${tid}`);
+}
+
+// M6: solo el superadmin cambia el plan de un tenant.
+export async function updatePlan(tid: string, formData: FormData) {
+  await apiPut(`/api/admin/tenants/${tid}/plan`, { plan: formData.get("plan") });
+  revalidatePath(`/superadmin/${tid}`);
+  revalidatePath("/superadmin");
 }

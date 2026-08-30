@@ -18,15 +18,30 @@ type Tenant = {
   created_at: string;
 };
 
+// M6: GET /api/usage — conversaciones del mes por tienda contra el límite del plan.
+type Usage = { tenant_id: string; conversaciones: number; limite: number; pct: number };
+
 const td: React.CSSProperties = { padding: "6px 10px", borderBottom: "1px solid #eee" };
 
 export default async function SuperadminPage() {
   let tenants: Tenant[] = [];
+  let usage: Usage[] = [];
   let error = "";
   try {
-    tenants = await apiGet<Tenant[]>("/api/admin/tenants");
+    [tenants, usage] = await Promise.all([
+      apiGet<Tenant[]>("/api/admin/tenants"),
+      apiGet<Usage[]>("/api/usage"),
+    ]);
   } catch (e) {
     error = String(e);
+  }
+
+  // Un tenant puede tener varias tiendas; el badge de "cerca del límite" es la
+  // señal de venta (M6), así que se dispara con la tienda más cargada, no el
+  // promedio — una sola sucursal al tope ya es motivo de llamada.
+  const maxPctByTenant = new Map<string, number>();
+  for (const u of usage) {
+    maxPctByTenant.set(u.tenant_id, Math.max(maxPctByTenant.get(u.tenant_id) ?? 0, u.pct));
   }
 
   return (
@@ -44,22 +59,43 @@ export default async function SuperadminPage() {
             <th style={td}>Slug</th>
             <th style={td}>Plan</th>
             <th style={td}>Status</th>
+            <th style={td}>Uso del mes</th>
           </tr>
         </thead>
         <tbody>
-          {tenants.map((t) => (
-            <tr key={t.id}>
-              <td style={td}>
-                <Link href={`/superadmin/${t.id}`}>{t.name}</Link>
-              </td>
-              <td style={td}>{t.slug}</td>
-              <td style={td}>{t.plan}</td>
-              <td style={td}>{t.status}</td>
-            </tr>
-          ))}
+          {tenants.map((t) => {
+            const pct = maxPctByTenant.get(t.id) ?? 0;
+            return (
+              <tr key={t.id}>
+                <td style={td}>
+                  <Link href={`/superadmin/${t.id}`}>{t.name}</Link>
+                </td>
+                <td style={td}>{t.slug}</td>
+                <td style={td}>{t.plan}</td>
+                <td style={td}>{t.status}</td>
+                <td style={td}>
+                  {pct.toFixed(0)}%
+                  {pct >= 80 && (
+                    <span
+                      style={{
+                        marginLeft: 8,
+                        padding: "1px 6px",
+                        borderRadius: 4,
+                        background: "#fde68a",
+                        color: "#92400e",
+                        fontSize: 12,
+                      }}
+                    >
+                      cerca del límite
+                    </span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
           {tenants.length === 0 && !error && (
             <tr>
-              <td style={td} colSpan={4}>
+              <td style={td} colSpan={5}>
                 Sin tenants todavía.
               </td>
             </tr>

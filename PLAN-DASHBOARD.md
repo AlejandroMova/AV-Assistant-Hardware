@@ -1047,6 +1047,94 @@ conversaciones al mes para esencial / pro / escala, por tienda. `PLAN_LIMITS = {
 
 **No construir:** checkout, prorrateo, webhooks, trials, corte de servicio por cuota. Decisión tomada: sin Stripe.
 
+#### Estado de la implementación (2026-08-30)
+
+Construido y verificado contra Postgres local (gating de tiendas/usuarios, cambio
+de plan, `/api/usage` con datos reales de `events`):
+
+- **`hardware/plans.py`** (NUEVO) — `PLAN_FEATURES` (dict por plan con los 8 campos
+  de la tabla confirmada: `max_stores`, `max_admin_users`, `branding`,
+  `catalog_csv`, `analytics_basic`, `analytics_advanced`, `cross_store_compare`,
+  `catalog_api`) y `PLAN_LIMITS` (500/1500/3000, conversaciones/tienda/mes) —
+  única fuente de verdad, todo lo demás lee de aquí. `features_for(plan)` (lista
+  de features en ON, la que expone `/api/me`) y `limits_for(plan)`. Self-check
+  offline en `python plans.py`.
+- **`hardware/admin_routes.py`** — `PLANS = set(plans.PLAN_FEATURES)` (ya no
+  duplicado a mano). Gating real, no decorativo:
+  - `POST /tenants/{tid}/stores` — 403 si el tenant ya tiene `max_stores` tiendas
+    para su plan (`esencial`=1, `pro`=5, `escala`=ilimitadas).
+  - `POST /users` (rol `admin`) — 403 si el tenant ya tiene `max_admin_users`
+    admins para su plan (1/3/ilimitados). No aplica a `superadmin` (sin tenant).
+  - `PUT /tenants/{tid}/plan` (NUEVO, superadmin) — cambia `tenants.plan`; 422 si
+    el plan no es uno de los tres válidos.
+- **`hardware/usage_routes.py`** (NUEVO) — `APIRouter(prefix="/api/usage")`,
+  bajo `current_user` (no `require_superadmin`: lo usan admin y superadmin, por
+  eso es un router aparte de `admin_routes.py`). `GET /api/usage` agrega
+  `events` (`kind='user_message'`, `date_trunc('month', now())`) por
+  `session_id` distinto = conversaciones del mes, por tienda, contra
+  `plans.PLAN_LIMITS[tenant.plan]` → `{store_id, store_name, tenant_id,
+  tenant_name, plan, mes, conversaciones, limite, pct}`. Admin: solo las tiendas
+  de su tenant (regla de frontera — sale de `user["tenant_id"]`, nunca del
+  request). Superadmin: todas. Nunca da 403 por cuota — se cuenta y se muestra,
+  no se corta (decisión tomada). Self-check offline en `python usage_routes.py`.
+- **`server.py`** — `import plans` + `import usage_routes`,
+  `include_router(usage_routes.router)` (`# M6: consumo de conversaciones bajo
+  /api/usage`). `GET /api/me` ya no regresa `features: []` fijo — usa
+  `plans.features_for(plan)` (superadmin sin tenant sigue viendo `[]`, no
+  cambió el contrato de M0). `tests.py` sigue verde (no toca el cerebro).
+- **`dashboard/`** — `app/superadmin/actions.ts` gana `updatePlan(tid,
+  formData)` (`apiPut`). `app/superadmin/[tid]/page.tsx` gana un `<select>` +
+  botón "Guardar plan" (solo superadmin llega a esta pantalla). `app/superadmin
+  /page.tsx` agrega columna "Uso del mes" a la tabla de tenants: trae `GET
+  /api/usage`, toma el `pct` más alto entre las tiendas de cada tenant y pinta
+  un badge "cerca del límite" si algún `pct >= 80` — la señal de venta, no una
+  alarma de sistema (tal como pide el plan). `app/admin/page.tsx` deja de ser
+  solo el JSON de `/api/me`: muestra plan + features activas, un botón
+  "Contactar ventas" (`mailto:`, sin construir un flujo de soporte — eso es M8)
+  y una tarjeta con el consumo del mes de cada tienda del tenant contra su
+  límite (`GET /api/usage`). El JSON crudo de `/api/me` queda en un
+  `<details>` colapsado en vez de desaparecer. Estilos inline como el resto —
+  M10 es quien estila. **Front sin correr de punta a punta** (`npm install`
+  pendiente, Node 18 en la máquina), pero `npx tsc --noEmit` corre con el
+  `node_modules` existente: los archivos nuevos/editados de M6 compilan sin
+  error — los 3 errores que sí reporta `tsc` son preexistentes de M3/M4 (`qrcode`
+  sin instalar, un `status` duplicado), no se tocaron.
+
+Prueba manual del backend (con `DEV_AUTH_BYPASS`), tenant nuevo en plan
+`esencial` (límites 1 tienda / 1 admin):
+
+```bash
+cd hardware && DEV_AUTH_BYPASS=alexmova13@gmail.com ../venv/bin/uvicorn server:app --port 8020
+SA='-H X-Dev-Email:alexmova13@gmail.com'
+TID=$(curl -s $SA -H content-type:application/json -XPOST localhost:8020/api/admin/tenants \
+  -d '{"name":"M6 Test Co","slug":"m6test"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
+curl -s -o /dev/null -w '%{http_code}\n' $SA -H content-type:application/json -XPOST \
+  localhost:8020/api/admin/tenants/$TID/stores -d '{"name":"Sucursal 1"}'        # -> 201
+curl -s -o /dev/null -w '%{http_code}\n' $SA -H content-type:application/json -XPOST \
+  localhost:8020/api/admin/tenants/$TID/stores -d '{"name":"Sucursal 2"}'        # -> 403 (límite del plan)
+curl -s $SA -H content-type:application/json -XPUT localhost:8020/api/admin/tenants/$TID/plan -d '{"plan":"pro"}'
+curl -s -o /dev/null -w '%{http_code}\n' $SA -H content-type:application/json -XPOST \
+  localhost:8020/api/admin/tenants/$TID/stores -d '{"name":"Sucursal 2"}'        # -> 201 (ya en pro)
+curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Dev-Email: nadie@m6test.com' -H content-type:application/json \
+  -XPUT localhost:8020/api/admin/tenants/$TID/plan -d '{"plan":"escala"}'        # -> 403 (no es superadmin)
+curl -s $SA localhost:8020/api/usage | python3 -m json.tool                      # conversaciones/mes por tienda
+```
+
+Verificado también con datos reales: 405 sesiones insertadas en `events` para una
+tienda con límite 500 → `/api/usage` regresó `pct: 81.0`, que en `/superadmin`
+dispara el badge "cerca del límite" (umbral ≥80%).
+
+**Duda/decisión de alcance a señalar:** el plan no escribió una línea
+"**Aceptación:**" explícita para M6 (sí la tiene MC/M0/M1/M2/M3/M4/M5). Se
+verificó contra la lista de bullets de la sección + la tabla confirmada, punto
+por punto, en vez de una única línea de aceptación. El gating de "Backend
+enforcea" se implementó donde hay endpoint real que gatear hoy: límite de
+tiendas y de usuarios admin (M1). `analytics_advanced`, `cross_store_compare` y
+`catalog_api` quedan expuestas en `/api/me.features` y en `PLAN_FEATURES` (listas
+para que M7/M9 las consulten cuando existan sus endpoints), pero no hay nada que
+enforcear todavía porque esas pantallas/rutas no están construidas — construirlas
+sería adelantar M7/M9, que este encargo pide no tocar.
+
 ---
 
 ### M7 — Analítica (req. 6)

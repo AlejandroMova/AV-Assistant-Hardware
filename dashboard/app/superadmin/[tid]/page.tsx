@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { apiGet } from "@/lib/api";
-import { createStore, createUser } from "../actions";
+import { createStore, createUser, updatePlan } from "../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +50,7 @@ export default async function TenantDetail({ params }: { params: { tid: string }
   // .bind fija el tid; el <form> pasa el FormData como segundo argumento.
   const addStore = createStore.bind(null, tid);
   const addUser = createUser.bind(null, tid);
+  const changePlan = updatePlan.bind(null, tid);
 
   return (
     <main style={{ padding: 24, fontFamily: "system-ui, sans-serif", maxWidth: 820 }}>
@@ -58,6 +59,17 @@ export default async function TenantDetail({ params }: { params: { tid: string }
       <p style={{ color: "#666" }}>
         {tenant.slug}.altavision.ai · plan {tenant.plan} · {tenant.status}
       </p>
+
+      {/* M6: solo superadmin cambia el plan — backend enforcea, esto solo pide el nuevo valor */}
+      <form action={changePlan} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 24 }}>
+        <label htmlFor="plan">Plan:</label>
+        <select id="plan" name="plan" defaultValue={tenant.plan}>
+          <option value="esencial">esencial</option>
+          <option value="pro">pro</option>
+          <option value="escala">escala</option>
+        </select>
+        <button type="submit">Guardar plan</button>
+      </form>
 
       <h2>Tiendas</h2>
       <table style={{ borderCollapse: "collapse", width: "100%", marginBottom: 24 }}>

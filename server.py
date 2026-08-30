@@ -24,6 +24,8 @@ import auth  # noqa: E402 — leen env a nivel módulo; van después de load_dot
 import branding_routes  # noqa: E402
 import catalog_routes  # noqa: E402
 import db  # noqa: E402
+import plans  # noqa: E402
+import usage_routes  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("altavision.chat")
@@ -56,6 +58,7 @@ app.add_middleware(
 app.include_router(admin_routes.router)    # M1: CRUD de superadmin bajo /api/admin
 app.include_router(catalog_routes.router)  # M3: catálogo por tienda bajo /api/stores
 app.include_router(branding_routes.router) # M5: logo y color por tenant bajo /api/branding
+app.include_router(usage_routes.router)    # M6: consumo de conversaciones bajo /api/usage
 
 
 @app.get("/api/me")
@@ -72,7 +75,7 @@ async def me(user: dict = Depends(auth.current_user)):
         "role": user["role"],
         "tenant": tenant,
         "plan": plan,
-        "features": [],  # M6 llena esto desde PLAN_FEATURES[plan]
+        "features": plans.features_for(plan),  # M6: PLAN_FEATURES es la única fuente
     }
 
 
