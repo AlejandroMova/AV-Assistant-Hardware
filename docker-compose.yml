@@ -1,0 +1,17 @@
+# Postgres local para desarrollo. En Railway es el plugin de Postgres (mismo
+# código, solo cambia DATABASE_URL).
+#   docker compose up -d db
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: altavision
+      POSTGRES_PASSWORD: altavision
+      POSTGRES_DB: altavision
+    ports:
+      - "5433:5432"   # 5432 suele estar ocupado por otro Postgres local
+    volumes:
+      - altavision_pg:/var/lib/postgresql/data
+
+volumes:
+  altavision_pg:

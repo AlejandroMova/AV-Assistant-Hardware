@@ -474,6 +474,52 @@ mientras tanto. Doble tap en el botón de enviar no rompe la conversación.
 **No construir:** ninguna pantalla de producto. M0 termina cuando login funciona y `/api/me` responde.
 **Aceptación:** login por Auth0 → `/admin` muestra el JSON de `/api/me`. Un email no pre-autorizado recibe 403.
 
+#### Estado de la implementación (2026-08-30)
+
+Construido: `hardware/schema/001_init.sql`, `db.py`, `auth.py`, `GET /api/me` + lifespan en
+`server.py`, `docker-compose.yml`. Scaffold `dashboard/` (Next 14 + `@auth0/nextjs-auth0` v3)
+**sin `npm install` todavía** (Node 18 en la máquina de dev).
+
+Decisión de arranque: **Postgres local por docker + Auth0 en stub**. Lo que corre local y
+**cambia cuando exista el tenant Auth0**:
+
+| Ahora (local, stub) | Cuando haya Auth0 real |
+|---|---|
+| `hardware/.env`: `DEV_AUTH_BYPASS=<email>` — salta el JWT, identidad por header `X-Dev-Email`. El lookup en `users` y el 403 corren igual. | Borrar `DEV_AUTH_BYPASS`; setear `AUTH0_DOMAIN` + `AUTH0_AUDIENCE`. |
+| `dashboard/.env.local`: `DEV_AUTH_EMAIL=<email>`; `middleware.ts` deja pasar. | Llenar `AUTH0_*` (secret, base url, issuer, client id/secret, audience); borrar `DEV_AUTH_EMAIL`. `middleware.ts` y `lib/api.ts` cambian de rama solos al ver `AUTH0_ISSUER_BASE_URL`. |
+| Postgres en `localhost:5433` (docker-compose; 5432 suele estar ocupado). | `DATABASE_URL` del plugin de Postgres de Railway. |
+| Duda abierta: el access token de una API custom de Auth0 no trae `email`. `auth.py` cae a `/userinfo`. | Resolver al cablear Auth0 — `/userinfo`, o key por `sub`, o un claim. |
+
+#### Cómo probar M0 localmente
+
+```bash
+cd hardware
+python -m venv ../venv && ../venv/bin/pip install -r requirements.txt   # primera vez
+docker compose up -d db                 # Postgres 16 en localhost:5433
+../venv/bin/python db.py                # aplica schema/*.sql + siembra el superadmin (idempotente)
+../venv/bin/python tests.py             # checks del cerebro — sin DB, sin llave, sin internet
+../venv/bin/python auth.py              # self-check offline de la verificación RS256
+../venv/bin/uvicorn server:app --reload # :8000 — db.migrate() corre en el startup
+```
+
+Con el server arriba (`hardware/.env` tiene `DEV_AUTH_BYPASS=alexmova13@gmail.com`):
+
+```bash
+curl -s localhost:8000/api/me | python3 -m json.tool
+#   -> 200  {"email":"alexmova13@gmail.com","role":"superadmin","tenant":null,"plan":null,"features":[]}
+
+curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Dev-Email: nadie@ejemplo.com' localhost:8000/api/me
+#   -> 403  (email no pre-autorizado — no hay auto-registro)
+
+curl -s -o /dev/null -w '%{http_code}\n' -XPOST localhost:8000/chat \
+  -H 'content-type: application/json' -d '{"session_id":"t1","message":"hola"}'
+#   -> 200  (el cerebro de MC sigue vivo)
+```
+
+Dashboard (opcional, requiere `npm install` — puede pedir Node 20 para v3/v4, ver
+`dashboard/README.md`): `cd dashboard && cp .env.local.example .env.local && npm run dev`
+→ `http://localhost:3000` redirige a `/admin`, que pinta el JSON de `/api/me`.
+
 ---
 
 ### M1 — Superadmin mínimo (crear tenant, tienda, usuario)

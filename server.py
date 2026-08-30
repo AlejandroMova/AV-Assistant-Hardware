@@ -8,17 +8,21 @@ import logging
 import operator
 import os
 import time
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
 import anthropic
 from anthropic.types import ToolParam
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 load_dotenv()
+
+import auth  # noqa: E402 — leen env a nivel módulo; van después de load_dotenv()
+import db  # noqa: E402
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("altavision.chat")
 
@@ -552,14 +556,40 @@ async def responder_stream(historial, texto_usuario):
 
 
 # --- HTTP ---
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(app):
+    db.migrate()          # sync, corre una vez antes de servir
+    await db.pool.open()
+    yield
+    await db.pool.close()
+
+
+app = FastAPI(lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],  # ponytail: acotar al dominio de Vercel una vez que exista
-    allow_methods=["POST"],
+    allow_methods=["*"],  # el dashboard hace GET /api/me además del POST /chat
     allow_headers=["*"],
 )
+
+
+@app.get("/api/me")
+async def me(user: dict = Depends(auth.current_user)):
+    tenant = plan = None
+    if user["tenant_id"]:
+        row = await db.query_one(
+            "SELECT name, plan FROM tenants WHERE id = %s", (user["tenant_id"],)
+        )
+        if row:
+            tenant, plan = row["name"], row["plan"]
+    return {
+        "email": user["email"],
+        "role": user["role"],
+        "tenant": tenant,
+        "plan": plan,
+        "features": [],  # M6 llena esto desde PLAN_FEATURES[plan]
+    }
 
 
 def _historial_inicial():

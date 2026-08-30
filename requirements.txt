@@ -2,3 +2,7 @@ anthropic
 fastapi
 uvicorn[standard]
 python-dotenv
+psycopg[binary]
+psycopg-pool
+pyjwt[crypto]
+httpx
