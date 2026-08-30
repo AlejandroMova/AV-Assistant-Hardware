@@ -10,13 +10,19 @@ El notebook no es importable, así que se ejecutan sus celdas de código en un n
 y se verifica sobre eso. Efecto secundario útil: si una celda truena, los checks truenan.
 """
 
+import asyncio
 import json
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
+
 AQUI = Path(__file__).parent
 os.chdir(AQUI)  # load_catalog("catalog.csv") y load_dotenv() son relativos
+
+import server  # noqa: E402 — después del chdir: server.py hace load_catalog(...) al importar
 
 
 def cargar_notebook(path=AQUI / "main.ipynb"):
@@ -25,7 +31,10 @@ def cargar_notebook(path=AQUI / "main.ipynb"):
     fuente = "\n".join(
         "".join(celda["source"]) for celda in nb["cells"] if celda["cell_type"] == "code"
     )
-    ns = {"__name__": "notebook"}
+    # El notebook termina con una celda `repl()` interactiva; sin tty, input()
+    # tira EOFError y tumba la carga. Un input que devuelve "" hace que repl()
+    # corte su loop de inmediato, sin pedir nada ni gastar un token.
+    ns = {"__name__": "notebook", "input": lambda *a, **k: ""}
     exec(compile(fuente, str(path), "exec"), ns)
     return ns
 
@@ -217,6 +226,110 @@ def test_loop_devuelve_el_error_del_tool():
     assert "Error" in resultado["content"]
 
 
+# --- MC: blindaje de concurrencia y robustez de server.py ---
+# Estos prueban server.py (no el notebook): async, lock por sesión y la
+# invariante de que un turno fallido no corrompe el historial. Siguen sin gastar
+# un token — _una_llamada se reemplaza por un guion falso.
+
+
+def test_barrido_respeta_sesion_activa():
+    """MC.2 — una sesión vencida pero con el lock tomado (turno en vuelo)
+    sobrevive al barrido; una vencida y libre se borra."""
+    server.SESSIONS.clear()
+
+    async def run():
+        viva = server.get_session("viva")
+        libre = server.get_session("libre")
+        viejo = time.monotonic() - server.SESSION_TTL - 10
+        viva.last_seen = libre.last_seen = viejo
+        async with viva.lock:              # turno en vuelo
+            server.get_session("otra")     # cualquier get_session dispara el barrido
+        return "viva" in server.SESSIONS, "libre" in server.SESSIONS
+
+    viva_sigue, libre_sigue = asyncio.run(run())
+    assert viva_sigue, "no se debe barrer una sesión con un turno en vuelo"
+    assert not libre_sigue, "una sesión vencida y libre sí se barre"
+
+
+def test_lock_serializa():
+    """MC.2 — dos turnos concurrentes sobre el MISMO session_id se serializan en
+    vez de leer y pisar el mismo historial. Con el dict pelado de antes, fallaba."""
+    server.SESSIONS.clear()
+    en_vuelo = []
+    pico = []
+
+    async def fake_una_llamada(messages):
+        en_vuelo.append(1)
+        pico.append(len(en_vuelo))
+        await asyncio.sleep(0.05)
+        en_vuelo.pop()
+        yield SimpleNamespace(
+            stop_reason="end_turn",
+            content=[SimpleNamespace(type="text", text="ok")],
+            model_dump=lambda **kw: {"content": [{"type": "text", "text": "ok"}]},
+        )
+
+    async def run():
+        async def turno():
+            return [p async for p in server.procesar_turno("misma", "hola")]
+        return await asyncio.gather(turno(), turno())
+
+    real = server._una_llamada
+    server._una_llamada = fake_una_llamada
+    try:
+        r1, r2 = asyncio.run(run())
+    finally:
+        server._una_llamada = real
+
+    assert max(pico) == 1, f"los turnos no se serializaron (pico {max(pico)})"
+    assert any("reply" in p for p in r1) and any("reply" in p for p in r2)
+    assert any(p.get("status", "").startswith("Espera") for p in r1 + r2), "el 2º turno no vio ocupado al 1º"
+
+
+def test_error_no_corrompe_historial():
+    """MC.3 — un turno que revienta DESPUÉS de un tool_use devuelve el historial
+    idéntico al de entrada: nunca un tool_use huérfano (el 400 permanente)."""
+    entrada = [
+        {"role": "user", "content": "(customer opened the chat)"},
+        {"role": "assistant", "content": [{"type": "text", "text": "hola"}]},
+    ]
+    original = json.loads(json.dumps(entrada))  # copia para comparar
+    n = [0]
+
+    async def fake_una_llamada(messages):
+        n[0] += 1
+        if n[0] == 1:
+            yield SimpleNamespace(
+                stop_reason="tool_use",
+                content=[SimpleNamespace(type="tool_use", id="t1", name="search_catalog",
+                                         input={"query": "pintura"})],
+                model_dump=lambda **kw: {"content": [
+                    {"type": "tool_use", "id": "t1", "name": "search_catalog",
+                     "input": {"query": "pintura"}}]},
+            )
+            return
+        resp = httpx.Response(429, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
+        raise server.anthropic.RateLimitError("rate limited", response=resp, body=None)
+
+    async def run():
+        final = None
+        async for paso in server.responder_stream(entrada, "¿tienen pintura?"):
+            if not isinstance(paso, str):
+                final = paso
+        return final
+
+    real = server._una_llamada
+    server._una_llamada = fake_una_llamada
+    try:
+        final = asyncio.run(run())
+    finally:
+        server._una_llamada = real
+
+    assert final is not None and final["reply"]
+    assert final["historial"] == original, "un turno fallido alteró el historial devuelto"
+    assert entrada == original, "responder_stream mutó el historial de entrada en su lugar"
+
+
 if __name__ == "__main__":
     test_catalogo()
     test_search_catalog()
@@ -227,4 +340,7 @@ if __name__ == "__main__":
     test_loop_retoma_pause_turn()
     test_loop_no_se_cuelga_sin_end_turn()
     test_loop_devuelve_el_error_del_tool()
+    test_barrido_respeta_sesion_activa()
+    test_lock_serializa()
+    test_error_no_corrompe_historial()
     print("todo OK")

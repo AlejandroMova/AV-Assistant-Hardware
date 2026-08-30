@@ -1,11 +1,16 @@
 # Backend web — puerta HTTP sobre la misma lógica del notebook (main.ipynb).
 # Portado, no reescrito: ver CLAUDE.md, sección "El loop — run_conversation y responder".
 import ast
+import asyncio
 import csv
 import json
+import logging
 import operator
+import os
+import time
+from dataclasses import dataclass, field
 
-from anthropic import Anthropic, APIError
+import anthropic
 from anthropic.types import ToolParam
 from dotenv import load_dotenv
 from fastapi import FastAPI
@@ -14,9 +19,24 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 load_dotenv()
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("altavision.chat")
 
-client = Anthropic()
+# Una sola instancia a nivel módulo: un cliente por request abre un pool de
+# conexiones nuevo cada vez y agota sockets. max_retries / timeout son de MC.4 —
+# el SDK ya reintenta el 429 respetando retry-after, y ningún request se queda
+# los 10 min del default del SDK colgado mientras el cliente espera en un pasillo.
+client = anthropic.AsyncAnthropic(
+    api_key=os.getenv("ANTHROPIC_API_KEY", "missing"),  # "missing" deja correr tests.py sin llave
+    max_retries=4,
+    timeout=60.0,
+)
 model = "claude-haiku-4-5"
+
+# MC.4: la sobrecarga hacia la API se degrada en cola, no en 429s. N por env.
+API_SEM = asyncio.Semaphore(int(os.getenv("ANTHROPIC_MAX_CONCURRENCY", "20")))
+TURN_DEADLINE = 120   # s — tope total del turno, aparte del timeout por intento del cliente
+SESSION_TTL = 3600    # s — un cliente parado en un pasillo no vuelve al día siguiente
 
 # --- Config de tienda — una de estas por tenant, se llena en onboarding ---
 store_name = "Ferretería y Materiales Chiconcuac"
@@ -426,48 +446,93 @@ def _run_tools(content):
     return results, cards
 
 
-def responder_stream(historial, texto_usuario):
-    """Un turno completo del cliente, en vivo. Generador: yield de strings de
-    status mientras el modelo trabaja, y al final un dict {reply, cards,
-    historial_nuevo} — un solo yield final, distinguible por su tipo (dict vs str).
+def _stream_kwargs(messages):
+    return dict(
+        model=model,
+        max_tokens=4000,
+        system=[
+            {"type": "text", "text": SYSTEM_GENERIC, "cache_control": {"type": "ephemeral"}},
+            {"type": "text", "text": SYSTEM_STORE, "cache_control": {"type": "ephemeral"}},
+        ],
+        tools=TOOLS,
+        messages=messages,
+    )
 
-    Usa client.messages.stream() en vez de .create(): es la misma lógica de
-    responder() (mismo stop_reason, mismo despacho de tools, mismo orden), solo
-    que streameada — necesario para saber que un tool "está corriendo" mientras
-    corre y no después. Transporte, no cerebro: no hace falta reflejarlo en
-    run_conversation del notebook, que no tiene UI a la que darle progreso.
+
+async def _una_llamada(messages):
+    """Una ida a la API, streameada. Async generator: yield de labels de status
+    mientras el modelo trabaja y, al final, un yield del Message ya resuelto
+    (distinguible por tipo: str = status, Message = final).
+
+    El semáforo (MC.4) envuelve SOLO esto — no la ejecución de tools — para que
+    la sobrecarga espere en cola sin retener cupo mientras corre código local.
+    web_search sí queda adentro: es un server tool, corre dentro de la llamada.
+    """
+    async with API_SEM:
+        async with client.messages.stream(**_stream_kwargs(messages)) as stream:
+            async for event in stream:
+                if event.type == "content_block_start":
+                    label = STATUS_LABELS.get(getattr(event.content_block, "name", None))
+                    if label:
+                        yield label
+            message = await stream.get_final_message()
+            resp = getattr(stream, "response", None)
+            if resp is not None:  # MC.5 — avisa antes de que empiecen los 429
+                log.info("ratelimit %s", {k: v for k, v in resp.headers.items() if "ratelimit" in k})
+            yield message
+
+
+def _fallo(texto, historial):
+    # MC.3 — invariante: un turno que falla deja el historial EXACTO como estaba.
+    # Nunca un tool_use sin su tool_result: ese estado parcial es el 400 permanente.
+    return {"reply": texto, "cards": [], "historial": list(historial)}
+
+
+async def responder_stream(historial, texto_usuario):
+    """Un turno completo del cliente, en vivo. Async generator: yield de strings
+    de status mientras el modelo trabaja, y un único yield final de dict
+    {reply, cards, historial} — distinguible por su tipo (dict vs str).
+
+    Async de punta a punta (MC.1): el loop es I/O puro — espera a la API, no
+    calcula — así que N conversaciones son N corrutinas sobre un event loop, no
+    N hilos del threadpool de anyio. Los tres tools locales se quedan sync: son
+    microsegundos sobre una lista en memoria. Transporte, no cerebro — nada de
+    esto se refleja en run_conversation del notebook (ver CLAUDE.md).
     """
     messages = list(historial[-MAX_HISTORY:])
     messages.append({"role": "user", "content": texto_usuario})
     cards = []
 
     for _ in range(MAX_TURNS):
+        message = None
         try:
-            with client.messages.stream(
-                model=model,
-                max_tokens=4000,
-                system=[
-                    {"type": "text", "text": SYSTEM_GENERIC, "cache_control": {"type": "ephemeral"}},
-                    {"type": "text", "text": SYSTEM_STORE, "cache_control": {"type": "ephemeral"}},
-                ],
-                tools=TOOLS,
-                messages=messages,
-            ) as stream:
-                for event in stream:
-                    if event.type != "content_block_start":
-                        continue
-                    label = STATUS_LABELS.get(getattr(event.content_block, "name", None))
-                    if label:
-                        yield label
-                message = stream.get_final_message()
-        except APIError:
-            yield {"reply": "Se me trabó la conexión, ¿me repites la pregunta?", "cards": [], "historial": list(historial)}
+            async for paso in _una_llamada(messages):
+                if isinstance(paso, str):
+                    yield paso
+                else:
+                    message = paso
+        # MC.3 — cadena tipada: antes, un solo `except APIError` le daba el mismo
+        # mensaje a tres fallas muy distintas. El orden importa: RateLimitError y
+        # BadRequestError son subclases de APIStatusError, van antes.
+        except anthropic.RateLimitError:
+            yield _fallo("Hay mucha demanda ahorita, dame unos segundos y vuelve a preguntar.", historial)
+            return
+        except anthropic.APIConnectionError:
+            yield _fallo("Se me trabó la conexión, ¿me repites la pregunta?", historial)
+            return
+        except anthropic.BadRequestError:
+            log.exception("BadRequestError en un turno — se resetea la sesión")
+            paso = _fallo("Tuve un problema con esta conversación y la reinicié. ¿Me repites tu pregunta?", historial)
+            paso["reset"] = True   # procesar_turno rearma el historial desde el saludo
+            yield paso
+            return
+        except anthropic.APIStatusError:
+            yield _fallo("Algo falló de mi lado. Intenta de nuevo en un momento.", historial)
             return
 
-        # exclude_none=True: get_final_message() (a diferencia de .create()) regresa un
-        # ParsedMessage con un campo extra "parsed_output" (None) en cada bloque, que la
-        # API rechaza si se lo reenviamos tal cual en el próximo turno (400: "Extra
-        # inputs are not permitted"). Con exclude_none desaparece porque siempre es None.
+        # exclude_none=True: get_final_message() regresa un ParsedMessage con un campo
+        # extra "parsed_output" (None) en cada bloque, que la API rechaza al reenviarlo
+        # (400: "Extra inputs are not permitted"). Con exclude_none desaparece.
         messages.append({"role": "assistant",
                          "content": message.model_dump(mode="json", exclude_none=True)["content"]})
 
@@ -482,7 +547,8 @@ def responder_stream(historial, texto_usuario):
         cards.extend(new_cards)
         messages.append({"role": "user", "content": results})
 
-    yield {"reply": "No pude completar la búsqueda. Pregúntale a alguien del piso.", "cards": cards, "historial": messages}
+    yield {"reply": "No pude completar la búsqueda. Pregúntale a alguien del piso.",
+           "cards": cards, "historial": messages}
 
 
 # --- HTTP ---
@@ -495,9 +561,73 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Historial en memoria por sesión. ponytail: se pierde en cada restart/redeploy;
-# sube a Redis solo si el backend corre en más de una instancia.
-SESSIONS: dict[str, list] = {}
+
+def _historial_inicial():
+    # Primer mensaje de la sesión: prefill del saludo como turno de assistant ya
+    # "dicho". La API exige messages[0] == "user" — el trigger solo cumple esa
+    # regla, nunca se le muestra al cliente (ver GREETING arriba).
+    return [
+        {"role": "user", "content": "(customer opened the chat)"},
+        {"role": "assistant", "content": [{"type": "text", "text": GREETING}]},
+    ]
+
+
+@dataclass
+class Session:
+    historial: list
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    last_seen: float = field(default_factory=time.monotonic)
+
+
+# ponytail: dict EN PROCESO — se pierde en cada restart/redeploy y NO tolera
+# multi-instancia. Moverlo a Redis/Postgres es precondición de escalar a 2+
+# instancias de Railway, no una optimización (ver PLAN-DASHBOARD.md).
+SESSIONS: dict[str, Session] = {}
+
+
+def get_session(session_id):
+    now = time.monotonic()
+    # ponytail: barrido inline O(n) por request — cierra la fuga de memoria de
+    # MC.2 (cada QR nuevo crea un session_id y nada lo borraba). Hoy son decenas
+    # de sesiones vivas; si llegan a miles, heap por last_seen o Redis. El guard
+    # del lock evita barrer una sesión con un turno en vuelo.
+    for sid, s in list(SESSIONS.items()):
+        if now - s.last_seen > SESSION_TTL and not s.lock.locked():
+            del SESSIONS[sid]
+    sess = SESSIONS.get(session_id)
+    if sess is None:
+        sess = SESSIONS[session_id] = Session(historial=_historial_inicial())
+    sess.last_seen = now
+    return sess
+
+
+async def procesar_turno(session_id, mensaje):
+    """Serializa el turno contra su sesión y persiste el historial. Async
+    generator de dicts listos para SSE: {"status": ...} en vivo, y
+    {"reply", "cards"} al cerrar.
+
+    El lock se toma AQUÍ, no en chat_endpoint: StreamingResponse corre el
+    generador de forma perezosa, después de que el endpoint ya regresó, así que
+    tomarlo antes no serializa nada. Un doble tap (o dos pestañas) sobre el mismo
+    session_id espera en vez de pisar el historial y perder un turno (MC.2).
+    """
+    sess = get_session(session_id)
+    if sess.lock.locked():
+        yield {"status": "Espera, sigo con lo anterior…"}
+    async with sess.lock:
+        try:
+            async with asyncio.timeout(TURN_DEADLINE):
+                async for paso in responder_stream(sess.historial, mensaje):
+                    if isinstance(paso, str):
+                        yield {"status": paso}
+                        continue
+                    sess.historial = _historial_inicial() if paso.get("reset") else paso["historial"]
+                    sess.last_seen = time.monotonic()
+                    yield {"reply": paso["reply"], "cards": paso["cards"]}
+        except TimeoutError:
+            # Venció el deadline: no se toca sess.historial (invariante de MC.3).
+            log.warning("turno excedió %ss (sesión %s)", TURN_DEADLINE, session_id)
+            yield {"reply": "Esto está tardando más de lo normal. ¿Me repites la pregunta?", "cards": []}
 
 
 class ChatRequest(BaseModel):
@@ -506,26 +636,11 @@ class ChatRequest(BaseModel):
 
 
 @app.post("/chat")
-def chat_endpoint(req: ChatRequest):
-    # Primer mensaje de la sesión: prefill del saludo como turno de assistant
-    # ya "dicho", antes del mensaje real del cliente (ver GREETING arriba).
-    # La API exige que messages[0] sea "user" — el trigger de abajo solo
-    # existe para cumplir esa regla, nunca se le muestra al cliente.
-    historial = SESSIONS.get(req.session_id) or [
-        {"role": "user", "content": "(customer opened the chat)"},
-        {"role": "assistant", "content": [{"type": "text", "text": GREETING}]},
-    ]
-
-    def eventos():
-        # SSE: cada evento es una línea "data: <json>\n\n". Los de status
-        # ({"status": "..."}) son progreso en vivo; el último ({"reply": ...})
-        # cierra el turno y persiste la sesión.
-        for paso in responder_stream(historial, req.message):
-            if isinstance(paso, str):
-                yield f"data: {json.dumps({'status': paso}, ensure_ascii=False)}\n\n"
-                continue
-            SESSIONS[req.session_id] = paso["historial"]
-            final = {"reply": paso["reply"], "cards": paso["cards"]}
-            yield f"data: {json.dumps(final, ensure_ascii=False)}\n\n"
+async def chat_endpoint(req: ChatRequest):
+    async def eventos():
+        # SSE: cada evento es "data: <json>\n\n". procesar_turno ya entrega los
+        # dicts con su forma final (status o reply); aquí solo se serializan.
+        async for paso in procesar_turno(req.session_id, req.message):
+            yield f"data: {json.dumps(paso, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(eventos(), media_type="text/event-stream")
