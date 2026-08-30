@@ -1,0 +1,900 @@
+# Dashboard altavision — plan de construcción
+
+## Contexto
+
+Hoy existe **el cerebro del asistente, single-tenant**: `hardware/server.py` sirve `POST /chat` con
+`store_name`, `store_map` y `catalog.csv` hardcodeados a nivel módulo, sesiones en un dict en memoria,
+CORS abierto, sin auth y sin base de datos. El chat del cliente final (`hardware/web/index.html`) tiene
+un bloque `BRAND` que se edita a mano por tienda.
+
+Los 9 requisitos pedidos son, en el fondo, **un CRUD multi-tenant sobre datos que hoy no existen en
+ningún lado**. No hay dónde guardar un tenant, una tienda, un logo, un plan, ni un evento de búsqueda.
+Por eso el orden de construcción no sigue el orden de la lista: casi todo depende de una fundación
+(DB + multi-tenancy + auth) que hay que poner primero.
+
+Resultado esperado: un backend multi-tenant en Railway, un dashboard Next.js en Vercel con dos niveles
+(admin = retailer, superadmin = altavision), y el chat del cliente final servido por `store_id` desde
+la misma configuración.
+
+**Decisiones ya tomadas con el usuario:** branding por tenant · plan lo cambia solo superadmin ·
+analítica por agregados SQL sin LLM · pagos como registro manual (sin Stripe).
+
+---
+
+## Arquitectura
+
+```
+QR impreso en tienda
+        │  https://<tenant>.altavision.ai/<token>   (un QR por SUCURSAL)
+        ▼
+  chat.html (estático, Vercel)  ──GET /public/config──────┐   (brand + nombre, sin auth)
+        │                                                 │   tenant = Host, sucursal = path
+        └──POST /chat (SSE)───────────────────────────────┤   (ver "Esquema de URLs")
+                                                          ▼
+  Dashboard Next.js (Vercel) ──JWT Auth0──> FastAPI (Railway) ──> Postgres (Railway)
+   /admin/*     (role=admin)                    │
+   /superadmin/* (role=superadmin)              └──> Anthropic API (el cerebro de hoy)
+```
+
+**Reglas de frontera**
+- `/chat/*` y `/public/*` son públicos (los usa un cliente en la tienda, no tiene cuenta).
+- `/api/*` exige JWT de Auth0. El **tenant nunca viene del request** — sale de la fila `users` del
+  `sub` del token. Un admin no puede leer otro tenant ni mandando el id a mano.
+- Todo query a `catalog_items` / `events` / `stores` lleva `tenant_id` o `store_id` validado contra
+  ese usuario. Es la regla que no se relaja por ningún módulo.
+
+### Stack
+
+| Pieza | Elección | Por qué |
+|---|---|---|
+| Backend | FastAPI, el mismo proceso de `server.py` | Recicla el cerebro sin reescribirlo (CLAUDE.md: "Reciclar antes de crear") |
+| DB | Postgres en Railway, `psycopg` + SQL plano | 6 tablas no justifican ORM ni Alembic. Migraciones = archivos `.sql` numerados |
+| Auth | Auth0: `@auth0/nextjs-auth0` en front, `pyjwt[crypto]` + JWKS en back | Sin Auth0 Actions ni custom claims: rol y tenant salen de nuestra DB, una sola fuente de verdad |
+| Frontend | Next.js (App Router, TS) + Tailwind + shadcn/ui | CLAUDE.md; tokens de color copiados de `av-landing/tailwind.config.cjs` |
+| QR | `qrcode` npm, SVG en el browser | La URL sale de `stores.qr_token` → no hay imagen que guardar, ni tabla `qr_codes`, ni blob storage |
+| Chat del cliente | `web/index.html` movido a `public/chat.html` del app de Next | Sigue siendo estático; solo cambia de dónde lee `BRAND` |
+
+### Layout de archivos
+
+```
+hardware/                          # backend (Railway) — crece, no se muda
+  agent.py        # NUEVO: el cerebro. SYSTEM_GENERIC, tools, loop. Espejo de main.ipynb
+  db.py           # NUEVO: conexión + queries
+  server.py       # queda solo con rutas FastAPI
+  schema/001_init.sql ...
+  main.ipynb, tests.py, catalog.csv   # sin cambios de ubicación
+
+dashboard/                         # NUEVO repo/carpeta (Vercel)
+  app/(admin)/... app/(superadmin)/... app/api/auth/[auth0]/
+  public/chat.html                 # movido de hardware/web/index.html
+  lib/api.ts                       # fetch con el access token de Auth0
+```
+
+**Split de `server.py` en 3 archivos:** hoy son 531 líneas; con las rutas de 9 módulos pasaría de 1200.
+Tres archivos, no más. **La regla de espejo de CLAUDE.md ("`server.py` es una copia de `main.ipynb`")
+pasa a aplicar a `agent.py`** — hay que actualizar esa sección del CLAUDE.md en el M2.
+
+### Schema
+
+```sql
+-- 001_init.sql
+CREATE TABLE tenants (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name          text NOT NULL,
+  slug          text UNIQUE NOT NULL,               -- <slug>.altavision.ai — el link raíz (From Home)
+  plan          text NOT NULL DEFAULT 'esencial',   -- esencial | pro | escala
+  status        text NOT NULL DEFAULT 'activo',     -- activo | suspendido
+  last_payment_at date, next_due_at date,           -- registro manual, sin Stripe
+  brand_logo_url text, brand_accent text DEFAULT '#2bbffe',
+  brand_navbar_bg text DEFAULT '#091147', brand_navbar_text text DEFAULT '#ffffff',
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE stores (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id     uuid NOT NULL REFERENCES tenants ON DELETE CASCADE,
+  name text NOT NULL, location text, language text NOT NULL DEFAULT 'Spanish (México)',
+  qr_token      text UNIQUE NOT NULL,             -- <tenant>.altavision.ai/<token> — ver M4
+  store_map     text,                                -- el mapa de pasillos de SYSTEM_STORE
+  catalog_source text NOT NULL DEFAULT 'csv',        -- csv | api
+  catalog_updated_at timestamptz,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+
+-- El superadmin pre-autoriza un email; el sub de Auth0 se enlaza en el primer login.
+-- Así no se usa la Management API de Auth0 para nada.
+CREATE TABLE users (
+  email      text PRIMARY KEY,
+  auth0_sub  text UNIQUE,
+  role       text NOT NULL,                          -- admin | superadmin
+  tenant_id  uuid REFERENCES tenants ON DELETE CASCADE,  -- NULL para superadmin
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE catalog_items (
+  store_id uuid NOT NULL REFERENCES stores ON DELETE CASCADE,
+  sku text NOT NULL, name text, description text, category text, brand text,
+  price numeric, stock integer, image text,
+  PRIMARY KEY (store_id, sku)
+);
+
+CREATE TABLE events (
+  id bigserial PRIMARY KEY,
+  store_id uuid NOT NULL REFERENCES stores ON DELETE CASCADE,
+  session_id text NOT NULL,
+  ts timestamptz NOT NULL DEFAULT now(),
+  kind text NOT NULL,             -- user_message | search
+  query text,                     -- texto del cliente, o la query del tool
+  results_count integer,          -- solo kind='search' — 0 = no lo tenemos
+  skus jsonb                      -- SKUs devueltos, para cruzar categorías
+);
+CREATE INDEX ON events (store_id, ts DESC);
+```
+
+Migraciones: archivos `schema/NNN_*.sql` aplicados en orden por un `db.migrate()` al arrancar, con una
+tabla `_migrations` de una columna. *ponytail: es lo mínimo que no rompe; subir a Alembic solo si el
+schema empieza a cambiar semanal.*
+
+---
+
+## Esquema de URLs
+
+```
+https://chiconcuac.altavision.ai            → From Home  (raíz del tenant, sin token)
+https://chiconcuac.altavision.ai/9f3k2m8q   → QR de la sucursal Centro
+https://chiconcuac.altavision.ai/4b7xq2np   → QR de la sucursal Norte
+```
+
+**Un subdominio por cliente, un token por sucursal.** El `Host` identifica al tenant, el path identifica
+la sucursal. **Cada sucursal tiene su propio QR** y por lo tanto su propio token — nunca se comparte uno
+entre sucursales, porque cada una tiene catálogo, `store_map` y analítica propios.
+
+El subdominio (no `altavision.ai/cliente`) porque `CLAUDE.md:9` vende "un link con su marca";
+`altavision.ai/asistente` ya es la landing; y cada tenant queda en su propio origen, con lo que el
+`localStorage` del chat se aísla sin escribir código. En Vercel es un wildcard `*.altavision.ai` +
+middleware leyendo el `Host`.
+
+**El token es opaco, no un nombre legible.** No es para evitar que alguien comparta el link — eso no se
+puede impedir: la cámara de un teléfono abre el navegador sin `Referer`, igual que un link pegado, y
+además la URL le queda al cliente en el historial desde que escanea. Es para poder **rotarlo**:
+`POST /api/admin/stores/{id}/rotate-token` genera uno nuevo, se reimprime ese cartel y todas las copias
+viejas mueren, incluidas las que viven en historiales ajenos. Esa palanca solo existe si el token nunca
+fue un nombre adivinable, y no se puede agregar después sobre carteles ya impresos.
+
+**From Home no se programa por ahora — decisión tomada.** `CLAUDE.md:7-17` lo define como producto
+aparte incluido en el plan Pro, y se construirá cuando haya un cliente que lo contrate. Lo que sí queda
+hecho desde ahora es **la ruta reservada**: la raíz del subdominio existe y no sirve el chat de ninguna
+sucursal. Que el esquema de URLs ya la contemple es justo lo que hace que después sea un cambio chico
+— el trabajo real será en el cerebro (`search_catalog` devolviendo en qué sucursal está cada
+resultado), no en el ruteo ni en el schema.
+
+Mientras tanto, la raíz responde una página simple con la marca del tenant y sus sucursales. Ese es el
+comportamiento por default, no un placeholder que haya que reemplazar.
+
+---
+
+## Concurrencia
+
+Varias conversaciones a la vez — y varias en la misma tienda — es el caso normal, no el borde:
+un QR en un pasillo un sábado son N clientes simultáneos en el mismo `store_id`. Esto cambia cosas
+concretas del código de hoy.
+
+### Lo que NO es problema (varias conversaciones en la misma tienda)
+
+- `CATALOG` / `CATALOG_BY_SKU` son **solo lectura** después de cargar. N conversaciones leyendo el mismo
+  catálogo no se pisan; no hace falta ningún lock.
+- `search_catalog`, `calculate` y `show_product_card` no guardan estado entre llamadas.
+- El `session_id` sale de `crypto.randomUUID()` en el `localStorage` de cada teléfono
+  (`index.html:262-266`), así que dos clientes en la misma tienda **nunca** comparten historial.
+- Cada conversación es una llamada independiente a la API de Anthropic. No hay noción de "sesión"
+  del lado de Anthropic: el historial lo mandamos nosotros completo en cada request. Concurrencia
+  entre conversaciones distintas es, para la API, simplemente requests distintos.
+
+**Una regla de disciplina que sí hay que respetar** (M3, recarga de catálogo): al subir un CSV nuevo se
+**reemplaza el objeto `store`** en el caché, nunca se muta la lista en su lugar. Un
+`CATALOG.clear()` + `extend()` haría que un `search_catalog` en vuelo vea un catálogo vacío a media
+respuesta. Reemplazar el objeto deja a las conversaciones en curso terminando con el catálogo con el
+que empezaron, que es el comportamiento correcto. Cero código extra, solo no hacer lo incorrecto.
+
+### Problema 1 — el techo real son 40 hilos, y no es la API
+
+`chat_endpoint` es `def` (sync) y `responder_stream` es un generador sync. Starlette corre endpoints
+sync en el threadpool de anyio, **40 hilos por default** (verificado en el venv del proyecto), y
+`StreamingResponse` sobre un iterador sync se itera en ese **mismo** threadpool.
+
+Cada conversación ocupa un hilo **durante todo el loop**: hasta `MAX_TURNS=10` idas a la API más lo que
+tarde `web_search`. Un turno con búsqueda web son 15-30s. O sea:
+
+- Techo de ~40 conversaciones concurrentes, y la 41 se forma en cola sin timeout — el cliente ve el
+  spinner colgado, no un error.
+- El threadpool es **compartido con todas las rutas sync**: 40 clientes chateando dejan `/api/*` sin
+  hilos. Un tenant ocupado tumba el dashboard de todos los demás.
+
+**Fix (va en M2):** `async def` + `AsyncAnthropic` + `client.messages.stream()` async. El loop es I/O puro
+— espera a la API, no calcula. Con async, 40 conversaciones son 40 corrutinas sobre un event loop, no 40
+hilos, y el techo pasa a ser el rate limit de Anthropic en vez de un número arbitrario de anyio.
+`search_catalog` sobre unos miles de filas son microsegundos y no bloquea el loop de forma apreciable;
+si algún catálogo llega a ~100k filas, ahí sí `await anyio.to_thread.run_sync(...)`. Es el momento
+correcto de hacerlo porque M2 ya reescribe esas funciones.
+
+*Mantener `client` como una sola instancia a nivel módulo.* Un cliente por request crea un pool de
+conexiones nuevo cada vez y agota sockets.
+
+### Problema 2 — doble tap rompe la sesión de forma permanente
+
+`SESSIONS[session_id]` es un dict plano. Si el cliente da doble tap en enviar (un teléfono, de pie, en un
+pasillo — pasa), o abre dos pestañas: los dos requests leen el **mismo** `historial`, corren en paralelo,
+y el último en terminar pisa al otro. Se pierde un turno.
+
+Y hay una forma peor de fallar: si el turno perdido dejó un `tool_use` sin su `tool_result`, la API
+**rechaza el siguiente request con 400** y esa sesión queda rota para siempre. El cliente no puede seguir
+y no hay mensaje de error que se lo explique. Es el bug más feo de la lista porque es silencioso.
+
+**Fix (va en M2):** un `asyncio.Lock` por `session_id`; el segundo request espera al primero. Además el
+frontend deshabilita el botón mientras hay un turno en vuelo — pero eso es UX, no correctitud: el
+backend serializa igual. No confiar en el frontend para esto.
+
+### Problema 3 — los rate limits de Anthropic son por organización, no por tienda
+
+Hay **una sola** `ANTHROPIC_API_KEY`, así que RPM / ITPM / OTPM son de la cuenta y se comparten entre
+todos los tenants. Una ferretería grande un sábado consume la cuota y las demás tiendas empiezan a
+recibir 429. Esto es un riesgo de negocio, no solo técnico: un cliente degrada el servicio de otro.
+
+Hoy `except APIError` (`server.py:463`) atrapa el 429 junto con todo lo demás y contesta "Se me trabó la
+conexión, ¿me repites la pregunta?" — **mata el turno** por algo que es transitorio y se resuelve solo.
+
+Fixes, en orden de esfuerzo:
+
+1. **Chain de excepciones específico** en vez del `except APIError` genérico (la doc del SDK lo pide
+   explícitamente): `RateLimitError` → "hay mucha demanda, dame unos segundos" **conservando el
+   historial**; `APIConnectionError` → transitorio, reintentar; `BadRequestError` (400) → es un bug
+   nuestro, loggear con `session_id` y **no** reintentar. Hoy los tres dan el mismo mensaje.
+2. **`max_retries=4`** en el constructor del cliente (default 2). El SDK ya respeta el header `retry-after`.
+3. **Timeout por request de ~60s** (`client.with_options(timeout=60.0)`). El default del SDK son
+   **10 minutos** — nadie espera 10 minutos parado en un pasillo, y mientras tanto ocupa una corrutina.
+4. **Semáforo global** (`asyncio.Semaphore(N)`, N por env) alrededor de la llamada a la API. No busca
+   respetar el límite con exactitud, sino que la sobrecarga se degrade **en cola** en vez de en 429s.
+5. **Loggear `x-ratelimit-remaining-*`** de las respuestas. Es lo que avisa *antes* de que empiecen los
+   429, en vez de enterarse por un cliente molesto.
+
+*Upgrade path cuando el volumen lo justifique:* una API key por tenant grande. Aísla el blast radius y
+da atribución de costo por cliente gratis. No construirlo hoy.
+
+### Problema 4 — prompt caching bajo concurrencia
+
+Dos hechos de la documentación, y el segundo cambia cómo hay que ver el caching en este producto:
+
+**(a) Los requests concurrentes en frío no comparten caché.** Una entrada es legible solo después de que
+la primera respuesta *empieza a streamear*; N requests paralelos con el mismo prefijo pagan **todos**
+cache-write y ninguno lee. 5 clientes entrando a la misma tienda en frío = 5 escrituras a 1.25×.
+Se resuelve con **pre-warming**: un request `max_tokens: 0` al cargar el store en caché, que escribe el
+prefijo y devuelve de inmediato.
+
+**Pero hoy sería un no-op.** El `CLAUDE.md` ya lo documenta: `tools + system` van en ~1900 tokens y el
+mínimo cacheable de Haiku 4.5 son 4096, así que los `cache_control` no cachean nada. **No construir el
+pre-warming hasta que el prefijo pase de 4096 tokens o el modelo default se mueva a Sonnet 5** (piso
+1024). Queda escrito como condicional, no como tarea.
+
+**(b) Los cache reads no cuentan para el rate limit de input tokens** en la Claude API (Haiku 3.5 es la
+única excepción documentada; Haiku 4.5 no lo es). Esto convierte al caching de "ahorro de dinero" en
+**"techo de concurrencia"**: cuando el prefijo supere los 4096 tokens, los reads dejan de consumir ITPM y
+la capacidad concurrente real de la cuenta sube. Es el argumento más fuerte para crecer el contenido
+estable del prompt o mover el default a Sonnet 5 — y es una razón nueva, distinta del costo, que no
+estaba considerada en la sección de caching del `CLAUDE.md`.
+
+### Regla de escalado horizontal (precondición, no optimización)
+
+`SESSIONS` es un dict **en proceso**. Con **1 instancia** de Railway está bien y así se queda.
+
+En el momento que se escale a **2+ instancias**, un cliente cuyo segundo mensaje aterrice en la otra
+instancia pierde toda la conversación — y no de forma limpia: arranca de cero, sin saludo, sin contexto.
+**Escalar horizontalmente sin mover `SESSIONS` a Redis o Postgres primero rompe las sesiones en
+producción de forma no obvia.** El trigger para migrar el historial es "vamos a poner una segunda
+instancia", no "hay muchos usuarios".
+
+El caché de stores con TTL de 60s (M2) sí tolera multi-instancia — por eso es TTL y no invalidación
+explícita. El que no tolera es `SESSIONS`.
+
+---
+
+## Módulos
+
+Cada módulo es una unidad de trabajo para un agente. **Un agente lee su módulo + este encabezado + el
+`hardware/CLAUDE.md`, y nada más.** El campo "No construir" es tan vinculante como el contrato.
+
+### MC — Blindar el chat actual (concurrencia y robustez)
+**Depende de:** nada. **Va ANTES de M0.** **Toca solo `hardware/server.py` + `tests.py`.**
+
+Estos no son preparativos para el dashboard: son **bugs en el código que corre hoy** para la tienda que
+ya está en producción. Se arreglan primero, contra un solo store, donde se pueden verificar en
+aislamiento — sin DB, sin Auth0, sin multi-tenancy. Si se metieran dentro de M2, el módulo más riesgoso
+del plan cargaría además seis cambios de concurrencia, y cuando algo fallara no se sabría cuál fue.
+
+MC cambia la **forma** del loop (sync→async, locking, errores). M2 cambia de **dónde salen los datos**
+(globals → objeto por store). Son ejes ortogonales sobre la misma función, y hacer MC primero significa
+que M2 porta código ya correcto en vez de arrastrar los bugs a una superficie más grande.
+
+**No hay que replicar nada de MC a `main.ipynb`.** El `CLAUDE.md` ya lo resuelve: `responder_stream` es
+*"transporte, no cerebro"*. La regla de espejo aplica a system prompts, tools y forma del loop — no a
+async, locks ni manejo de errores HTTP. No meter `asyncio` al notebook.
+
+#### MC.1 — async de punta a punta
+
+`chat_endpoint` es `def` sync y `responder_stream` es un generador sync → los dos corren en el
+threadpool de anyio (40 hilos, compartidos con TODAS las rutas sync). Ver "Problema 1" arriba.
+
+Verificado contra el SDK instalado (`anthropic` 0.122.0): `AsyncAnthropic.messages.stream()` devuelve un
+`AsyncMessageStreamManager` (`async with`), `AsyncMessageStream` soporta `async for event in stream`, y
+`get_final_message()` es corrutina (`await`).
+
+```python
+client = anthropic.AsyncAnthropic(max_retries=4, timeout=60.0)
+
+async def responder_stream(historial, texto_usuario):   # async generator
+    async with client.messages.stream(...) as stream:
+        async for event in stream: ...                  # mismos content_block_start
+        message = await stream.get_final_message()
+
+@app.post("/chat")
+async def chat_endpoint(req):
+    async def eventos(): ...                            # async generator
+    return StreamingResponse(eventos(), media_type="text/event-stream")
+```
+
+Los tres tools (`search_catalog`, `calculate`, `show_product_card`) **se quedan sync** y se llaman
+directo: son microsegundos sobre una lista en memoria. *ponytail: si un catálogo llega a ~100k filas,
+`await anyio.to_thread.run_sync(...)` sobre `search_catalog` — no antes.* Cuando M2 meta escrituras a
+Postgres dentro del loop, ésas sí necesitan `psycopg.AsyncConnection` o `to_thread`.
+
+#### MC.2 — sesiones: lock por sesión + expiración
+
+Cierra dos agujeros a la vez: el doble tap que rompe la sesión ("Problema 2") y una **fuga de memoria
+que ya existe hoy** — cada escaneo de QR crea un `session_id` nuevo en `SESSIONS` y nada lo borra nunca.
+
+```python
+@dataclass
+class Session:
+    historial: list
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    last_seen: float = field(default_factory=time.monotonic)
+
+SESSIONS: dict[str, Session] = {}
+SESSION_TTL = 3600   # un cliente parado en un pasillo no vuelve al día siguiente
+
+def get_session(session_id):
+    now = time.monotonic()
+    # ponytail: barrido inline O(n) por request. Hoy son decenas de sesiones vivas;
+    # si llegan a miles, pasar a heap por last_seen (o a Redis, ver regla de escalado).
+    for sid, s in list(SESSIONS.items()):
+        if now - s.last_seen > SESSION_TTL and not s.lock.locked():
+            del SESSIONS[sid]        # el guard del lock evita matar un turno en vuelo
+    ...
+```
+
+**El lock se toma DENTRO del generador `eventos`, no en `chat_endpoint`** — `StreamingResponse` corre el
+generador de forma perezosa, después de que el endpoint ya regresó; tomarlo en el endpoint no serializa
+nada. Y como el segundo request se queda esperando en silencio, se avisa antes:
+
+```python
+async def eventos():
+    if sess.lock.locked():
+        yield sse({"status": "Espera, sigo con lo anterior…"})   # el front ya pinta status
+    async with sess.lock:
+        ...
+```
+
+#### MC.3 — errores tipados + la invariante que evita la muerte permanente
+
+**Invariante: un turno que falla deja el historial exactamente como estaba antes del turno.** Nunca un
+estado parcial con un `tool_use` sin su `tool_result` — eso es lo que provoca el 400 permanente.
+El código de hoy **ya cumple** esta invariante (`responder_stream` arma `messages` como copia local y el
+path de error hace `yield ... list(historial)`), pero lo cumple por accidente y nadie lo prueba. MC la
+vuelve explícita y le pone test, para que ningún refactor futuro — empezando por M2 — la rompa sin ruido.
+
+Chain de excepciones en vez del `except APIError` de `server.py:463`, que hoy le da el mismo mensaje a
+tres fallas muy distintas:
+
+| Excepción | Qué es | Qué hacer |
+|---|---|---|
+| `RateLimitError` | 429, transitorio, culpa del volumen | "Hay mucha demanda ahorita, dame unos segundos" — el SDK ya reintentó 4 veces respetando `retry-after` |
+| `APIConnectionError` | red | El mensaje de hoy ("se me trabó la conexión") |
+| `BadRequestError` | 400 — **bug nuestro** | `log.exception` con el `session_id` **y resetear `sess.historial`** |
+| `APIStatusError` | el resto (500/529) | Mensaje genérico |
+
+El reset en el 400 es la **salida de emergencia** para las sesiones que ya quedaron corruptas antes de
+este arreglo: sin él, un cliente con un `tool_use` huérfano en su historial sigue atorado para siempre
+aunque el lock ya impida que vuelva a pasar.
+
+#### MC.4 — presión hacia la API: semáforo, timeout, deadline
+
+```python
+API_SEM = asyncio.Semaphore(int(os.getenv("ANTHROPIC_MAX_CONCURRENCY", "20")))
+```
+
+El semáforo envuelve **solo el bloque del stream**, no la ejecución de tools — así la sobrecarga se
+degrada en cola en vez de en 429s, sin retener cupo mientras corre código local. (`web_search` sí queda
+adentro: es un server tool, corre dentro de la llamada.)
+
+**Y un deadline total del turno.** `timeout=60.0` es por intento, y con `max_retries=4` el peor caso son
+~300s por llamada × `MAX_TURNS=10`. Nadie espera eso de pie en un pasillo:
+
+```python
+async with asyncio.timeout(120):     # stdlib, 3.12 — verificado
+    async for paso in responder_stream(...): ...
+```
+
+#### MC.5 — ver el rate limit antes de que duela
+
+`AsyncMessageStream.response` es la respuesta httpx (verificado), así que los headers están a mano.
+Loggear los que matcheen `ratelimit` en vez de nombrar uno solo — es una línea y es robusto al prefijo
+exacto (`anthropic-ratelimit-*` vs `x-ratelimit-*`, que no dejé fijado):
+
+```python
+log.info("ratelimit %s", {k: v for k, v in stream.response.headers.items() if "ratelimit" in k})
+```
+
+Es lo que avisa *antes* de los 429, en vez de enterarse por un cliente molesto.
+
+#### MC.6 — tests
+
+`tests.py` ya corre sin llave y sin internet contra un `chat` falso, y `asyncio.run()` es stdlib —
+no hace falta `pytest-asyncio` ni ninguna dependencia nueva. Tres pruebas:
+
+- `test_lock_serializa`: dos `responder_stream` concurrentes con el MISMO `session_id` se serializan y
+  los dos historiales quedan válidos. Con el dict pelado de hoy, esta prueba falla.
+- `test_error_no_corrompe_historial`: un `chat` falso que revienta con `RateLimitError` **después** de un
+  `tool_use` → el historial devuelto es idéntico al de entrada. Es la invariante de MC.3.
+- `test_sesion_activa_no_se_barre`: una sesión vencida pero con el lock tomado sobrevive al barrido.
+
+**No construir:** Redis, colas, workers, métricas con Prometheus, circuit breakers. Todo MC son ~80 líneas
+sobre `server.py` usando solo stdlib y lo que el SDK ya trae.
+
+**Aceptación:** `python tests.py` pasa con las tres pruebas nuevas. Prueba manual: 20 sesiones simultáneas
+contra el backend terminan las 20 con su historial correcto, y el dashboard (cuando exista) responde
+mientras tanto. Doble tap en el botón de enviar no rompe la conversación.
+
+---
+
+### M0 — Fundación: DB + Auth0
+**Depende de:** MC (que es independiente, pero va antes). **Bloquea:** todo lo demás.
+
+- Provisionar Postgres en Railway; `db.py` con pool de `psycopg`, `migrate()`, y helpers `query`/`execute`.
+- `001_init.sql` con el schema completo de arriba.
+- Auth0: una API (audience `https://api.altavision.ai`) y una SPA/Regular Web App para el dashboard.
+- `auth.py`: dependencia FastAPI `current_user()` — verifica RS256 contra el JWKS de Auth0 (cacheado),
+  saca el `email` del token, busca la fila en `users`; si `auth0_sub` es NULL lo enlaza; si no hay fila,
+  **403** (no auto-registro). Devuelve `{email, role, tenant_id}`.
+- `require_superadmin()` como segunda dependencia.
+- `GET /api/me` → `{email, role, tenant, plan, features}`.
+- Next.js: `@auth0/nextjs-auth0`, middleware que protege `/admin/*` y `/superadmin/*`,
+  `lib/api.ts` que adjunta el access token a cada fetch.
+- Seed: un superadmin con el email del usuario (`alexmova13@gmail.com`) insertado por `db.migrate()`
+  si la tabla `users` está vacía.
+
+**No construir:** ninguna pantalla de producto. M0 termina cuando login funciona y `/api/me` responde.
+**Aceptación:** login por Auth0 → `/admin` muestra el JSON de `/api/me`. Un email no pre-autorizado recibe 403.
+
+---
+
+### M1 — Superadmin mínimo (crear tenant, tienda, usuario)
+**Depende de:** M0. **Bloquea:** M2–M9 (sin un tenant no hay nada que probar).
+
+Solo el CRUD que desbloquea a los demás. La vista completa de superadmin es M9.
+
+```
+POST/GET  /api/admin/tenants            {name, slug, plan}
+POST/GET  /api/admin/tenants/{id}/stores {name, location, language, store_map}
+                                        # qr_token se genera solo, no se pide
+POST      /api/admin/users              {email, role, tenant_id}
+```
+Todas con `require_superadmin()`. Pantalla `/superadmin`: tabla de tenants + formulario de alta,
+detalle de tenant con sus tiendas y usuarios.
+
+**No construir:** edición de plan, fechas de pago, analítica cruzada — eso es M9.
+**Aceptación:** crear tenant "Ferretería Chiconcuac" + su tienda con el `store_map` real de
+`server.py:26-36`, y un usuario admin. Ese admin entra y ve su tenant, no otros.
+
+---
+
+### M2 — Chat multi-tenant (el refactor central)
+**Depende de:** M1. **Bloquea:** M3, M5, M7.
+
+El módulo con más riesgo: toca el cerebro. Es exactamente el refactor que `hardware/CLAUDE.md` deja
+pendiente en "Multi-tenant real (store_id, un solo backend, N tiendas)".
+
+1. Extraer a `agent.py`: `SYSTEM_GENERIC`, los 4 schemas de tools, `calculate`, `show_product_card`,
+   `search_catalog`, `responder_stream`. **`SYSTEM_GENERIC` no se toca** — es idéntico para toda tienda
+   y es el bloque de cache compartido (ver CLAUDE.md, "Prompt caching multi-tenant").
+2. Los globals `CATALOG` / `CATALOG_BY_SKU` / `SYSTEM_STORE` dejan de ser globals y pasan como argumento:
+   `responder_stream(historial, texto, store)` donde `store` es un dataclass
+   `{id, name, location, language, store_map, catalog, catalog_by_sku, brand}`.
+   `search_catalog` y `show_product_card` se cierran sobre ese `store` (closures dentro del turno);
+   `TOOL_FUNCS` se arma por request. **`SYSTEM_STORE` se construye con el mismo f-string de hoy** para
+   que los bytes sean estables entre requests del mismo store — de eso depende el cache.
+3. `load_store(store_id)` en `db.py`, con caché en proceso de 60s.
+   *ponytail: TTL en vez de invalidación explícita — funciona igual con varias instancias de Railway.*
+4. Rutas públicas resueltas por **host + path** (ver "Esquema de URLs" arriba): el `Host` da el tenant
+   (subdominio = `tenants.slug`), el path da la sucursal (`stores.qr_token`). Path vacío = From Home.
+   `POST /chat` y `GET /public/config` leen los dos. `/api/*` sigue usando el uuid.
+   404 si el store no existe o su tenant está `suspendido`.
+5. `web/index.html` → `dashboard/public/chat.html`: `BRAND` deja de ser constante, sale de
+   `GET /public/config` con el token leído de `?t=`. `applyBrand()` (líneas 236-253) no cambia.
+   El `session_id` de `localStorage` queda aislado solo: cada tenant es su propio origen.
+   Rewrite en `next.config`: `/:token` → `/chat.html?t=:token`.
+6. **Instrumentar `events` aquí, no en M7**: un INSERT `kind='user_message'` al entrar el turno y uno
+   `kind='search'` dentro de `_run_tools` cuando el tool es `search_catalog` (con `results_count` y
+   `skus`). Son ~8 líneas y hacen que M7 llegue con datos históricos en vez de una tabla vacía.
+7. CORS: cerrar `allow_origins` al dominio de Vercel (hoy `["*"]`, `server.py:493`).
+8. **Actualizar `hardware/CLAUDE.md`**: la regla de espejo con `main.ipynb` ahora apunta a `agent.py`;
+   completar la sección "Comandos de desarrollo" que está vacía.
+9. **Concurrencia: ya viene resuelta de MC** — este módulo hereda el loop async, el lock por sesión y
+   el chain de errores. Lo único que M2 agrega encima:
+   - `Session` gana `store_id`; el barrido y el lock no cambian.
+   - Las escrituras a `events` (punto 6) van con `psycopg.AsyncConnection` o `to_thread` — no bloquear
+     el event loop con I/O de DB dentro del turno.
+   - **Preservar la invariante de MC.3** al portar el loop: un turno que falla no deja historial parcial.
+     `test_error_no_corrompe_historial` es lo que lo detecta.
+   - **No** construir pre-warming de caché: hoy sería un no-op (prefijo < 4096 tokens en Haiku 4.5).
+
+**No construir:** subida de CSV (M3) ni edición de branding (M5) — el catálogo de la tienda de prueba se
+carga con un script de seed que lee `catalog.csv`.
+**Aceptación:** `python tests.py` pasa (cubre el orden de tools y las 4 salidas del loop). Dos stores con
+catálogos distintos responden distinto en el mismo backend. **Prueba de concurrencia:** 20 sesiones
+simultáneas contra el mismo `store_id` terminan las 20 con historiales correctos y separados; y dos
+requests con el MISMO `session_id` disparados a la vez se serializan en vez de corromper la sesión
+(este último se puede cubrir en `tests.py` con un `chat` falso, sin gastar un token).
+
+---
+
+### M3 — Catálogo: subir CSV + estado (req. 5)
+**Depende de:** M2. **Nivel:** admin.
+
+#### Cómo entra un CSV a la base
+
+**El archivo CSV nunca se guarda.** Se lee, se convierte en filas, y se tira. Lo que queda en la base
+son los productos, no el archivo:
+
+```
+catalogo.csv  (lo que sube el cliente)
+  Código,Nombre,Categoría,Marca,Precio,Existencia,Imagen
+  PT-2001,Pintura exterior impermeable 1gal,Pintura,ComexPro,28.50,34,https://...
+        │
+        │  parse_catalog() traduce los headers con HEADER_ALIASES
+        │  (Código→sku, Existencia→stock, …) — ya existe en server.py:147-159
+        ▼
+tabla catalog_items  (una fila por producto, por tienda)
+  store_id                              sku      name                    price  stock
+  a1b2…-tienda-centro                   PT-2001  Pintura exterior…       28.50     34
+```
+
+Un CSV de 500 productos son 500 `INSERT`. Volver a subir el catálogo es `DELETE` de las filas de esa
+tienda + `INSERT` de las nuevas, en una transacción: o entra completo o no entra nada.
+
+**`catalog_source` no guarda el CSV** — es solo una etiqueta de texto (`'csv'` o `'api'`) que dice *de
+dónde vino* este catálogo, para que la pantalla muestre "Subido por CSV hace 2 días" en vez de
+"Sincronizado por API hace 10 minutos". Nada más.
+
+**En Railway:** un plugin de Postgres en el proyecto, que da el `DATABASE_URL`; las filas viven ahí y
+Railway se encarga del disco y los respaldos. **No se guarda el CSV en el disco del contenedor** — el
+filesystem de Railway es efímero y se borra en cada redeploy, así que un archivo ahí desaparecería solo.
+Ésa es la razón concreta de que el catálogo viva en Postgres y no como archivo.
+
+Para el chat, el catálogo se sigue leyendo **desde memoria** como hoy (`CLAUDE.md:43-49`): `load_store()`
+lo trae de Postgres una vez y lo cachea 60s, así que `search_catalog` no toca la base en cada pregunta.
+Postgres es dónde vive, no dónde se busca.
+
+- Refactorizar `load_catalog(path)` → `parse_catalog(fileobj)`: misma tabla `HEADER_ALIASES`
+  (`server.py:147-159`), mismo casteo de `price`/`stock`, pero **devuelve `(rows, warnings)` en vez de
+  `print`** — los warnings son lo que la UI enseña ("ninguna columna se mapeó a `precio`").
+  `load_catalog(path)` se queda como wrapper de una línea para el notebook y `tests.py`.
+- `POST /api/stores/{id}/catalog` (multipart): parsea → si hay error, 400 con los warnings y **no toca la
+  DB** → si no, `DELETE + INSERT` de `catalog_items` en una transacción, `catalog_updated_at = now()`.
+- `GET /api/stores/{id}/catalog/status` → `{items, updated_at, source, warnings, sample: [5 filas]}`.
+- Pantalla `/admin/catalogo`: drop zone, preview de las primeras filas ANTES de confirmar, warnings en
+  amarillo, y la tarjeta "Última actualización: hace X" por tienda.
+- Para `catalog_source='api'`: la tarjeta muestra el estado y la última sincronización. **Hoy no hay
+  ninguna integración API** — se muestra como "no configurado", no se inventa un conector.
+
+**No construir:** conectores a POS, sincronización programada, edición fila por fila.
+**Aceptación:** subir `hardware/catalog.csv` (headers en español: `Código,Nombre,Categoría,...`) carga los
+productos y el chat de esa tienda los encuentra. Un CSV con headers desconocidos avisa y no borra el catálogo previo.
+
+---
+
+### M4 — Generador de QRs (req. 2 y 7)
+**Depende de:** M1. **Paralelizable con M3/M5.** **Nivel:** superadmin, 100%.
+
+Los requisitos 2 y 7 son el mismo módulo. **El QR es por TIENDA, no por tenant**, y apunta al chat de
+*esa* tienda — un tenant con 4 sucursales tiene 4 QRs distintos, cada uno abriendo su propio catálogo,
+su propio `store_map` y su propia analítica. Es la regla que no se puede confundir en este módulo.
+
+El QR **no se guarda en ningún lado**: su contenido sale de `stores.qr_token`
+(`https://{tenant}.altavision.ai/{token}`), así que "se genera una vez que se introduce el tenant" ya es cierto sin hacer nada — existe desde el
+instante en que existe la tienda. Nada de tabla `qr_codes` ni de blob storage.
+
+**El admin (retailer) no ve QRs.** Si pierde un impreso, lo pide por el botón de soporte (M8) y
+altavision se lo manda. Decisión explícita del usuario.
+
+#### Qué entrega el módulo
+
+La salida de M4 **alimenta un paso manual posterior**: el operador de altavision descarga los assets y
+se los pasa a Claude Design, que compone el cartel de pasillo. Por eso M4 **no** diseña la pieza impresa
+— solo produce material limpio. Pantalla `/superadmin/qr`, por tienda:
+
+| Asset | Formato | Por qué así |
+|---|---|---|
+| QR | **SVG** (principal) + PNG | El SVG es vectorial: escala a un cartel tamaño carta sin pixelearse. El PNG es el fallback para pegar rápido |
+| Logo del tenant | link de descarga a `brand_logo_url` | Claude Design lo necesita para componer el cartel |
+| Colores | `brand_accent` / `brand_navbar_bg` en hex, con click-to-copy | Lo mismo, y evita que alguien los saque a ojo de una captura |
+| URL en texto | — | **No se imprime.** El token es opaco a propósito (ver "Esquema de URLs"): una URL legible en el cartel reabre justo lo que el token cierra |
+
+#### Cómo se generan
+
+No se "generan" y se guardan: el contenido del QR es función pura del `qr_token`, así que se dibuja en
+el browser cuando alguien abre la pantalla. Librería `qrcode` (npm, **v1.5.4, MIT** — verificado), que
+corre del lado del cliente:
+
+```js
+import QRCode from "qrcode";
+
+const url = `https://${tenant.slug}.altavision.ai/${store.qr_token}`;
+
+// SVG — el entregable principal, el que va a Claude Design
+const svg = await QRCode.toString(url, {
+  type: "svg", errorCorrectionLevel: "H", margin: 2,
+  color: { dark: "#000000", light: "#ffffff" },
+});
+
+// PNG — respaldo. width explícito: el default (~200px) se ve pixeleado impreso
+const png = await QRCode.toDataURL(url, { errorCorrectionLevel: "H", margin: 2, width: 2048 });
+```
+
+La descarga es un `Blob` + `<a download>`, sin librería extra. Tres detalles que no son obvios:
+
+- **Corrección `H`** porque el cartel se ensucia, se despega y se raya en una ferretería. **`margin: 2`**
+  porque un QR sin quiet zone simplemente no escanea.
+- **`width: 2048` en el PNG.** El default de `toDataURL` son ~200px: se ve bien en pantalla y pixeleado
+  en un cartel. Es el error clásico de este módulo.
+- **Negro sobre blanco, no en colores de marca.** El SVG sale en vector puro y Claude Design lo recolorea
+  si quiere; generarlo ya teñido solo le quita contraste.
+
+**Validar el dominio antes de permitir la descarga.** El footgun real de M4 es imprimir 50 carteles
+apuntando a `localhost:3000` o a una preview de Vercel. Si la base no es el dominio de producción, la
+pantalla bloquea la descarga. Es una condición; la alternativa es papel a la basura.
+
+Se eligió `qrcode` sobre `qrcode.react` porque el entregable es un **archivo descargable**: `toString`
+devuelve el SVG como string, listo para `Blob`. `qrcode.react` renderiza elementos React y habría que
+serializar el DOM con un ref para bajarlo.
+
+#### ¿Y si se pierde la imagen del QR?
+
+Se vuelve a bajar y **sale idéntica**. El QR es una función pura de dos datos que viven en la base
+(`tenants.slug` + `stores.qr_token`): mismo token, mismos módulos, mismo código escaneable. No hay
+archivo que respaldar, y por eso no hay blob storage ni tabla `qr_codes` — no existe nada que perder.
+
+La única forma de que un QR cambie es **rotar el token a propósito**. Ahí sí el anterior deja de
+funcionar para siempre, que es exactamente lo que se busca cuando se rota.
+
+*Detalle menor:* si en el futuro se actualiza la librería `qrcode`, el markup del SVG podría cambiar
+cosméticamente, pero los módulos del código —lo que la cámara lee— son los mismos. Un cartel viejo y
+uno reimpreso siguen llevando al mismo lugar.
+
+#### Cuánto cuesta
+
+**$0 en software.** `qrcode` es MIT y corre en el browser: no hay servicio de terceros, no hay costo por
+QR, no hay endpoint que escale, y como no se guarda ninguna imagen tampoco hay costo de storage.
+
+Lo que **no** hace falta contratar: los servicios de "QR dinámico" (QR Code Generator, Bitly y
+similares) cobran $10-40 USD al mes por código con tracking. No aplican aquí — nuestro QR ya es dinámico
+en el sentido que importa (el token apunta a una fila que nosotros controlamos: se puede cambiar
+branding, catálogo, o rotar el token), y el tracking es la tabla `events` que ya está en el plan.
+
+El único costo real es **imprimir el cartel**, que es papel y tinta: una hoja tamaño carta a color en
+una impresora de oficina, o unos pesos en una copiadora.
+- **QR limpio, sin logo encima.** En la versión anterior de este plan el logo iba centrado sobre el QR;
+  ya no: Claude Design coloca el logo al componer la pieza, y superponerlo aquí solo le quita capacidad
+  de lectura al código. Menos código y mejor resultado.
+- Los colores y el logo vienen de M5. **M4 no depende de M5**: si todavía no existe, la pantalla muestra
+  el QR y la URL, y los valores de marca se llenan a mano. No bloquea.
+
+#### `qr_token` por sucursal (cambio de schema)
+
+`stores.qr_token text UNIQUE NOT NULL` — 8-10 chars base32, generado al crear la sucursal (M1). **Uno
+por sucursal, nunca compartido**: es lo que hace que dos QRs del mismo cliente abran catálogos distintos.
+
+El razonamiento (por qué opaco y no legible) está en **"Esquema de URLs"** arriba. Aquí el efecto
+práctico: `POST /api/admin/stores/{id}/rotate-token` lo regenera, se reimprime ese cartel y el link
+viejo muere. El `slug` legible vive en `tenants`, no aquí — ése sí se comparte a propósito.
+
+**No construir:** endpoint de QR en el backend (se genera en el browser), tabla `qr_codes`, storage de
+imágenes, hoja de impresión con `window.print()` (la pieza la hace Claude Design), QRs con tracking de
+campaña, QR por pasillo. *ponytail: un zip con QR+logo+colores es tentador y son 3 descargas sueltas —
+agregarlo solo si el operador se queja de bajarlas una por una.*
+
+**Aceptación:** crear un tenant con 2 tiendas → bajar los 2 SVG → escanear cada uno con un teléfono abre
+**chats distintos**, cada uno con el catálogo y el nombre de SU tienda. Abrir el SVG en un editor
+vectorial y escalarlo a tamaño carta se ve nítido.
+
+---
+
+### M5 — Branding: logo y color (req. 1)
+**Depende de:** M2. **Nivel:** admin (por tenant).
+
+- `GET/PUT /api/branding` → los 4 campos `brand_*` de `tenants`. Validar el color como hex `#rrggbb`
+  (viaja a un CSS custom property; un string libre ahí es inyección de CSS).
+- Logo: `POST /api/branding/logo` → Vercel Blob, guarda la URL. Validar content-type y tamaño (≤512KB).
+- Pantalla `/admin/marca`: color pickers + upload, y **un preview en vivo del chat** — un `<iframe>` de
+  `/{qr_token}` recargado al guardar. Reusa `applyBrand()` que ya existe, no se reimplementa.
+
+**No construir:** temas, dark mode, fuentes por cliente, CSS libre. Son los 4 valores que `applyBrand()`
+ya sabe aplicar (`index.html:236-253`), ni uno más.
+**Aceptación:** cambiar el acento a rojo y guardar → el chat de todas las tiendas del tenant abre en rojo
+en <60s (TTL del caché de M2).
+
+---
+
+### M6 — Planes y gating (req. 4)
+**Depende de:** M1. **Nivel:** superadmin cambia, admin solo ve.
+
+- `plans.py` con un dict `PLAN_FEATURES` como **única** fuente de verdad; se expone en `/api/me.features`.
+- Backend **enforcea** (403 si la feature no está en el plan); el frontend solo esconde. Ocultar sin
+  enforcear no es gating, es decoración.
+- `PUT /api/admin/tenants/{id}/plan` (superadmin). El admin ve su plan y un botón "Contactar ventas".
+
+**Tabla propuesta — CONFIRMAR CON EL USUARIO ANTES DE CONSTRUIR** (CLAUDE.md pide preguntar el plan de
+cada feature nueva):
+
+| | esencial | pro | escala |
+|---|---|---|---|
+| Tiendas | 1 | 5 | ilimitadas |
+| Chat + branding | ✓ | ✓ | ✓ |
+| Catálogo CSV | ✓ | ✓ | ✓ |
+| Analítica: top búsquedas, horas | ✓ | ✓ | ✓ |
+| Analítica: zero-results, export | — | ✓ | ✓ |
+| Comparativa entre tiendas | — | — | ✓ |
+| Catálogo por API | — | — | ✓ |
+| Usuarios admin por tenant | 1 | 3 | ilimitados |
+
+El **QR no aparece en esta tabla**: es superadmin (M4), no una feature que el admin consuma, así que no se gatea por plan.
+
+#### Conteo de conversaciones por tienda/mes
+
+Los planes no se diferencian solo por features: también por **volumen de conversaciones al mes**. Y para
+una parte grande del mercado —la ferretería independiente de una sola tienda— ése es probablemente el
+*único* eje que importa: las features de los planes altos (comparativa entre tiendas, ruteo entre
+sucursales) no le aplican a quien tiene una sucursal, así que si sube de plan será por volumen, no por
+funcionalidad. Sin este contador no hay forma de saber a quién llamarle.
+
+- **No hay tabla nueva.** Sale de `events` (M2): `count(DISTINCT session_id)` por `store_id` y mes.
+  Una conversación = una sesión, que es la misma unidad que ya usa la tarjeta de Volumen de M7.
+- `PLAN_LIMITS` en `plans.py`, junto a `PLAN_FEATURES` — mismo archivo, misma fuente de verdad.
+- `GET /api/usage` → por tienda: `{mes, conversaciones, limite, pct}`.
+- **Admin**: tarjeta con el consumo del mes contra su límite.
+- **Superadmin**: columna en la tabla de tenants y un badge cuando alguien pasa del 80% — que es la
+  señal de venta, no una alarma de sistema.
+
+**Se cuenta y se muestra; no se corta.** Nadie se queda sin asistente por un sábado bueno: rebasar el
+límite es una conversación comercial, no un 403. Decisión explícita del usuario.
+
+**Bloqueado por:** los límites reales por plan. El landing (`AV-Landing`, solo referencia) maneja
+500 / 1,500 / 3,000 al mes para esencial / pro / escala, pero eso **no está confirmado como spec** —
+confirmarlo junto con la tabla de features de arriba antes de construir M6.
+
+**No construir:** checkout, prorrateo, webhooks, trials, corte de servicio por cuota. Decisión tomada: sin Stripe.
+
+---
+
+### M7 — Analítica (req. 6)
+**Depende de:** M2 (el logging vive ahí). **Nivel:** admin, con gating de M6.
+
+Todo es SQL sobre `events` — sin LLM, sin job nocturno, sin costo por token.
+
+| Tarjeta | Query | Responde |
+|---|---|---|
+| Top búsquedas | `GROUP BY lower(query) ORDER BY count DESC` sobre `kind='search'` | "qué están buscando" |
+| **Sin resultado** | igual, filtrando `results_count = 0` | "qué te piden y NO tienes" ← el dato que más vale |
+| Horas pico | `GROUP BY date_trunc('hour', ts)`, heatmap hora × día | "a qué horas" |
+| Categorías | `events.skus` ⋈ `catalog_items.category` | "de qué departamento" |
+| Volumen | conversaciones (`session_id` distintos) y mensajes por día | tendencia |
+
+- `GET /api/analytics?store_id=&from=&to=` → un solo endpoint que devuelve las 5 secciones.
+- Filtro por tienda y por rango; export CSV (plan pro+).
+- Charts: **cargar la skill `dataviz` antes de escribir la primera línea de código de gráficas.**
+- **Privacidad (LFPDPPP, CLAUDE.md):** `events.query` es texto libre escrito por un cliente y puede
+  traer PII. Dos cosas obligatorias, no opcionales: (a) aviso de privacidad enlazado en `chat.html`
+  antes del primer mensaje, (b) retención — un cron de Railway con
+  `DELETE FROM events WHERE ts < now() - interval '180 days'`. Nunca guardar teléfono, nombre ni email
+  del cliente final.
+
+**No construir:** clasificación de intención con LLM, embeddings, clustering, funnels de conversión,
+"¿compró o no?". El "por qué lo piden" de esta versión son las búsquedas sin resultado y las categorías.
+*ponytail: si los agregados se quedan cortos, el upgrade es un job nocturno con Haiku etiquetando
+conversaciones — decidido explícitamente como fuera de alcance hoy.*
+
+---
+
+### M8 — Soporte (req. 8)
+**Depende de:** M0. **Paralelizable con todo.**
+
+Botón flotante en el dashboard → WhatsApp (`wa.me/<numero>?text=...`) y mailto, con el nombre del tenant
+y la tienda prellenados en el mensaje para saber quién escribe sin preguntarlo.
+
+**No construir:** widget de tickets, Intercom, base de conocimiento, chatbot de soporte. Son ~15 líneas.
+*ponytail: si el volumen de mensajes deja de ser manejable por WhatsApp, ahí se evalúa ticketing.*
+
+---
+
+### M9 — Superadmin completo (req. 9)
+**Depende de:** M1, M6.
+
+- Tabla de tenants: plan, status, `last_payment_at`, `next_due_at`, # tiendas, conversaciones del mes
+  contra el límite del plan (M6 — badge al 80%),
+  y un badge rojo si `next_due_at < today`.
+- Editar plan, fechas de pago, suspender/reactivar (`status='suspendido'` → `POST /chat` responde 403 y
+  `chat.html` muestra "servicio no disponible").
+- Alta de usuarios (email + rol + tenant) — la pre-autorización de M0.
+- Ver el dashboard de cualquier tenant en modo lectura, reusando los componentes de M3/M4/M5/M7.
+
+**No construir:** impersonation con sesión real, auditoría, facturación.
+
+---
+
+## Orden y paralelismo
+
+```
+MC Blindar el chat actual   (independiente — arregla bugs de hoy, va primero)
+ │
+M0 Fundación
+ └─ M1 Superadmin mínimo
+     ├─ M2 Chat multi-tenant ──┬─ M3 Catálogo CSV
+     │                          ├─ M5 Branding
+     │                          └─ M7 Analítica  (necesita el logging de M2)
+     ├─ M4 QRs        (paralelo)
+     ├─ M6 Planes     (paralelo)
+     └─ M9 Superadmin completo  (después de M6)
+M8 Soporte — paralelo a cualquier cosa después de M0
+```
+
+MC → M0 → M1 → M2 es la ruta crítica y va en serie. MC no depende de nada y se puede empezar hoy;
+es el único módulo que entrega valor a la tienda que ya está en producción. Después, M3/M4/M5/M6/M8 pueden repartirse entre agentes
+distintos: tocan tablas y pantallas distintas. M7 va al final porque quiere datos acumulados.
+
+**Regla para todo agente** (CLAUDE.md, "Construcción por módulos"): al terminar tu módulo, la app entera
+sigue funcionando. Correr `python tests.py` y abrir el chat de una tienda real antes de dar por cerrado.
+
+---
+
+## Verificación end-to-end
+
+Después de M5, el recorrido completo debe funcionar de corrido:
+
+1. `cd hardware && uvicorn server:app --reload` · `cd dashboard && npm run dev`
+2. Superadmin entra a `/superadmin`, crea tenant "Ferretería Chiconcuac", su tienda con el `store_map`
+   de `server.py:26-36`, y un usuario admin.
+3. Ese admin entra, sube `hardware/catalog.csv` en `/admin/catalogo` → ve "38 productos, hace 1 minuto".
+4. En `/admin/marca` pone acento rojo `#e21f26` y navbar `#1c2a56` (los colores reales de ese cliente,
+   hoy hardcodeados en `index.html:231-233`).
+5. El superadmin baja el SVG del QR de esa tienda en `/superadmin/qr`, junto con el logo y los hex
+   de marca — ese es el material que después se le pasa a Claude Design. Escanea el QR con el teléfono.
+6. El chat abre en rojo, pregunta "¿cuánta pintura para 100 m² de exterior?" y responde con
+   `search_catalog` → `web_search` → `calculate` → tarjeta de producto. **Este es el flujo del ejemplo
+   de `<grounding>` en `SYSTEM_GENERIC`: si se rompe, el refactor de M2 rompió el cerebro.**
+7. Preguntar por algo que la tienda no tiene ("¿tienen soldadora?") → en `/admin/analitica` aparece en
+   "Sin resultado".
+8. `python tests.py` desde `hardware/` — sin llave de API y sin internet.
+
+## Setup de plataformas (CLAUDE.md pide listarlo)
+
+- **Railway** (backend): `ANTHROPIC_API_KEY`, `DATABASE_URL` (del plugin de Postgres),
+  `AUTH0_DOMAIN`, `AUTH0_AUDIENCE`, `ALLOWED_ORIGINS`, `ANTHROPIC_MAX_CONCURRENCY`.
+  Cron diario para la retención de `events`. **Mantener en 1 instancia** hasta mover `SESSIONS`
+  fuera del proceso (ver "Regla de escalado horizontal").
+- **Vercel** (dashboard): `AUTH0_SECRET`, `AUTH0_BASE_URL`, `AUTH0_ISSUER_BASE_URL`, `AUTH0_CLIENT_ID`,
+  `AUTH0_CLIENT_SECRET`, `AUTH0_AUDIENCE`, `NEXT_PUBLIC_API_URL`, `BLOB_READ_WRITE_TOKEN` (M5).
+- **Auth0**: una API (`https://api.altavision.ai`, RS256) + una Regular Web App con callbacks
+  `/api/auth/callback` en localhost y en el dominio de Vercel. **Sin Actions ni custom claims** — el rol
+  sale de nuestra tabla `users`.
+
+## Pendiente antes de M6
+
+Confirmar la tabla de features por plan. No bloquea M0–M5.
