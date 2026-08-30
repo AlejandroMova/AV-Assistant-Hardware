@@ -157,6 +157,12 @@ Preferred sources by topic — not a restriction, just where to look first:
 
 CANONICAL_FIELDS = ["sku", "name", "description", "category", "brand", "price", "stock", "image"]
 OPTIONAL_FIELDS = {"description", "image"}
+# Etiqueta en español para los warnings que ve el retailer en /admin/catalogo (M3).
+FIELD_LABELS = {
+    "sku": "SKU / Código", "name": "nombre", "description": "descripción",
+    "category": "categoría", "brand": "marca", "price": "precio",
+    "stock": "existencia", "image": "imagen",
+}
 
 # ponytail: covers the POS formats we've actually onboarded (EN + MX-ES).
 # New store shows up with a different header -> add one line here, not a schema detector.
@@ -175,41 +181,59 @@ HEADER_ALIASES = {
 }
 
 
-def load_catalog(path):
-    """Helper de onboarding — corre una vez, fuera del request. M3 lo parte en
-    parse_catalog(fileobj). Aquí sigue leyendo del disco para el seed y el notebook."""
+def parse_catalog(fileobj):
+    """Normaliza un CSV ya abierto (modo texto) al esquema canónico. Devuelve
+    (rows, warnings): los warnings son strings que la UI de M3 muestra en amarillo,
+    en vez de imprimirlos. `load_catalog(path)` es el wrapper de disco para el
+    notebook, `seed_store.py` y `tests.py` — mismo parseo, sigue haciendo print."""
     import csv
 
+    warnings = []
+    reader = csv.DictReader(fileobj)
+    if not reader.fieldnames:
+        return [], ["el archivo no tiene encabezados (¿está vacío?)"]
+
+    header_map = {h: HEADER_ALIASES.get(h.strip().lower()) for h in reader.fieldnames}
+
+    missing = [f for f in CANONICAL_FIELDS
+               if f not in OPTIONAL_FIELDS and f not in header_map.values()]
+    if missing:
+        warnings.append(
+            "ninguna columna se mapeó a: " + ", ".join(FIELD_LABELS[f] for f in missing)
+        )
+
+    mapped = [f for f in header_map.values() if f]
+    for field in sorted(set(mapped)):
+        if mapped.count(field) > 1:
+            clash = [h for h, f in header_map.items() if f == field]
+            warnings.append(f"{clash} mapean todas a '{field}' — corrige HEADER_ALIASES")
+
+    catalog = []
+    for raw in reader:
+        row = dict.fromkeys(CANONICAL_FIELDS)
+        for header, value in raw.items():
+            field = header_map.get(header)
+            if field:
+                row[field] = value.strip() if isinstance(value, str) else value
+
+        for field, cast in (("price", float), ("stock", int)):
+            try:
+                row[field] = cast(row[field].replace("$", "").replace(",", ""))
+            except (AttributeError, ValueError):
+                pass  # export sucio -> se conserva el string; M3 lo pasa a NULL + warning
+
+        catalog.append(row)
+    return catalog, warnings
+
+
+def load_catalog(path):
+    """Wrapper de disco: notebook, seed_store.py y tests.py. La web app usa
+    parse_catalog(fileobj) directo (M3). Los warnings vuelven a print aquí."""
     with open(path, newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        header_map = {h: HEADER_ALIASES.get(h.strip().lower()) for h in reader.fieldnames}
-
-        missing = set(CANONICAL_FIELDS) - set(header_map.values()) - OPTIONAL_FIELDS
-        if missing:
-            print(f"load_catalog warning: no column mapped to {sorted(missing)} in {path}")
-
-        mapped = [f for f in header_map.values() if f]
-        for field in set(mapped):
-            if mapped.count(field) > 1:
-                clash = [h for h, f in header_map.items() if f == field]
-                print(f"load_catalog warning: {clash} all map to '{field}' — fix HEADER_ALIASES")
-
-        catalog = []
-        for raw in reader:
-            row = dict.fromkeys(CANONICAL_FIELDS)
-            for header, value in raw.items():
-                field = header_map.get(header)
-                if field:
-                    row[field] = value.strip() if isinstance(value, str) else value
-
-            for field, cast in (("price", float), ("stock", int)):
-                try:
-                    row[field] = cast(row[field].replace("$", "").replace(",", ""))
-                except (AttributeError, ValueError):
-                    pass  # a dirty export shouldn't break onboarding — keep the raw value
-
-            catalog.append(row)
-        return catalog
+        rows, warnings = parse_catalog(f)
+    for w in warnings:
+        print(f"load_catalog warning: {w} ({path})")
+    return rows
 
 
 SEARCHABLE_FIELDS = ("name", "description", "category", "brand")

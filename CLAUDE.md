@@ -29,12 +29,30 @@ Comparte el cerebro del agente; cambia el punto de entrada (link con branding de
 
 Dos funciones que se confunden fácil. **`load_catalog` NO es un tool** — Claude no la puede llamar, no está en ningún schema, ni sabe que existe. Es una helper que corre una sola vez por sesión. **`search_catalog` sí es el tool**, y es el único que se le expone al modelo.
 
-### `load_catalog(path)` — helper, corre una vez
+### `load_catalog(path)` / `parse_catalog(fileobj)` — helper, corre una vez
 
-Lee el CSV del POS y lo normaliza a un esquema interno fijo:
+Lee un CSV del POS y lo normaliza a un esquema interno fijo:
 `sku, name, description, category, brand, price, stock, image`.
 
-El problema real que resuelve: **cada POS exporta headers distintos** (`Código` vs `SKU` vs `Clave`, `Existencia` vs `Qty` vs `Cantidad`, en inglés y en español según si la tienda es de US o de México). La tabla `HEADER_ALIASES` mapea cada variante conocida al campo canónico, sin distinguir mayúsculas ni espacios. Columnas que no reconoce las ignora; columnas que faltan las avisa por `print` en vez de tronar.
+Desde M3 la lógica vive en **`parse_catalog(fileobj)`** (en `agent.py`), que toma un
+archivo ya abierto en modo texto y devuelve `(rows, warnings)` — los warnings son
+strings que la pantalla `/admin/catalogo` muestra en amarillo. `load_catalog(path)`
+es el wrapper de disco: abre el archivo, llama `parse_catalog` e imprime los
+warnings. Lo usan el notebook, `seed_store.py` y `tests.py`; la web app llama
+`parse_catalog` directo. `parse_catalog` es plomería de servidor (como
+`log_event`) — **no** se refleja en `main.ipynb`, que sigue con `load_catalog`.
+
+El problema real que resuelve: **cada POS exporta headers distintos** (`Código` vs `SKU` vs `Clave`, `Existencia` vs `Qty` vs `Cantidad`, en inglés y en español según si la tienda es de US o de México). La tabla `HEADER_ALIASES` mapea cada variante conocida al campo canónico, sin distinguir mayúsculas ni espacios. Columnas que no reconoce las ignora; columnas que faltan las reporta como warning en vez de tronar.
+
+**Subida por la web (M3):** `POST /api/stores/{id}/catalog` (body = CSV crudo, `text/csv`,
+sin multipart). `?dry_run=true` parsea y devuelve preview + warnings sin tocar la DB
+— es lo que alimenta el preview antes de confirmar. Sin `dry_run`, `db.replace_catalog`
+hace `DELETE + INSERT` de `catalog_items` en una transacción (entra completo o nada) y
+sella `catalog_updated_at`. Si el CSV no mapea SKU o no trae filas → **400 con los
+warnings y la DB intacta**. `catalog_source` es solo una etiqueta (`csv` | `api`), no
+guarda el archivo. `GET /api/stores/{id}/catalog/status` → `{items, updated_at, source,
+warnings, sample}`. El caché de `load_store_by_token` (TTL 60s) recoge el catálogo
+nuevo solo.
 
 Onboarding de una tienda nueva = correrla, leer los warnings, y si aparece un header nuevo, agregar **una línea** a `HEADER_ALIASES`. No es un detector genérico de esquemas y no debe volverse uno.
 
@@ -213,6 +231,7 @@ docker compose up -d db                  # Postgres 16 en localhost:5433
 ../venv/bin/python tests.py               # checks del cerebro + MC + M2 — sin DB, sin llave, sin internet
 ../venv/bin/python auth.py                # self-check offline de la verificación RS256
 ../venv/bin/python admin_routes.py        # self-check offline de validators y qr_token
+../venv/bin/python catalog_routes.py      # self-check offline del parseo/normalización de CSV (M3)
 DEV_AUTH_BYPASS=alexmova13@gmail.com ../venv/bin/uvicorn server:app --reload   # :8000
 ```
 
@@ -235,12 +254,4 @@ El chat del cliente final es `dashboard/public/chat.html` (estático). Local:
 
 Dado que se procesan datos de clientes por tienda, nunca guardar o loggear PII sin que exista un Aviso de Privacidad asociado a esa captura de datos. Si una feature nueva del dashboard involucra datos personales, señalarlo explícitamente antes de construir.
 
-## graphify
 
-This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
-
-Rules:
-- For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
-- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
-- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
-- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).

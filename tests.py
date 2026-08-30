@@ -11,6 +11,7 @@ y se verifica sobre eso. Efecto secundario útil: si una celda truena, los check
 """
 
 import asyncio
+import io
 import json
 import os
 import time
@@ -415,6 +416,24 @@ def test_eventos_se_registran():
     assert count == 2 and skus == ["PT-2001", "PT-2002"]
 
 
+# --- M3: subir CSV ---
+
+
+def test_parse_catalog_reporta_warnings():
+    """M3 — parse_catalog devuelve (rows, warnings) en vez de print; load_catalog
+    sigue siendo el wrapper de disco que usa el notebook/seed."""
+    rows, warnings = agent.parse_catalog(io.StringIO(
+        "Código,Nombre,Categoría,Precio,Existencia\nX-1,Cosa,Cat,$5.00,3\n"
+    ))
+    assert rows[0]["sku"] == "X-1" and rows[0]["price"] == 5.0 and rows[0]["stock"] == 3
+    assert any("marca" in w for w in warnings), warnings  # falta la columna 'brand'
+
+    headers_raros = agent.parse_catalog(io.StringIO("foo,bar\n1,2\n"))[1]
+    assert any("ninguna columna" in w for w in headers_raros), headers_raros
+
+    assert len(agent.load_catalog("catalog.csv")) == 8  # el CSV real, intacto
+
+
 if __name__ == "__main__":
     test_catalogo()
     test_search_catalog()
@@ -430,4 +449,5 @@ if __name__ == "__main__":
     test_error_no_corrompe_historial()
     test_dos_stores_responden_de_su_propio_catalogo()
     test_eventos_se_registran()
+    test_parse_catalog_reporta_warnings()
     print("todo OK")

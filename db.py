@@ -16,7 +16,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
-from agent import Store
+from agent import CANONICAL_FIELDS, Store
 
 log = logging.getLogger("altavision.db")
 
@@ -97,6 +97,32 @@ async def load_store_by_token(qr_token):
         )
     _store_cache[qr_token] = (now, store)
     return store
+
+
+async def replace_catalog(store_id, rows, warnings):
+    """M3 — reemplaza el catálogo de una tienda: DELETE + INSERT en una sola
+    transacción (entra completo o no entra nada). Marca origen 'csv', sella
+    catalog_updated_at y guarda los warnings del último parseo para
+    /catalog/status. El caché de load_store_by_token (TTL 60s) recoge el cambio
+    solo — sin invalidación explícita, igual que con multi-instancia."""
+    from psycopg.types.json import Jsonb
+
+    payload = [tuple([store_id, *(r[f] for f in CANONICAL_FIELDS)]) for r in rows]
+    async with pool.connection() as conn:
+        async with conn.transaction():
+            await conn.execute("DELETE FROM catalog_items WHERE store_id = %s", (store_id,))
+            async with conn.cursor() as cur:
+                await cur.executemany(
+                    "INSERT INTO catalog_items (store_id, sku, name, description,"
+                    " category, brand, price, stock, image)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    payload,
+                )
+            await conn.execute(
+                "UPDATE stores SET catalog_source = 'csv', catalog_updated_at = now(),"
+                " catalog_warnings = %s WHERE id = %s",
+                (Jsonb(warnings), store_id),
+            )
 
 
 def _clean_item(it):

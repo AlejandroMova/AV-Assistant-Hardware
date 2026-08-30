@@ -21,6 +21,7 @@ load_dotenv()
 import admin_routes  # noqa: E402
 import agent  # noqa: E402
 import auth  # noqa: E402 — leen env a nivel módulo; van después de load_dotenv()
+import catalog_routes  # noqa: E402
 import db  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
@@ -51,7 +52,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(admin_routes.router)  # M1: CRUD de superadmin bajo /api/admin
+app.include_router(admin_routes.router)    # M1: CRUD de superadmin bajo /api/admin
+app.include_router(catalog_routes.router)  # M3: catálogo por tienda bajo /api/stores
 
 
 @app.get("/api/me")

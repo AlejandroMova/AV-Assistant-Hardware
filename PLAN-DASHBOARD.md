@@ -719,6 +719,48 @@ Postgres es dónde vive, no dónde se busca.
 **Aceptación:** subir `hardware/catalog.csv` (headers en español: `Código,Nombre,Categoría,...`) carga los
 productos y el chat de esa tienda los encuentra. Un CSV con headers desconocidos avisa y no borra el catálogo previo.
 
+#### Estado de la implementación (2026-08-30)
+
+Construido y verificado contra Postgres local (subida real de `catalog.csv` +
+CSV de headers basura que devuelve 400 sin borrar los 8 productos previos):
+
+- **`agent.py`** — `load_catalog(path)` se partió en **`parse_catalog(fileobj)`**
+  (devuelve `(rows, warnings)`, sin `print`) + wrapper de disco de 4 líneas que
+  sigue imprimiendo, para notebook / `seed_store.py` / `tests.py`. `FIELD_LABELS`
+  traduce los nombres canónicos a español en los warnings. `HEADER_ALIASES` y el
+  casteo `price`/`stock` intactos. El notebook **no** cambia (`parse_catalog` es
+  plomería de servidor, como `log_event`).
+- **`catalog_routes.py`** (NUEVO) — `APIRouter(prefix="/api/stores")`, todo bajo
+  `current_user`. `_owned_store()` valida la tienda contra el `tenant_id` del
+  usuario (superadmin pasa a cualquiera). Rutas:
+  - `GET /api/stores` — tiendas que el usuario administra + `item_count`,
+    `catalog_source`, `catalog_updated_at`. Alimenta `/admin/catalogo`.
+  - `POST /api/stores/{id}/catalog` — **body = CSV crudo (`text/csv`), sin
+    multipart** (ponytail: un solo archivo, así `python-multipart` no entra como
+    dep). `?dry_run=true` → preview + warnings sin tocar la DB. `_normalize()`
+    convierte `price`/`stock` no numéricos a NULL + warning, dedup de SKU
+    last-wins, y marca error (→ 400, DB intacta) si no hay filas o ninguna trae
+    SKU. `_decode_csv` prueba `utf-8-sig` y `cp1252` (Excel MX).
+  - `GET /api/stores/{id}/catalog/status` → `{items, updated_at, source, warnings,
+    sample: [5]}`.
+- **`db.py`** — `replace_catalog(store_id, rows, warnings)`: `DELETE + INSERT` de
+  `catalog_items` + `UPDATE stores` en **una transacción**. Importa
+  `CANONICAL_FIELDS` de `agent`.
+- **`schema/002_catalog_warnings.sql`** — `stores.catalog_warnings jsonb DEFAULT '[]'`,
+  para que `/catalog/status` devuelva los warnings de la última subida.
+- **`server.py`** — `include_router(catalog_routes.router)`.
+- **`tests.py`** — `test_parse_catalog_reporta_warnings` (nuevo, sin DB). El
+  self-check offline de `catalog_routes.py` (`python catalog_routes.py`) cubre
+  parseo + normalización + el caso "headers desconocidos → error, no filas".
+  `python tests.py` verde.
+- **`dashboard/`** — `lib/api.ts` gana `apiUpload` (no lanza en 4xx, así el 400
+  llega con sus warnings). `app/admin/catalogo/page.tsx` (tarjeta por tienda +
+  estado; `catalog_source='api'` → "no configurado"), `upload-form.tsx` (client:
+  drop zone → `previewCatalog` (dry-run) → tabla de muestra + warnings amarillos +
+  errores rojos → botón "Confirmar y reemplazar"), `actions.ts` (server actions
+  que reenvían el `File` como bytes al backend). Estilos inline como el resto.
+  **Front sin correr** — `npm install` sigue pendiente (Node 18), igual que M0–M2.
+
 ---
 
 ### M4 — Generador de QRs (req. 2 y 7)
