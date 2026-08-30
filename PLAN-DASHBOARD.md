@@ -625,6 +625,45 @@ simultáneas contra el mismo `store_id` terminan las 20 con historiales correcto
 requests con el MISMO `session_id` disparados a la vez se serializan en vez de corromper la sesión
 (este último se puede cubrir en `tests.py` con un `chat` falso, sin gastar un token).
 
+#### Estado de la implementación (2026-08-30)
+
+Construido y verificado contra Postgres local:
+
+- **`hardware/agent.py`** (NUEVO) — el cerebro salió de `server.py`: `SYSTEM_GENERIC` (intacto),
+  `build_system_store(store)` / `make_greeting(store)`, los 4 schemas, `calculate`,
+  `search_catalog(store, …)` / `show_product_card(store, …)`, `tool_funcs(store)` (closures por
+  request), `_run_tools` (ahora devuelve también `busquedas` para `events`), `_una_llamada(messages, store)`
+  y `responder_stream(historial, texto, store, log_event=None)`. `client`, `API_SEM`, `MAX_TURNS`
+  se mudaron aquí. `load_catalog` + `HEADER_ALIASES` también (los usa el seed y el notebook).
+- **`server.py`** quedó solo con transporte: CORS por `ALLOWED_ORIGINS` (default `*`), `lifespan`,
+  `/api/me`, router de M1, `Session` (gana `store_id`), `get_session(id, store)`,
+  `procesar_turno(id, msg, store, log_event)`, `_event_logger()` (INSERT async a `events`, tragándose
+  errores), y `POST /chat` + `GET /public/config` resueltos por `token`.
+- **`db.py`** — `load_store_by_token(qr_token)` con caché en proceso de 60s (`STORE_TTL`), JOIN a
+  `tenants` (404 si `status != 'activo'`), `price` casteado a float para igualar al catálogo del CSV.
+  `Store` se importa de `agent.py`.
+- **Instrumentación de `events`** (punto 6): `responder_stream` llama `log_event("user_message", …)` al
+  entrar y `log_event("search", results_count=…, skus=…)` por cada `search_catalog`. `agent.py` no
+  toca la DB — junta las búsquedas y `server.py` las escribe.
+- **Ruteo por token** en vez de host+path: el `qr_token` es UNIQUE y hay uno por sucursal, así que
+  basta. El subdominio (tenant) solo hace falta para *From Home* (raíz sin token), que sigue diferido
+  y lo resolverá el middleware de Vercel — no este backend.
+- **`dashboard/public/chat.html`** (movido de `hardware/web/index.html`, ya borrado): `BRAND` sale de
+  `GET /public/config?t=<token>`; token leído de `?t=`; `POST /chat` lleva `token` en el body;
+  `applyBrand()` sin cambios. Token inválido → mensaje de error, input deshabilitado.
+  `next.config.mjs`: rewrite `/:token([a-z2-7]{8,})` → `/chat.html?t=:token`.
+- **`hardware/seed_store.py`** (NUEVO) — siembra "Ferretería Chiconcuac" + sucursal con el `store_map`
+  real + catálogo desde `catalog.csv`. `python seed_store.py <slug> <csv>` para una 2a tienda.
+- `tests.py`: MC tests adaptados a la nueva firma (`store`, patch de `agent._una_llamada`), + 2 nuevos
+  — `test_dos_stores_responden_de_su_propio_catalogo` (aceptación de M2) y `test_eventos_se_registran`.
+  `python tests.py` verde.
+- **`hardware/CLAUDE.md`**: la regla de espejo ahora es `main.ipynb` ↔ `agent.py`; "Comandos de
+  desarrollo" llenado.
+
+Sin correr todavía: el front (`npm install` sigue pendiente, Node 18 en la máquina). El `API_URL` de
+`chat.html` está hardcodeado a `localhost:8000` con nota de cambiarlo al backend de Railway al deployar
+(un `.html` estático no lee env de Next).
+
 ---
 
 ### M3 — Catálogo: subir CSV + estado (req. 5)

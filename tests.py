@@ -17,12 +17,25 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import anthropic
 import httpx
 
 AQUI = Path(__file__).parent
 os.chdir(AQUI)  # load_catalog("catalog.csv") y load_dotenv() son relativos
 
-import server  # noqa: E402 — después del chdir: server.py hace load_catalog(...) al importar
+import agent  # noqa: E402 — el cerebro (M2 lo separó de server.py)
+import server  # noqa: E402
+
+
+def _fake_store(catalog=None):
+    """Un agent.Store para los tests del loop. Por default usa el catálogo real de
+    catalog.csv para que search_catalog devuelva SKUs de verdad (PT-2001, etc.)."""
+    catalog = agent.load_catalog("catalog.csv") if catalog is None else catalog
+    return agent.Store(
+        id="store-test", name="Ferretería Test", location="X",
+        language="Spanish (México)", store_map="Pasillo 1: Pintura",
+        catalog=catalog, catalog_by_sku={r["sku"]: r for r in catalog}, brand={},
+    )
 
 
 def cargar_notebook(path=AQUI / "main.ipynb"):
@@ -237,13 +250,15 @@ def test_barrido_respeta_sesion_activa():
     sobrevive al barrido; una vencida y libre se borra."""
     server.SESSIONS.clear()
 
+    st = _fake_store()
+
     async def run():
-        viva = server.get_session("viva")
-        libre = server.get_session("libre")
+        viva = server.get_session("viva", st)
+        libre = server.get_session("libre", st)
         viejo = time.monotonic() - server.SESSION_TTL - 10
         viva.last_seen = libre.last_seen = viejo
-        async with viva.lock:              # turno en vuelo
-            server.get_session("otra")     # cualquier get_session dispara el barrido
+        async with viva.lock:               # turno en vuelo
+            server.get_session("otra", st)  # cualquier get_session dispara el barrido
         return "viva" in server.SESSIONS, "libre" in server.SESSIONS
 
     viva_sigue, libre_sigue = asyncio.run(run())
@@ -255,10 +270,11 @@ def test_lock_serializa():
     """MC.2 — dos turnos concurrentes sobre el MISMO session_id se serializan en
     vez de leer y pisar el mismo historial. Con el dict pelado de antes, fallaba."""
     server.SESSIONS.clear()
+    st = _fake_store()
     en_vuelo = []
     pico = []
 
-    async def fake_una_llamada(messages):
+    async def fake_una_llamada(messages, store):
         en_vuelo.append(1)
         pico.append(len(en_vuelo))
         await asyncio.sleep(0.05)
@@ -271,15 +287,15 @@ def test_lock_serializa():
 
     async def run():
         async def turno():
-            return [p async for p in server.procesar_turno("misma", "hola")]
+            return [p async for p in server.procesar_turno("misma", "hola", st)]
         return await asyncio.gather(turno(), turno())
 
-    real = server._una_llamada
-    server._una_llamada = fake_una_llamada
+    real = agent._una_llamada
+    agent._una_llamada = fake_una_llamada
     try:
         r1, r2 = asyncio.run(run())
     finally:
-        server._una_llamada = real
+        agent._una_llamada = real
 
     assert max(pico) == 1, f"los turnos no se serializaron (pico {max(pico)})"
     assert any("reply" in p for p in r1) and any("reply" in p for p in r2)
@@ -294,9 +310,10 @@ def test_error_no_corrompe_historial():
         {"role": "assistant", "content": [{"type": "text", "text": "hola"}]},
     ]
     original = json.loads(json.dumps(entrada))  # copia para comparar
+    st = _fake_store()
     n = [0]
 
-    async def fake_una_llamada(messages):
+    async def fake_una_llamada(messages, store):
         n[0] += 1
         if n[0] == 1:
             yield SimpleNamespace(
@@ -309,25 +326,93 @@ def test_error_no_corrompe_historial():
             )
             return
         resp = httpx.Response(429, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
-        raise server.anthropic.RateLimitError("rate limited", response=resp, body=None)
+        raise anthropic.RateLimitError("rate limited", response=resp, body=None)
 
     async def run():
         final = None
-        async for paso in server.responder_stream(entrada, "¿tienen pintura?"):
+        async for paso in agent.responder_stream(entrada, "¿tienen pintura?", st):
             if not isinstance(paso, str):
                 final = paso
         return final
 
-    real = server._una_llamada
-    server._una_llamada = fake_una_llamada
+    real = agent._una_llamada
+    agent._una_llamada = fake_una_llamada
     try:
         final = asyncio.run(run())
     finally:
-        server._una_llamada = real
+        agent._una_llamada = real
 
     assert final is not None and final["reply"]
     assert final["historial"] == original, "un turno fallido alteró el historial devuelto"
     assert entrada == original, "responder_stream mutó el historial de entrada en su lugar"
+
+
+# --- M2: chat multi-tenant ---
+
+
+def test_dos_stores_responden_de_su_propio_catalogo():
+    """M2 — el mismo backend, dos Store distintos: search_catalog lee del catálogo
+    del store que se le pasó, no de un global. Es la aceptación de M2."""
+    a = _fake_store([{"sku": "A-1", "name": "martillo", "description": "", "category": "",
+                      "brand": "", "price": 9.0, "stock": 1, "image": ""}])
+    b = _fake_store([{"sku": "B-9", "name": "taladro", "description": "", "category": "",
+                      "brand": "", "price": 99.0, "stock": 1, "image": ""}])
+
+    def call(store, name, inp):
+        return agent.tool_funcs(store)[name](**inp)
+
+    assert [r["sku"] for r in call(a, "search_catalog", {"query": "martillo"})] == ["A-1"]
+    assert call(a, "search_catalog", {"query": "taladro"}) == []
+    assert [r["sku"] for r in call(b, "search_catalog", {"query": "taladro"})] == ["B-9"]
+    # show_product_card se cierra sobre el store correcto
+    assert call(b, "show_product_card", {"sku": "B-9", "texto": "x"})["nombre"] == "taladro"
+    try:
+        call(b, "show_product_card", {"sku": "A-1", "texto": "x"})
+        assert False, "un sku de otro store no debe resolver"
+    except ValueError:
+        pass
+
+
+def test_eventos_se_registran():
+    """M2 punto 6 — responder_stream llama log_event: un 'user_message' al entrar
+    y un 'search' por cada search_catalog, con results_count y skus."""
+    st = _fake_store()
+    vistos = []
+
+    async def log_event(kind, query=None, results_count=None, skus=None):
+        vistos.append((kind, query, results_count, skus))
+
+    async def fake_una_llamada(messages, store):
+        if len(messages) < 3:  # 1er paso: pide una búsqueda
+            yield SimpleNamespace(
+                stop_reason="tool_use",
+                content=[SimpleNamespace(type="tool_use", id="t1", name="search_catalog",
+                                         input={"query": "pintura impermeable"})],
+                model_dump=lambda **kw: {"content": [
+                    {"type": "tool_use", "id": "t1", "name": "search_catalog",
+                     "input": {"query": "pintura impermeable"}}]},
+            )
+            return
+        yield SimpleNamespace(
+            stop_reason="end_turn",
+            content=[SimpleNamespace(type="text", text="En el pasillo 1.")],
+            model_dump=lambda **kw: {"content": [{"type": "text", "text": "En el pasillo 1."}]},
+        )
+
+    real = agent._una_llamada
+    agent._una_llamada = fake_una_llamada
+    try:
+        async def run():
+            async for _ in agent.responder_stream([], "¿tienen pintura?", st, log_event):
+                pass
+        asyncio.run(run())
+    finally:
+        agent._una_llamada = real
+
+    assert vistos[0] == ("user_message", "¿tienen pintura?", None, None)
+    kind, query, count, skus = vistos[1]
+    assert kind == "search" and query == "pintura impermeable"
+    assert count == 2 and skus == ["PT-2001", "PT-2002"]
 
 
 if __name__ == "__main__":
@@ -343,4 +428,6 @@ if __name__ == "__main__":
     test_barrido_respeta_sesion_activa()
     test_lock_serializa()
     test_error_no_corrompe_historial()
+    test_dos_stores_responden_de_su_propio_catalogo()
+    test_eventos_se_registran()
     print("todo OK")

@@ -9,11 +9,14 @@ server.py (y por lo tanto esto) sin Postgres a la mano.
 """
 import logging
 import os
+import time
 from pathlib import Path
 
 import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
+
+from agent import Store
 
 log = logging.getLogger("altavision.db")
 
@@ -44,6 +47,65 @@ async def execute(sql, params=None):
     async with pool.connection() as conn:
         cur = await conn.execute(sql, params)
         return cur.rowcount
+
+
+# --- Resolución de tienda para el chat (M2) ---
+# Caché en proceso con TTL de 60s: sin invalidación explícita a propósito, así
+# funciona igual con varias instancias de Railway (ver PLAN-DASHBOARD.md).
+# Un cambio de catálogo o de branding tarda <=60s en verse en el chat.
+STORE_TTL = 60
+_store_cache: dict[str, tuple[float, Store | None]] = {}
+
+
+async def load_store_by_token(qr_token):
+    """El Store completo (perfil + catálogo + branding) de la sucursal cuyo
+    stores.qr_token == qr_token. None si no existe o su tenant está suspendido."""
+    now = time.monotonic()
+    hit = _store_cache.get(qr_token)
+    if hit and now - hit[0] < STORE_TTL:
+        return hit[1]
+
+    row = await query_one(
+        "SELECT s.id, s.name, s.location, s.language, s.store_map,"
+        "       t.brand_logo_url, t.brand_accent, t.brand_navbar_bg, t.brand_navbar_text"
+        "  FROM stores s JOIN tenants t ON t.id = s.tenant_id"
+        " WHERE s.qr_token = %s AND t.status = 'activo'",
+        (qr_token,),
+    )
+    store = None
+    if row is not None:
+        items = await query(
+            "SELECT sku, name, description, category, brand, price, stock, image"
+            "  FROM catalog_items WHERE store_id = %s",
+            (row["id"],),
+        )
+        catalog = [_clean_item(it) for it in items]
+        store = Store(
+            id=str(row["id"]),
+            name=row["name"],
+            location=row["location"] or "",
+            language=row["language"],
+            store_map=row["store_map"] or "",
+            catalog=catalog,
+            catalog_by_sku={it["sku"]: it for it in catalog},
+            brand={
+                "logo": row["brand_logo_url"],
+                "accent": row["brand_accent"],
+                "navbar_bg": row["brand_navbar_bg"],
+                "navbar_text": row["brand_navbar_text"],
+            },
+        )
+    _store_cache[qr_token] = (now, store)
+    return store
+
+
+def _clean_item(it):
+    # price viene como Decimal de Postgres; el catálogo del notebook/CSV usa float.
+    # Igualarlo mantiene search_catalog y show_product_card idénticos entre orígenes.
+    it = dict(it)
+    if it["price"] is not None:
+        it["price"] = float(it["price"])
+    return it
 
 
 def migrate():

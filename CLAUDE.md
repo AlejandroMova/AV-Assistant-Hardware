@@ -93,7 +93,7 @@ Va en `TOOLS` entre `show_product_card_schema` y `search_catalog_schema` — el 
 Cierra el ciclo: ejecuta los tools que Claude pide y vuelve a llamar a la API hasta que hay respuesta final. Dos versiones de la misma lógica, a propósito — la de web app se copia a un módulo del backend y no debe arrastrar el REPL.
 
 - **`run_conversation(messages, max_turns=10)`** — versión notebook. Muta `messages` (historial en vivo) y regresa el texto final. `repl()` la envuelve con `input()` para probar en Jupyter.
-- **`responder_stream(historial, texto_usuario)`** — versión web app. Generador: durante cada turno hace `yield` de un string de status ("Buscando en catálogo…", etc.) apenas el modelo *empieza* a llamar un tool, y termina con un solo `yield` de dict `{reply, cards, historial}` en JSON puro (`model_dump(mode="json", exclude_none=True)` — el `exclude_none` importa: sin él, `get_final_message()` deja un campo `parsed_output: null` en cada bloque que la API rechaza al reenviarlo en el próximo turno). `chat_endpoint` envuelve esto en `StreamingResponse` (SSE) para que el frontend actualice el mensaje de "escribiendo…" en vivo. Usa `client.messages.stream()` en vez de `.create()` — es la única diferencia real contra `run_conversation`: mismo `stop_reason`, mismo despacho de tools, mismo orden, solo que streameado para saber que un tool "está corriendo" mientras corre y no después de que ya contestó. Es transporte, no cerebro — no hace falta reflejarlo en el notebook, que no tiene UI a la que darle progreso.
+- **`responder_stream(historial, texto_usuario, store, log_event=None)`** — versión web app, en `agent.py` (M2: `store` trae catálogo/mapa/nombre; `log_event` es el callback opcional que `server.py` cablea para poblar `events`). Generador: durante cada turno hace `yield` de un string de status ("Buscando en catálogo…", etc.) apenas el modelo *empieza* a llamar un tool, y termina con un solo `yield` de dict `{reply, cards, historial}` en JSON puro (`model_dump(mode="json", exclude_none=True)` — el `exclude_none` importa: sin él, `get_final_message()` deja un campo `parsed_output: null` en cada bloque que la API rechaza al reenviarlo en el próximo turno). `chat_endpoint` envuelve esto en `StreamingResponse` (SSE) para que el frontend actualice el mensaje de "escribiendo…" en vivo. Usa `client.messages.stream()` en vez de `.create()` — es la única diferencia real contra `run_conversation`: mismo `stop_reason`, mismo despacho de tools, mismo orden, solo que streameado para saber que un tool "está corriendo" mientras corre y no después de que ya contestó. Es transporte, no cerebro — no hace falta reflejarlo en el notebook, que no tiene UI a la que darle progreso.
 
 Sigue llamando tools mientras `stop_reason == "tool_use"`, y solo entonces: encadena `web_search` → `search_catalog` → `search_catalog` sin límite fijo. `max_turns` cuenta idas y vueltas, no tools. Los `tool_use` paralelos de un mismo mensaje se responden con todos los `tool_result` en **un solo** mensaje de usuario — partirlos le enseña al modelo a dejar de llamar en paralelo.
 
@@ -111,17 +111,43 @@ Cubre el catálogo (`load_catalog`, scoring de `search_catalog`, orden de `TOOLS
 
 ## Saludo inicial (prefill)
 
-`GREETING` en `server.py` es el texto con el que arranca cada sesión — no se genera con una llamada a Claude, se mete directo como turno `assistant` al principio del `historial` la primera vez que `chat_endpoint` ve un `session_id` nuevo. Eso es un prefill: Claude ve ese turno como si ya lo hubiera dicho, y sigue la conversación desde ahí en el primer `/chat` real.
+`agent.make_greeting(store)` arma el texto con el que arranca cada sesión — no se genera con
+una llamada a Claude, `server.py` lo mete directo como turno `assistant` al principio del
+`historial` (`_historial_inicial`) la primera vez que se ve un `session_id` nuevo. Eso es un
+prefill: Claude ve ese turno como si ya lo hubiera dicho.
 
-`web/index.html` pinta ese mismo texto al cargar la página, hardcodeado en el JS. Los dos textos (`server.py` y `index.html`) tienen que decir lo mismo — mismo patrón que `store_name`/`store_map`, que ya están duplicados entre `main.ipynb` y `server.py` sin mecanismo compartido. Si cambia el saludo, cambia en los dos archivos.
+`dashboard/public/chat.html` pinta ese mismo texto al cargar, con el nombre que le llega de
+`GET /public/config`. Los dos (`make_greeting` y `chat.html`) tienen que decir lo mismo — si
+cambia el saludo, cambia en los dos.
 
-## `server.py` es una copia de `main.ipynb`, no un import
+## `agent.py` es una copia de `main.ipynb`, no un import
 
-No hay mecanismo compartido: `server.py` repite a mano el "cerebro" del agente que se prototipa en `main.ipynb` — `SYSTEM_GENERIC`, `SYSTEM_STORE`, `GREETING`, `TOOLS`/schemas, `HEADER_ALIASES`, `load_catalog`, `search_catalog`, y el loop (`run_conversation` en el notebook ↔ `responder` en `server.py`). Es a propósito (ver "El loop" arriba: la web app no debe arrastrar el REPL), pero implica que **cualquier cambio a la lógica del agente hecho en uno de los dos archivos se replica a mano en el otro** en el mismo cambio — no queda como pendiente. Aplica a: system prompts, tools y sus schemas, `HEADER_ALIASES`, scoring de `search_catalog`, el texto de `GREETING`, `store_name`/`store_map`, y la forma del loop (qué corta, qué reintenta, orden de tools).
+**Desde M2 el cerebro vive en `hardware/agent.py`, no en `server.py`.** `server.py` quedó
+solo con transporte: FastAPI, SSE, sesiones en memoria, resolución de tienda por token,
+y las rutas de `/api/*`. El espejo con el notebook ahora es **`main.ipynb` ↔ `agent.py`**.
 
-No aplica a lo que es de plataforma y no de agente: FastAPI/Pydantic (`ChatRequest`, `ChatResponse`, `chat_endpoint`) y el manejo de `historial`/Redis/sesión en `server.py` no tienen equivalente en el notebook y no hace falta que lo tengan.
+No hay mecanismo compartido: `agent.py` repite a mano el "cerebro" que se prototipa en
+`main.ipynb` — `SYSTEM_GENERIC`, `build_system_store` (era `SYSTEM_STORE`), `make_greeting`
+(era `GREETING`), `TOOLS`/schemas, `HEADER_ALIASES`, `load_catalog`, `search_catalog`,
+`show_product_card`, `calculate`, y el loop (`run_conversation` en el notebook ↔
+`responder_stream` en `agent.py`). Es a propósito (ver "El loop": la web app no debe
+arrastrar el REPL), pero implica que **cualquier cambio a la lógica del agente hecho en
+uno de los dos archivos se replica a mano en el otro** en el mismo cambio — no queda como
+pendiente. Aplica a: system prompts, tools y sus schemas, `HEADER_ALIASES`, scoring de
+`search_catalog`, el texto del saludo, la forma de `<store_profile>`, y la forma del loop
+(qué corta, qué reintenta, orden de tools).
 
-Antes de dar por cerrado un cambio a lo de arriba, correr `python tests.py` — cubre justo esto vía `cargar_notebook()` (ver sección `tests.py`), así que un desfase real entre notebook y `server.py` debería tronar ahí.
+**No aplica** a lo que M2 sí cambió y el notebook no necesita seguir:
+- el catálogo, el mapa y el nombre entran como `store` (un `agent.Store`) por request en
+  vez de ser globals — el notebook sigue siendo single-store, con `CATALOG`/`store_map`
+  globales. Es el refactor multi-tenant que la sección "Prompt caching multi-tenant" ya
+  daba por diferido en el notebook.
+- `async`/locks/errores HTTP tipados (MC) y el callback `log_event` de `events` — plomería
+  de servidor, no cerebro.
+- FastAPI/Pydantic (`ChatRequest`, `chat_endpoint`) y el manejo de sesión en `server.py`.
+
+Antes de dar por cerrado un cambio a lo de arriba, correr `python tests.py` — `cargar_notebook()`
+verifica el notebook y hay checks aparte sobre `agent.py`, así que un desfase real debería tronar ahí.
 
 ## Prompt caching multi-tenant
 
@@ -177,7 +203,33 @@ El desarrollo del dashboard avanza módulo por módulo (ej. primero la interfaz 
 
 ### Comandos de desarrollo
 
-_(completar cuando el repo del dashboard exista: cómo correr frontend/backend localmente, cómo correr tests/lint)_
+**Backend (`hardware/`)** — Python 3.12, venv en `../venv`:
+
+```bash
+docker compose up -d db                  # Postgres 16 en localhost:5433
+../venv/bin/pip install -r requirements.txt
+../venv/bin/python db.py                  # aplica schema/*.sql + siembra el superadmin (idempotente)
+../venv/bin/python seed_store.py          # tienda de prueba "Ferretería Chiconcuac" desde catalog.csv
+../venv/bin/python tests.py               # checks del cerebro + MC + M2 — sin DB, sin llave, sin internet
+../venv/bin/python auth.py                # self-check offline de la verificación RS256
+../venv/bin/python admin_routes.py        # self-check offline de validators y qr_token
+DEV_AUTH_BYPASS=alexmova13@gmail.com ../venv/bin/uvicorn server:app --reload   # :8000
+```
+
+No hay linter configurado. `python tests.py` es la barrera antes de cerrar cualquier
+cambio al cerebro (`agent.py` ↔ `main.ipynb`).
+
+**Frontend (`dashboard/`)** — Next 14 (App Router, TS). Necesita Node 20 para `@auth0/nextjs-auth0` v3:
+
+```bash
+cp .env.local.example .env.local          # DEV_AUTH_EMAIL para el stub de Auth0
+npm install && npm run dev                # :3000 — /superadmin, /admin
+npm run build                             # lo que corre Vercel
+```
+
+El chat del cliente final es `dashboard/public/chat.html` (estático). Local:
+`http://localhost:3000/<qr_token>` (el rewrite de `next.config.mjs` lo manda a
+`chat.html?t=<token>`); el token sale de `seed_store.py` o de la tabla `stores`.
 
 ### Privacidad (LFPDPPP)
 
