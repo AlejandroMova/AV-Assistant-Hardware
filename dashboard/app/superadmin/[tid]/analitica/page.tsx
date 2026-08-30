@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { apiGet } from "@/lib/api";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AnalyticsView } from "@/app/admin/analitica/view";
 
 export const dynamic = "force-dynamic";
@@ -27,10 +29,18 @@ export default async function TenantAnalytics({ params }: { params: { tid: strin
   }
 
   return (
-    <main style={{ padding: 24, fontFamily: "system-ui, sans-serif", maxWidth: 1000 }}>
-      <Link href={`/superadmin/${tid}`}>← {tenant?.name ?? "Tenant"}</Link>
-      <h1>Analítica{tenant ? ` — ${tenant.name}` : ""}</h1>
-      {error && <pre style={{ color: "#c00" }}>{error}</pre>}
+    <main className="mx-auto max-w-5xl p-8">
+      <Link href={`/superadmin/${tid}`} className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+        <ArrowLeft className="h-3.5 w-3.5" /> {tenant?.name ?? "Tenant"}
+      </Link>
+      <h1 className="mb-6 text-2xl font-semibold tracking-tight text-brand-ink">
+        Analítica{tenant ? ` — ${tenant.name}` : ""}
+      </h1>
+      {error && (
+        <Alert variant="destructive" className="mb-6">
+          <AlertDescription className="font-mono text-xs">{error}</AlertDescription>
+        </Alert>
+      )}
       {!error && (
         <AnalyticsView stores={stores.map((s) => ({ ...s, tenant: tenant?.name ?? "" }))} />
       )}

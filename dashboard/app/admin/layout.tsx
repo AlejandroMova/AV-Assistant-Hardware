@@ -1,4 +1,6 @@
+import { LayoutDashboard, Package, Palette, BarChart3 } from "lucide-react";
 import { apiGet } from "@/lib/api";
+import { DashboardShell } from "@/components/dashboard-shell";
 import { SupportButton } from "./support-button";
 
 // M8 — el botón de soporte vive en este layout, no en cada page.tsx, para que
@@ -7,6 +9,14 @@ import { SupportButton } from "./support-button";
 // contactarse a sí mismo — ver PLAN-DASHBOARD.md M8.
 type Me = { tenant: string | null };
 type Store = { name: string };
+
+const ICON = "h-4 w-4 shrink-0";
+const NAV = [
+  { href: "/admin", label: "Panel", icon: <LayoutDashboard className={ICON} /> },
+  { href: "/admin/catalogo", label: "Catálogo", icon: <Package className={ICON} /> },
+  { href: "/admin/marca", label: "Marca", icon: <Palette className={ICON} /> },
+  { href: "/admin/analitica", label: "Analítica", icon: <BarChart3 className={ICON} /> },
+];
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   let tenant: string | null = null;
@@ -21,9 +31,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   }
 
   return (
-    <>
+    <DashboardShell role="admin" subtitle={tenant ?? "panel de tienda"} items={NAV}>
       {children}
       <SupportButton tenant={tenant} storeNames={stores.map((s) => s.name)} />
-    </>
+    </DashboardShell>
   );
 }

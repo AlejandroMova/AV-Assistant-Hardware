@@ -1,5 +1,8 @@
 import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { apiGet } from "@/lib/api";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { UploadForm } from "./upload-form";
 
 export const dynamic = "force-dynamic";
@@ -34,34 +37,45 @@ export default async function CatalogoPage() {
   }
 
   return (
-    <main style={{ padding: 24, fontFamily: "system-ui, sans-serif", maxWidth: 820 }}>
-      <Link href="/admin">← Panel</Link>
-      <h1>Catálogo</h1>
-      {error && <pre style={{ color: "#c00" }}>{error}</pre>}
-      {!error && stores.length === 0 && <p>No hay tiendas asignadas a tu cuenta.</p>}
+    <main className="mx-auto max-w-3xl p-8">
+      <Link href="/admin" className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+        <ArrowLeft className="h-3.5 w-3.5" /> Panel
+      </Link>
+      <h1 className="mb-6 text-2xl font-semibold tracking-tight text-brand-ink">Catálogo</h1>
+      {error && (
+        <Alert variant="destructive" className="mb-6">
+          <AlertDescription className="font-mono text-xs">{error}</AlertDescription>
+        </Alert>
+      )}
+      {!error && stores.length === 0 && (
+        <p className="text-sm text-muted-foreground">No hay tiendas asignadas a tu cuenta.</p>
+      )}
 
-      {stores.map((s) => (
-        <section
-          key={s.id}
-          style={{ border: "1px solid #e3e6ef", borderRadius: 8, padding: 16, marginBottom: 20 }}
-        >
-          <h2 style={{ margin: "0 0 4px" }}>{s.name}</h2>
-          <p style={{ color: "#666", margin: 0 }}>
-            {s.tenant}
-            {s.location ? ` · ${s.location}` : ""}
-          </p>
-          {s.catalog_source === "api" ? (
-            <p style={{ marginTop: 8 }}>
-              Origen: sincronización por API — <b>no configurado</b>.
-            </p>
-          ) : (
-            <p style={{ marginTop: 8 }}>
-              {s.item_count} productos · subido por CSV {hace(s.catalog_updated_at)}
-            </p>
-          )}
-          <UploadForm storeId={s.id} />
-        </section>
-      ))}
+      <div className="flex flex-col gap-5">
+        {stores.map((s) => (
+          <Card key={s.id}>
+            <CardHeader>
+              <CardTitle className="text-lg">{s.name}</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                {s.tenant}
+                {s.location ? ` · ${s.location}` : ""}
+              </p>
+            </CardHeader>
+            <CardContent>
+              {s.catalog_source === "api" ? (
+                <p className="text-sm">
+                  Origen: sincronización por API — <b>no configurado</b>.
+                </p>
+              ) : (
+                <p className="text-sm">
+                  {s.item_count} productos · subido por CSV {hace(s.catalog_updated_at)}
+                </p>
+              )}
+              <UploadForm storeId={s.id} />
+            </CardContent>
+          </Card>
+        ))}
+      </div>
     </main>
   );
 }

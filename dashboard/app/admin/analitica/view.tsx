@@ -1,6 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Download } from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import { fetchAnalytics, exportCsv, type AnalyticsData } from "./actions";
 import { TopSearches, ZeroResults, PeakHoursHeatmap, CategoriesChart, VolumeChart } from "./charts";
 
@@ -12,12 +17,11 @@ function isoDaysAgo(n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-const card: React.CSSProperties = {
-  border: "1px solid #e3e6ef",
-  borderRadius: 8,
-  padding: 16,
-  marginBottom: 20,
-};
+// M10 — mismo look de control que Input de shadcn, pero sobre <select>/<input
+// type=date> nativos: son los que ya cablean onChange/name en este componente,
+// y un <Select> de Radix no expone esa forma sin reescribir el estado.
+const fieldClass =
+  "h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 export function AnalyticsView({ stores }: { stores: Store[] }) {
   const [storeId, setStoreId] = useState(stores[0]?.id ?? "");
@@ -63,83 +67,131 @@ export function AnalyticsView({ stores }: { stores: Store[] }) {
     URL.revokeObjectURL(url);
   }
 
-  if (stores.length === 0) return <p>No hay tiendas asignadas a tu cuenta.</p>;
+  if (stores.length === 0) return <p className="text-sm text-muted-foreground">No hay tiendas asignadas a tu cuenta.</p>;
 
   return (
     <div>
-      <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 20 }}>
-        <label>
-          Tienda{" "}
-          <select value={storeId} onChange={(e) => setStoreId(e.target.value)}>
+      <div className="mb-6 flex flex-wrap items-end gap-4">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="analitica-tienda" className="text-xs font-normal text-muted-foreground">
+            Tienda
+          </Label>
+          <select id="analitica-tienda" className={fieldClass} value={storeId} onChange={(e) => setStoreId(e.target.value)}>
             {stores.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
               </option>
             ))}
           </select>
-        </label>
-        <label>
-          Desde <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
-        </label>
-        <label>
-          Hasta <input type="date" value={to} min={from} max={isoDaysAgo(0)} onChange={(e) => setTo(e.target.value)} />
-        </label>
-        {loading && <span style={{ color: "#666" }}>Cargando…</span>}
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="analitica-desde" className="text-xs font-normal text-muted-foreground">
+            Desde
+          </Label>
+          <input
+            id="analitica-desde"
+            className={fieldClass}
+            type="date"
+            value={from}
+            max={to}
+            onChange={(e) => setFrom(e.target.value)}
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="analitica-hasta" className="text-xs font-normal text-muted-foreground">
+            Hasta
+          </Label>
+          <input
+            id="analitica-hasta"
+            className={fieldClass}
+            type="date"
+            value={to}
+            min={from}
+            max={isoDaysAgo(0)}
+            onChange={(e) => setTo(e.target.value)}
+          />
+        </div>
+        {loading && <span className="text-sm text-muted-foreground">Cargando…</span>}
       </div>
 
-      {error && <pre style={{ color: "#c00" }}>{error}</pre>}
+      {error && (
+        <Alert variant="destructive" className="mb-6">
+          <AlertDescription className="font-mono text-xs">{error}</AlertDescription>
+        </Alert>
+      )}
 
       {data && (
-        <>
-          <section style={card}>
-            <h2 style={{ marginTop: 0 }}>Top búsquedas</h2>
-            <p style={{ color: "#666", marginTop: -8 }}>Qué están buscando los clientes.</p>
-            <TopSearches items={data.top_searches} />
-          </section>
+        <div className="flex flex-col gap-5">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">Top búsquedas</CardTitle>
+              <p className="text-sm text-muted-foreground">Qué están buscando los clientes.</p>
+            </CardHeader>
+            <CardContent>
+              <TopSearches items={data.top_searches} />
+            </CardContent>
+          </Card>
 
-          <section style={card}>
-            <h2 style={{ marginTop: 0 }}>Sin resultado</h2>
-            <p style={{ color: "#666", marginTop: -8 }}>Qué te piden y no tienes — el dato que más vale.</p>
-            {data.analytics_advanced ? (
-              <ZeroResults items={data.zero_results ?? []} />
-            ) : (
-              <p style={{ color: "#888", fontStyle: "italic" }}>
-                Disponible en el plan Pro o Escala.{" "}
-                <a href="mailto:ventas@altavision.ai?subject=Subir de plan">Contactar ventas</a>.
-              </p>
-            )}
-          </section>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">Sin resultado</CardTitle>
+              <p className="text-sm text-muted-foreground">Qué te piden y no tienes — el dato que más vale.</p>
+            </CardHeader>
+            <CardContent>
+              {data.analytics_advanced ? (
+                <ZeroResults items={data.zero_results ?? []} />
+              ) : (
+                <p className="text-sm italic text-muted-foreground">
+                  Disponible en el plan Pro o Escala.{" "}
+                  <a className="text-primary underline-offset-4 hover:underline" href="mailto:ventas@altavision.ai?subject=Subir de plan">
+                    Contactar ventas
+                  </a>
+                  .
+                </p>
+              )}
+            </CardContent>
+          </Card>
 
-          <section style={card}>
-            <h2 style={{ marginTop: 0 }}>Horas pico</h2>
-            <p style={{ color: "#666", marginTop: -8 }}>A qué horas preguntan los clientes.</p>
-            <PeakHoursHeatmap items={data.peak_hours} />
-          </section>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">Horas pico</CardTitle>
+              <p className="text-sm text-muted-foreground">A qué horas preguntan los clientes.</p>
+            </CardHeader>
+            <CardContent>
+              <PeakHoursHeatmap items={data.peak_hours} />
+            </CardContent>
+          </Card>
 
-          <section style={card}>
-            <h2 style={{ marginTop: 0 }}>Categorías</h2>
-            <p style={{ color: "#666", marginTop: -8 }}>De qué departamento son los productos que buscan.</p>
-            <CategoriesChart items={data.categories} />
-          </section>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">Categorías</CardTitle>
+              <p className="text-sm text-muted-foreground">De qué departamento son los productos que buscan.</p>
+            </CardHeader>
+            <CardContent>
+              <CategoriesChart items={data.categories} />
+            </CardContent>
+          </Card>
 
-          <section style={card}>
-            <h2 style={{ marginTop: 0 }}>Volumen</h2>
-            <p style={{ color: "#666", marginTop: -8 }}>Conversaciones y mensajes por día.</p>
-            <VolumeChart items={data.volume} />
-          </section>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">Volumen</CardTitle>
+              <p className="text-sm text-muted-foreground">Conversaciones y mensajes por día.</p>
+            </CardHeader>
+            <CardContent>
+              <VolumeChart items={data.volume} />
+            </CardContent>
+          </Card>
 
           <div>
             {data.analytics_advanced ? (
-              <button onClick={() => void download()} disabled={exporting}>
-                {exporting ? "Exportando…" : "Exportar CSV"}
-              </button>
+              <Button onClick={() => void download()} disabled={exporting}>
+                <Download className="h-4 w-4" /> {exporting ? "Exportando…" : "Exportar CSV"}
+              </Button>
             ) : (
-              <p style={{ color: "#888", fontStyle: "italic" }}>
-                Exportar a CSV requiere el plan Pro o Escala.
-              </p>
+              <p className="text-sm italic text-muted-foreground">Exportar a CSV requiere el plan Pro o Escala.</p>
             )}
           </div>
-        </>
+        </div>
       )}
     </div>
   );

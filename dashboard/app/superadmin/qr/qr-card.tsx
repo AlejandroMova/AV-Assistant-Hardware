@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
+import { Check, Copy, Download, RotateCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { rotateToken } from "../actions";
 
 // El footgun de M4 es imprimir carteles apuntando a localhost o a una preview.
@@ -37,8 +40,6 @@ function download(name: string, href: string) {
   a.download = name;
   a.click();
 }
-
-const btn: React.CSSProperties = { fontFamily: "ui-monospace, monospace", cursor: "pointer" };
 
 export function QrCard({ store }: { store: QrStore }) {
   const url = `https://${store.tenant_slug}.${BASE_DOMAIN || PROD_DOMAIN}/${store.qr_token}`;
@@ -83,72 +84,76 @@ export function QrCard({ store }: { store: QrStore }) {
   }
 
   return (
-    <section
-      style={{
-        border: "1px solid #e3e3e3",
-        borderRadius: 8,
-        padding: 16,
-        margin: "16px 0",
-        display: "flex",
-        gap: 16,
-      }}
-    >
-      <div
-        style={{ width: 160, height: 160, flexShrink: 0 }}
-        dangerouslySetInnerHTML={{ __html: svg }}
-      />
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <b>
-          {store.tenant_name} — {store.name}
-        </b>
-        <p style={{ fontFamily: "ui-monospace, monospace", color: "#555", wordBreak: "break-all" }}>
-          {url}
-        </p>
+    <Card>
+      <CardContent className="flex gap-4 p-4">
+        <div
+          className="h-40 w-40 shrink-0 [&>svg]:h-full [&>svg]:w-full"
+          dangerouslySetInnerHTML={{ __html: svg }}
+        />
+        <div className="min-w-0 flex-1">
+          <b className="text-brand-ink">
+            {store.tenant_name} — {store.name}
+          </b>
+          <p className="break-all font-mono text-xs text-muted-foreground">{url}</p>
 
-        {canDownload ? (
-          <div style={{ display: "flex", gap: 8 }}>
-            <button onClick={() => void dlSvg()}>Descargar SVG</button>
-            <button onClick={() => void dlPng()}>Descargar PNG</button>
-          </div>
-        ) : (
-          <p style={{ color: "#c0201c" }}>
-            Descarga bloqueada: <code>NEXT_PUBLIC_QR_BASE_DOMAIN</code> no es {PROD_DOMAIN}. Un
-            cartel impreso desde aquí apuntaría a un dominio que no es producción.
-          </p>
-        )}
+          {canDownload ? (
+            <div className="mt-2 flex gap-2">
+              <Button variant="outline" size="sm" onClick={() => void dlSvg()}>
+                <Download className="h-3.5 w-3.5" /> Descargar SVG
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => void dlPng()}>
+                <Download className="h-3.5 w-3.5" /> Descargar PNG
+              </Button>
+            </div>
+          ) : (
+            <p className="mt-2 text-sm text-destructive">
+              Descarga bloqueada: <code className="font-mono">NEXT_PUBLIC_QR_BASE_DOMAIN</code> no es{" "}
+              {PROD_DOMAIN}. Un cartel impreso desde aquí apuntaría a un dominio que no es producción.
+            </p>
+          )}
 
-        <ul style={{ listStyle: "none", padding: 0, marginTop: 12, fontSize: 14, lineHeight: 1.9 }}>
-          <li>
-            Logo del tenant:{" "}
-            {store.brand_logo_url ? (
-              <a href={store.brand_logo_url} target="_blank" rel="noreferrer">
-                descargar
-              </a>
-            ) : (
-              <span style={{ color: "#999" }}>sin logo (M5)</span>
-            )}
-          </li>
-          {(["brand_accent", "brand_navbar_bg"] as const).map((k) => {
-            const v = store[k];
-            return (
-              <li key={k}>
-                {k.replace("brand_", "")}:{" "}
-                {v ? (
-                  <button onClick={() => copy(v)} style={btn}>
-                    {v} {copied === v ? "✓ copiado" : "⧉"}
-                  </button>
-                ) : (
-                  <span style={{ color: "#999" }}>—</span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+          <ul className="mt-3 flex flex-col gap-1 text-sm">
+            <li>
+              Logo del tenant:{" "}
+              {store.brand_logo_url ? (
+                <a href={store.brand_logo_url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                  descargar
+                </a>
+              ) : (
+                <span className="text-muted-foreground">sin logo (M5)</span>
+              )}
+            </li>
+            {(["brand_accent", "brand_navbar_bg"] as const).map((k) => {
+              const v = store[k];
+              return (
+                <li key={k}>
+                  {k.replace("brand_", "")}:{" "}
+                  {v ? (
+                    <button
+                      onClick={() => copy(v)}
+                      className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      {v} {copied === v ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    </button>
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
 
-        <button onClick={() => void rotate()} disabled={busy} style={{ marginTop: 8, color: "#c0201c" }}>
-          {busy ? "Rotando…" : "Rotar token"}
-        </button>
-      </div>
-    </section>
+          <Button
+            variant="link"
+            size="sm"
+            onClick={() => void rotate()}
+            disabled={busy}
+            className="mt-1 h-auto p-0 text-destructive"
+          >
+            <RotateCw className="h-3.5 w-3.5" /> {busy ? "Rotando…" : "Rotar token"}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
   );
 }

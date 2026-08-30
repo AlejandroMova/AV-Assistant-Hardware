@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { apiGet } from "@/lib/api";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { BrandingForm } from "./branding-form";
 import type { Branding } from "./actions";
 
@@ -19,10 +21,16 @@ export default async function MarcaPage() {
   }
 
   return (
-    <main style={{ padding: 24, fontFamily: "system-ui, sans-serif", maxWidth: 980 }}>
-      <Link href="/admin">← Panel</Link>
-      <h1>Marca</h1>
-      {error && <pre style={{ color: "#c00" }}>{error}</pre>}
+    <main className="mx-auto max-w-5xl p-8">
+      <Link href="/admin" className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+        <ArrowLeft className="h-3.5 w-3.5" /> Panel
+      </Link>
+      <h1 className="mb-6 text-2xl font-semibold tracking-tight text-brand-ink">Marca</h1>
+      {error && (
+        <Alert variant="destructive" className="mb-6">
+          <AlertDescription className="font-mono text-xs">{error}</AlertDescription>
+        </Alert>
+      )}
       {data && <BrandingForm initial={data} qrToken={data.stores[0]?.qr_token ?? null} />}
     </main>
   );

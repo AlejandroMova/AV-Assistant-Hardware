@@ -1,11 +1,22 @@
 import Link from "next/link";
+import { QrCode } from "lucide-react";
 import { apiGet } from "@/lib/api";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { createTenant, createSuperadmin } from "./actions";
 
 // M1: tabla de tenants + alta. Detalle (tiendas y usuarios) en /superadmin/[tid].
-// ponytail: estilos inline como /admin/page.tsx — Tailwind/shadcn no están
-// instalados y M1 no los necesita. Se agregan cuando una pantalla de admin real
-// (M3/M5/M7) los pida.
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +35,8 @@ type Tenant = {
 // M6: GET /api/usage — conversaciones del mes por tienda contra el límite del plan.
 type Usage = { tenant_id: string; conversaciones: number; limite: number; pct: number };
 
-const td: React.CSSProperties = { padding: "6px 10px", borderBottom: "1px solid #eee" };
+const selectClass =
+  "h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 export default async function SuperadminPage() {
   let tenants: Tenant[] = [];
@@ -52,117 +64,125 @@ export default async function SuperadminPage() {
   const today = new Date().toISOString().slice(0, 10);
 
   return (
-    <main style={{ padding: 24, fontFamily: "system-ui, sans-serif", maxWidth: 820 }}>
-      <h1>Tenants</h1>
-      <p>
-        <Link href="/superadmin/qr">QRs por sucursal →</Link>
-      </p>
-      {error && <pre style={{ color: "#c00" }}>{error}</pre>}
+    <main className="mx-auto max-w-4xl p-8">
+      <div className="mb-6 flex items-center justify-between">
+        <h1 className="text-2xl font-semibold tracking-tight text-brand-ink">Tenants</h1>
+        <Link href="/superadmin/qr" className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline">
+          <QrCode className="h-4 w-4" /> QRs por sucursal →
+        </Link>
+      </div>
+      {error && (
+        <Alert variant="destructive" className="mb-6">
+          <AlertDescription className="font-mono text-xs">{error}</AlertDescription>
+        </Alert>
+      )}
 
-      <table style={{ borderCollapse: "collapse", width: "100%", marginBottom: 32 }}>
-        <thead>
-          <tr style={{ textAlign: "left" }}>
-            <th style={td}>Nombre</th>
-            <th style={td}>Slug</th>
-            <th style={td}>Plan</th>
-            <th style={td}>Status</th>
-            <th style={td}>Tiendas</th>
-            <th style={td}>Uso del mes</th>
-            <th style={td}>Próximo pago</th>
-          </tr>
-        </thead>
-        <tbody>
-          {tenants.map((t) => {
-            const pct = maxPctByTenant.get(t.id) ?? 0;
-            const overdue = Boolean(t.next_due_at && t.next_due_at < today);
-            return (
-              <tr key={t.id}>
-                <td style={td}>
-                  <Link href={`/superadmin/${t.id}`}>{t.name}</Link>
-                </td>
-                <td style={td}>{t.slug}</td>
-                <td style={td}>{t.plan}</td>
-                <td style={td}>
-                  {t.status === "suspendido" ? (
-                    <span style={{ color: "#c0201c", fontWeight: 600 }}>suspendido</span>
-                  ) : (
-                    t.status
-                  )}
-                </td>
-                <td style={td}>{t.store_count}</td>
-                <td style={td}>
-                  {pct.toFixed(0)}%
-                  {pct >= 80 && (
-                    <span
-                      style={{
-                        marginLeft: 8,
-                        padding: "1px 6px",
-                        borderRadius: 4,
-                        background: "#fde68a",
-                        color: "#92400e",
-                        fontSize: 12,
-                      }}
-                    >
-                      cerca del límite
-                    </span>
-                  )}
-                </td>
-                <td style={td}>
-                  {t.next_due_at ?? "—"}
-                  {overdue && (
-                    <span
-                      style={{
-                        marginLeft: 8,
-                        padding: "1px 6px",
-                        borderRadius: 4,
-                        background: "#fecaca",
-                        color: "#991b1b",
-                        fontSize: 12,
-                      }}
-                    >
-                      pago vencido
-                    </span>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-          {tenants.length === 0 && !error && (
-            <tr>
-              <td style={td} colSpan={7}>
-                Sin tenants todavía.
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+      <div className="mb-8 overflow-x-auto rounded-lg border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Nombre</TableHead>
+              <TableHead>Slug</TableHead>
+              <TableHead>Plan</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Tiendas</TableHead>
+              <TableHead>Uso del mes</TableHead>
+              <TableHead>Próximo pago</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {tenants.map((t) => {
+              const pct = maxPctByTenant.get(t.id) ?? 0;
+              const overdue = Boolean(t.next_due_at && t.next_due_at < today);
+              return (
+                <TableRow key={t.id}>
+                  <TableCell>
+                    <Link href={`/superadmin/${t.id}`} className="font-medium text-primary hover:underline">
+                      {t.name}
+                    </Link>
+                  </TableCell>
+                  <TableCell className="font-mono text-xs text-muted-foreground">{t.slug}</TableCell>
+                  <TableCell className="capitalize">{t.plan}</TableCell>
+                  <TableCell>
+                    {t.status === "suspendido" ? (
+                      <Badge variant="destructive">suspendido</Badge>
+                    ) : (
+                      t.status
+                    )}
+                  </TableCell>
+                  <TableCell>{t.store_count}</TableCell>
+                  <TableCell>
+                    {pct.toFixed(0)}%
+                    {pct >= 80 && (
+                      <Badge className="ml-2 border-transparent bg-amber-200 text-amber-900 hover:bg-amber-200">
+                        cerca del límite
+                      </Badge>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {t.next_due_at ?? "—"}
+                    {overdue && (
+                      <Badge variant="destructive" className="ml-2">
+                        pago vencido
+                      </Badge>
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+            {tenants.length === 0 && !error && (
+              <TableRow>
+                <TableCell colSpan={7} className="text-muted-foreground">
+                  Sin tenants todavía.
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </div>
 
-      <h2>Nuevo tenant</h2>
-      <form action={createTenant} style={{ display: "grid", gap: 8, maxWidth: 360, marginBottom: 32 }}>
-        <input name="name" placeholder="Nombre (Ferretería Chiconcuac)" required />
-        <input
-          name="slug"
-          placeholder="slug (chiconcuac)"
-          pattern="[a-z0-9-]+"
-          title="minúsculas, números y guiones"
-          required
-        />
-        <select name="plan" defaultValue="esencial">
-          <option value="esencial">esencial</option>
-          <option value="pro">pro</option>
-          <option value="escala">escala</option>
-        </select>
-        <button type="submit">Crear</button>
-      </form>
+      <div className="grid gap-6 sm:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-lg">Nuevo tenant</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <form action={createTenant} className="grid gap-2.5">
+              <Input name="name" placeholder="Nombre (Ferretería Chiconcuac)" required />
+              <Input
+                name="slug"
+                placeholder="slug (chiconcuac)"
+                pattern="[a-z0-9-]+"
+                title="minúsculas, números y guiones"
+                required
+              />
+              <select name="plan" defaultValue="esencial" className={selectClass}>
+                <option value="esencial">esencial</option>
+                <option value="pro">pro</option>
+                <option value="escala">escala</option>
+              </select>
+              <Button type="submit" className="justify-self-start">
+                Crear
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
 
-      {/* M9: alta de un usuario superadmin (sin tenant) — la pre-autorización de
-          M0, para dar de alta a otra persona de altavision. Un admin de tenant se
-          da de alta desde /superadmin/{tid}. */}
-      <h2>Nuevo superadmin</h2>
-      <form action={createSuperadmin} style={{ display: "flex", gap: 8, maxWidth: 360 }}>
-        <input name="email" type="email" placeholder="email@altavision.ai" required />
-        <button type="submit">Pre-autorizar</button>
-      </form>
+        {/* M9: alta de un usuario superadmin (sin tenant) — la pre-autorización de
+            M0, para dar de alta a otra persona de altavision. Un admin de tenant se
+            da de alta desde /superadmin/{tid}. */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-lg">Nuevo superadmin</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <form action={createSuperadmin} className="flex gap-2">
+              <Input name="email" type="email" placeholder="email@altavision.ai" required />
+              <Button type="submit">Pre-autorizar</Button>
+            </form>
+          </CardContent>
+        </Card>
+      </div>
     </main>
   );
 }

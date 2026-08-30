@@ -33,7 +33,7 @@ async function send(storeId: string, fd: FormData, dryRun: boolean): Promise<Upl
       warnings: (d?.warnings as string[]) ?? [],
     };
   }
-  return { status, ...(data as UploadResult) };
+  return { ...(data as UploadResult), status };
 }
 
 export async function previewCatalog(storeId: string, fd: FormData): Promise<UploadResult> {

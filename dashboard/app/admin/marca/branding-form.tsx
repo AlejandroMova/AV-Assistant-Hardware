@@ -1,12 +1,13 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { RotateCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { updateBranding, uploadLogo, type Branding } from "./actions";
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
-
-const row: React.CSSProperties = { display: "flex", alignItems: "center", gap: 10, marginBottom: 12 };
-const label: React.CSSProperties = { width: 140, color: "#444" };
 
 function ColorField({
   value,
@@ -23,25 +24,19 @@ function ColorField({
   }
 
   return (
-    <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+    <span className="flex items-center gap-2">
       {/* input type=color es nativo: sin librería de color picker (ver "No construir": nada más que los 4 valores). */}
       <input
         type="color"
         value={HEX_RE.test(text) ? text : value}
         onChange={(e) => commit(e.target.value)}
-        style={{ width: 40, height: 32, padding: 0, border: "1px solid #ccc", cursor: "pointer" }}
+        className="h-8 w-10 cursor-pointer rounded border border-input p-0"
       />
-      <input
+      <Input
         value={text}
         onChange={(e) => commit(e.target.value)}
         placeholder="#rrggbb"
-        style={{
-          width: 100,
-          fontFamily: "ui-monospace, monospace",
-          border: text && !HEX_RE.test(text) ? "1px solid #c00" : "1px solid #ccc",
-          borderRadius: 4,
-          padding: "4px 6px",
-        }}
+        className={`h-8 w-28 font-mono text-sm ${text && !HEX_RE.test(text) ? "border-destructive" : ""}`}
       />
     </span>
   );
@@ -101,72 +96,81 @@ export function BrandingForm({
   }
 
   return (
-    <div style={{ display: "flex", gap: 40, flexWrap: "wrap" }}>
-      <div style={{ minWidth: 320 }}>
-        <h2 style={{ marginTop: 0 }}>Colores</h2>
-        <div style={row}>
-          <span style={label}>Acento</span>
+    <div className="flex flex-wrap gap-10">
+      <div className="min-w-[320px]">
+        <h2 className="mb-3 text-lg font-semibold text-brand-ink">Colores</h2>
+        <div className="mb-3 flex items-center gap-3">
+          <Label className="w-36 font-normal text-muted-foreground">Acento</Label>
           <ColorField
             value={colors.brand_accent}
             onChange={(v) => setColors((c) => ({ ...c, brand_accent: v }))}
           />
         </div>
-        <div style={row}>
-          <span style={label}>Fondo de la barra</span>
+        <div className="mb-3 flex items-center gap-3">
+          <Label className="w-36 font-normal text-muted-foreground">Fondo de la barra</Label>
           <ColorField
             value={colors.brand_navbar_bg}
             onChange={(v) => setColors((c) => ({ ...c, brand_navbar_bg: v }))}
           />
         </div>
-        <div style={row}>
-          <span style={label}>Texto de la barra</span>
+        <div className="mb-4 flex items-center gap-3">
+          <Label className="w-36 font-normal text-muted-foreground">Texto de la barra</Label>
           <ColorField
             value={colors.brand_navbar_text}
             onChange={(v) => setColors((c) => ({ ...c, brand_navbar_text: v }))}
           />
         </div>
-        <button onClick={() => void save()} disabled={saving}>
+        <Button onClick={() => void save()} disabled={saving}>
           {saving ? "Guardando…" : "Guardar colores"}
-        </button>
-        {savedMsg && <p style={{ color: savedMsg.startsWith("Error") ? "#c00" : "#0a7d28" }}>{savedMsg}</p>}
-
-        <h2>Logo</h2>
-        {logoUrl ? (
-          <img
-            src={logoUrl}
-            alt="logo"
-            style={{ height: 48, display: "block", marginBottom: 8, background: "#eee", padding: 4 }}
-          />
-        ) : (
-          <p style={{ color: "#888" }}>Sin logo todavía.</p>
+        </Button>
+        {savedMsg && (
+          <p className={`mt-2 text-sm ${savedMsg.startsWith("Error") ? "text-destructive" : "text-emerald-700"}`}>
+            {savedMsg}
+          </p>
         )}
-        <input
+
+        <h2 className="mb-3 mt-8 text-lg font-semibold text-brand-ink">Logo</h2>
+        {logoUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={logoUrl} alt="logo" className="mb-2 h-12 rounded bg-secondary p-1" />
+        ) : (
+          <p className="mb-2 text-sm text-muted-foreground">Sin logo todavía.</p>
+        )}
+        <Input
           ref={fileRef}
           type="file"
           accept="image/png,image/jpeg,image/webp,image/svg+xml"
           onChange={(e) => void pickLogo(e.target.files?.[0])}
           disabled={logoBusy}
+          className="max-w-xs"
         />
-        <p style={{ color: "#888", fontSize: 13 }}>PNG, JPG, WebP o SVG · máximo 512KB.</p>
-        {logoErr && <p style={{ color: "#c00" }}>{logoErr}</p>}
+        <p className="mt-1 text-xs text-muted-foreground">PNG, JPG, WebP o SVG · máximo 512KB.</p>
+        {logoErr && <p className="text-sm text-destructive">{logoErr}</p>}
       </div>
 
-      <div style={{ flex: "1 1 320px", minWidth: 280 }}>
-        <h2 style={{ marginTop: 0 }}>Preview en vivo</h2>
+      <div className="min-w-[280px] flex-1">
+        <h2 className="mb-3 text-lg font-semibold text-brand-ink">Preview en vivo</h2>
         {qrToken ? (
           <>
-            <button onClick={() => setPreviewKey((k) => k + 1)} style={{ marginBottom: 8 }}>
-              Recargar preview
-            </button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPreviewKey((k) => k + 1)}
+              className="mb-2"
+            >
+              <RotateCw className="h-3.5 w-3.5" /> Recargar preview
+            </Button>
             <iframe
               key={previewKey}
               src={`/${qrToken}`}
               title="preview del chat"
-              style={{ width: "100%", height: 560, border: "1px solid #ddd", borderRadius: 8 }}
+              className="h-[560px] w-full rounded-lg border"
             />
           </>
         ) : (
-          <p style={{ color: "#888" }}>Este tenant no tiene sucursales todavía — sin token no hay chat que previsualizar.</p>
+          <p className="text-sm text-muted-foreground">
+            Este tenant no tiene sucursales todavía — sin token no hay chat que previsualizar.
+          </p>
         )}
       </div>
     </div>

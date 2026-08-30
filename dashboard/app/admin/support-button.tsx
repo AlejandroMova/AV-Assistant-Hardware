@@ -1,5 +1,3 @@
-import type { CSSProperties } from "react";
-
 // M8 — botón flotante de soporte. ~30 líneas: dos links (WhatsApp + mailto),
 // sin estado ni JS de cliente, así que no necesita "use client".
 const WHATSAPP_NUMBER = process.env.SUPPORT_WHATSAPP ?? "";
@@ -26,40 +24,18 @@ export function SupportButton({
     quien ? `Soporte — ${quien}` : "Soporte",
   )}&body=${encodeURIComponent(mensaje)}`;
 
+  const pill = "rounded-full px-4 py-2.5 text-sm font-semibold text-white no-underline shadow-lg shadow-black/20 transition-opacity hover:opacity-90";
+
   return (
-    <div style={wrap}>
+    <div className="fixed bottom-5 right-5 z-[1000] flex flex-col items-end gap-2">
       {wa && (
-        <a href={wa} target="_blank" rel="noopener noreferrer" style={pill("#25d366")}>
+        <a href={wa} target="_blank" rel="noopener noreferrer" className={pill} style={{ background: "#25d366" }}>
           WhatsApp
         </a>
       )}
-      <a href={mail} style={pill("#091147")}>
+      <a href={mail} className={`${pill} bg-brand-navy`}>
         Correo
       </a>
     </div>
   );
-}
-
-const wrap: CSSProperties = {
-  position: "fixed",
-  bottom: 20,
-  right: 20,
-  display: "flex",
-  flexDirection: "column",
-  gap: 8,
-  alignItems: "flex-end",
-  zIndex: 1000,
-};
-
-function pill(bg: string): CSSProperties {
-  return {
-    padding: "10px 16px",
-    borderRadius: 999,
-    background: bg,
-    color: "#fff",
-    textDecoration: "none",
-    fontSize: 14,
-    fontWeight: 600,
-    boxShadow: "0 2px 8px rgba(0,0,0,0.25)",
-  };
 }

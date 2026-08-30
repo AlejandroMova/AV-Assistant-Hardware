@@ -1,5 +1,20 @@
 import Link from "next/link";
+import { ArrowLeft, BarChart3, QrCode } from "lucide-react";
 import { apiGet } from "@/lib/api";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { createStore, createUser, updatePlan, updatePayment, updateStatus } from "../actions";
 
 export const dynamic = "force-dynamic";
@@ -30,8 +45,9 @@ type Store = {
   item_count: number;
 };
 
-const td: React.CSSProperties = { padding: "6px 10px", borderBottom: "1px solid #eee" };
-const grid: React.CSSProperties = { display: "grid", gap: 8, maxWidth: 360 };
+const selectClass =
+  "h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+const dateClass = selectClass;
 
 // M9 — mismo criterio que /admin/catalogo (M3): "hace X días", sin hora exacta.
 function hace(iso: string | null): string {
@@ -58,9 +74,13 @@ export default async function TenantDetail({ params }: { params: { tid: string }
 
   if (error || !tenant) {
     return (
-      <main style={{ padding: 24, fontFamily: "system-ui, sans-serif" }}>
-        <Link href="/superadmin">← Tenants</Link>
-        <pre style={{ color: "#c00" }}>{error || "no encontrado"}</pre>
+      <main className="mx-auto max-w-4xl p-8">
+        <Link href="/superadmin" className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+          <ArrowLeft className="h-3.5 w-3.5" /> Tenants
+        </Link>
+        <Alert variant="destructive">
+          <AlertDescription className="font-mono text-xs">{error || "no encontrado"}</AlertDescription>
+        </Alert>
       </main>
     );
   }
@@ -77,191 +97,200 @@ export default async function TenantDetail({ params }: { params: { tid: string }
   const overdue = Boolean(tenant.next_due_at && tenant.next_due_at < today);
 
   return (
-    <main style={{ padding: 24, fontFamily: "system-ui, sans-serif", maxWidth: 820 }}>
-      <Link href="/superadmin">← Tenants</Link>
-      <h1>{tenant.name}</h1>
-      <p style={{ color: "#666" }}>
+    <main className="mx-auto max-w-4xl p-8">
+      <Link href="/superadmin" className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+        <ArrowLeft className="h-3.5 w-3.5" /> Tenants
+      </Link>
+      <h1 className="text-2xl font-semibold tracking-tight text-brand-ink">{tenant.name}</h1>
+      <p className="mb-6 flex items-center gap-2 text-sm text-muted-foreground">
         {tenant.slug}.altavision.ai · plan {tenant.plan} ·{" "}
-        {suspended ? (
-          <span style={{ color: "#c0201c", fontWeight: 600 }}>suspendido</span>
-        ) : (
-          tenant.status
-        )}
-        {overdue && (
-          <span
-            style={{
-              marginLeft: 8,
-              padding: "1px 6px",
-              borderRadius: 4,
-              background: "#fecaca",
-              color: "#991b1b",
-              fontSize: 12,
-            }}
-          >
-            pago vencido
-          </span>
-        )}
+        {suspended ? <Badge variant="destructive">suspendido</Badge> : tenant.status}
+        {overdue && <Badge variant="destructive">pago vencido</Badge>}
       </p>
 
-      {/* M6: solo superadmin cambia el plan — backend enforcea, esto solo pide el nuevo valor */}
-      <form action={changePlan} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 16 }}>
-        <label htmlFor="plan">Plan:</label>
-        <select id="plan" name="plan" defaultValue={tenant.plan}>
-          <option value="esencial">esencial</option>
-          <option value="pro">pro</option>
-          <option value="escala">escala</option>
-        </select>
-        <button type="submit">Guardar plan</button>
-      </form>
+      <div className="mb-6 grid gap-4 sm:grid-cols-2">
+        {/* M6: solo superadmin cambia el plan — backend enforcea, esto solo pide el nuevo valor */}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-sm text-muted-foreground">Plan</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <form action={changePlan} className="flex items-center gap-2">
+              <select id="plan" name="plan" defaultValue={tenant.plan} className={selectClass}>
+                <option value="esencial">esencial</option>
+                <option value="pro">pro</option>
+                <option value="escala">escala</option>
+              </select>
+              <Button type="submit" size="sm">Guardar plan</Button>
+            </form>
+          </CardContent>
+        </Card>
+
+        {/* M9: suspender corta /chat con 403 ("Servicio no disponible") en vez del
+            404 de un token borrado — ver db.load_store_by_token */}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-sm text-muted-foreground">Servicio</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <form action={changeStatus}>
+              <input type="hidden" name="status" value={suspended ? "activo" : "suspendido"} />
+              <Button type="submit" variant={suspended ? "default" : "destructive"} size="sm">
+                {suspended ? "Reactivar servicio" : "Suspender servicio"}
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      </div>
 
       {/* M9: registro manual de pagos (sin Stripe) */}
-      <form
-        action={changePayment}
-        style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 16, flexWrap: "wrap" }}
-      >
-        <label>
-          Último pago{" "}
-          <input type="date" name="last_payment_at" defaultValue={tenant.last_payment_at ?? ""} />
-        </label>
-        <label>
-          Próximo vencimiento{" "}
-          <input type="date" name="next_due_at" defaultValue={tenant.next_due_at ?? ""} />
-        </label>
-        <button type="submit">Guardar fechas</button>
-      </form>
-
-      {/* M9: suspender corta /chat con 403 ("Servicio no disponible") en vez del
-          404 de un token borrado — ver db.load_store_by_token */}
-      <form action={changeStatus} style={{ marginBottom: 24 }}>
-        <input type="hidden" name="status" value={suspended ? "activo" : "suspendido"} />
-        <button
-          type="submit"
-          style={{
-            padding: "6px 12px",
-            borderRadius: 6,
-            border: "none",
-            color: "#fff",
-            background: suspended ? "#0a7a3d" : "#c0201c",
-          }}
-        >
-          {suspended ? "Reactivar servicio" : "Suspender servicio"}
-        </button>
-      </form>
+      <Card className="mb-6">
+        <CardHeader className="pb-3">
+          <CardTitle className="text-sm text-muted-foreground">Pagos</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form action={changePayment} className="flex flex-wrap items-end gap-4">
+            <label className="flex flex-col gap-1 text-sm">
+              Último pago
+              <input type="date" name="last_payment_at" defaultValue={tenant.last_payment_at ?? ""} className={dateClass} />
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              Próximo vencimiento
+              <input type="date" name="next_due_at" defaultValue={tenant.next_due_at ?? ""} className={dateClass} />
+            </label>
+            <Button type="submit" size="sm">Guardar fechas</Button>
+          </form>
+        </CardContent>
+      </Card>
 
       {/* M9: campos de marca de M5, solo lectura — editarlos es un módulo de admin,
           no de superadmin (evitar impersonation con sesión real, ver "No construir"). */}
-      <h2>Marca</h2>
-      <div style={{ display: "flex", gap: 16, alignItems: "center", marginBottom: 24, flexWrap: "wrap" }}>
-        {tenant.brand_logo_url ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={tenant.brand_logo_url} alt="" style={{ height: 36 }} />
-        ) : (
-          <span style={{ color: "#999" }}>sin logo</span>
-        )}
-        {([
-          ["acento", tenant.brand_accent],
-          ["navbar", tenant.brand_navbar_bg],
-          ["texto navbar", tenant.brand_navbar_text],
-        ] as const).map(([label, hex]) => (
-          <span key={label} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 14 }}>
-            <span
-              style={{
-                width: 14,
-                height: 14,
-                borderRadius: 3,
-                background: hex,
-                border: "1px solid #ccc",
-                display: "inline-block",
-              }}
-            />
-            {label}: {hex}
-          </span>
-        ))}
+      <Card className="mb-6">
+        <CardHeader className="pb-3">
+          <CardTitle className="text-sm text-muted-foreground">Marca</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-wrap items-center gap-5">
+          {tenant.brand_logo_url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={tenant.brand_logo_url} alt="" className="h-9" />
+          ) : (
+            <span className="text-sm text-muted-foreground">sin logo</span>
+          )}
+          {([
+            ["acento", tenant.brand_accent],
+            ["navbar", tenant.brand_navbar_bg],
+            ["texto navbar", tenant.brand_navbar_text],
+          ] as const).map(([label, hex]) => (
+            <span key={label} className="flex items-center gap-1.5 text-sm">
+              <span className="inline-block h-3.5 w-3.5 rounded-sm border" style={{ background: hex }} />
+              {label}: {hex}
+            </span>
+          ))}
+        </CardContent>
+      </Card>
+
+      <h2 className="mb-2 mt-8 text-lg font-semibold text-brand-ink">Tiendas</h2>
+      <div className="mb-2 overflow-x-auto rounded-lg border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Nombre</TableHead>
+              <TableHead>Ubicación</TableHead>
+              <TableHead>Idioma</TableHead>
+              <TableHead>QR token</TableHead>
+              <TableHead>Catálogo</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {stores.map((s) => (
+              <TableRow key={s.id}>
+                <TableCell>{s.name}</TableCell>
+                <TableCell>{s.location ?? "—"}</TableCell>
+                <TableCell>{s.language}</TableCell>
+                <TableCell className="font-mono text-xs">{s.qr_token}</TableCell>
+                <TableCell>
+                  {s.catalog_source === "api"
+                    ? "API — no configurado"
+                    : `${s.item_count} productos · ${hace(s.catalog_updated_at)}`}
+                </TableCell>
+              </TableRow>
+            ))}
+            {stores.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={5} className="text-muted-foreground">
+                  Sin tiendas.
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
       </div>
 
-      <h2>Tiendas</h2>
-      <table style={{ borderCollapse: "collapse", width: "100%", marginBottom: 8 }}>
-        <thead>
-          <tr style={{ textAlign: "left" }}>
-            <th style={td}>Nombre</th>
-            <th style={td}>Ubicación</th>
-            <th style={td}>Idioma</th>
-            <th style={td}>QR token</th>
-            <th style={td}>Catálogo</th>
-          </tr>
-        </thead>
-        <tbody>
-          {stores.map((s) => (
-            <tr key={s.id}>
-              <td style={td}>{s.name}</td>
-              <td style={td}>{s.location ?? "—"}</td>
-              <td style={td}>{s.language}</td>
-              <td style={{ ...td, fontFamily: "ui-monospace, monospace" }}>{s.qr_token}</td>
-              <td style={td}>
-                {s.catalog_source === "api"
-                  ? "API — no configurado"
-                  : `${s.item_count} productos · ${hace(s.catalog_updated_at)}`}
-              </td>
-            </tr>
-          ))}
-          {stores.length === 0 && (
-            <tr>
-              <td style={td} colSpan={5}>
-                Sin tiendas.
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
-
       {/* M9: vista de lectura reusando M4 (QR) y M7 (analítica), filtrada a este tenant */}
-      <p style={{ marginBottom: 24 }}>
-        <Link href={`/superadmin/qr?tenant=${tenant.slug}`}>QRs de esta cadena →</Link>
-        {" · "}
-        <Link href={`/superadmin/${tid}/analitica`}>Analítica →</Link>
+      <p className="mb-6 flex gap-4 text-sm">
+        <Link href={`/superadmin/qr?tenant=${tenant.slug}`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
+          <QrCode className="h-3.5 w-3.5" /> QRs de esta cadena →
+        </Link>
+        <Link href={`/superadmin/${tid}/analitica`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
+          <BarChart3 className="h-3.5 w-3.5" /> Analítica →
+        </Link>
       </p>
 
-      <h3>Nueva tienda</h3>
-      <form action={addStore} style={{ ...grid, marginBottom: 32 }}>
-        <input name="name" placeholder="Nombre (Sucursal Centro)" required />
-        <input name="location" placeholder="Ubicación" />
-        <input name="language" placeholder="Idioma" defaultValue="Spanish (México)" />
-        <textarea name="store_map" placeholder="Mapa de pasillos" rows={6} />
-        <button type="submit">Crear tienda</button>
-      </form>
+      <Card className="mb-8">
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">Nueva tienda</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form action={addStore} className="grid max-w-md gap-2.5">
+            <Input name="name" placeholder="Nombre (Sucursal Centro)" required />
+            <Input name="location" placeholder="Ubicación" />
+            <Input name="language" placeholder="Idioma" defaultValue="Spanish (México)" />
+            <Textarea name="store_map" placeholder="Mapa de pasillos" rows={6} />
+            <Button type="submit" className="justify-self-start">Crear tienda</Button>
+          </form>
+        </CardContent>
+      </Card>
 
-      <h2>Usuarios</h2>
-      <table style={{ borderCollapse: "collapse", width: "100%", marginBottom: 24 }}>
-        <thead>
-          <tr style={{ textAlign: "left" }}>
-            <th style={td}>Email</th>
-            <th style={td}>Rol</th>
-            <th style={td}>Auth0</th>
-          </tr>
-        </thead>
-        <tbody>
-          {tenant.users.map((u) => (
-            <tr key={u.email}>
-              <td style={td}>{u.email}</td>
-              <td style={td}>{u.role}</td>
-              <td style={td}>{u.auth0_sub ? "enlazado" : "pendiente"}</td>
-            </tr>
-          ))}
-          {tenant.users.length === 0 && (
-            <tr>
-              <td style={td} colSpan={3}>
-                Sin usuarios.
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+      <h2 className="mb-2 text-lg font-semibold text-brand-ink">Usuarios</h2>
+      <div className="mb-6 overflow-x-auto rounded-lg border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Email</TableHead>
+              <TableHead>Rol</TableHead>
+              <TableHead>Auth0</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {tenant.users.map((u) => (
+              <TableRow key={u.email}>
+                <TableCell>{u.email}</TableCell>
+                <TableCell>{u.role}</TableCell>
+                <TableCell>{u.auth0_sub ? "enlazado" : "pendiente"}</TableCell>
+              </TableRow>
+            ))}
+            {tenant.users.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={3} className="text-muted-foreground">
+                  Sin usuarios.
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </div>
 
-      <h3>Nuevo usuario admin</h3>
-      <form action={addUser} style={grid}>
-        <input name="email" type="email" placeholder="email@cliente.com" required />
-        <button type="submit">Pre-autorizar</button>
-      </form>
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">Nuevo usuario admin</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form action={addUser} className="grid max-w-md gap-2.5">
+            <Input name="email" type="email" placeholder="email@cliente.com" required />
+            <Button type="submit" className="justify-self-start">Pre-autorizar</Button>
+          </form>
+        </CardContent>
+      </Card>
     </main>
   );
 }

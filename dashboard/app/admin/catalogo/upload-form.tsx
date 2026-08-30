@@ -1,19 +1,20 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { UploadCloud } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { commitCatalog, previewCatalog, type UploadResult } from "./actions";
 
 const SAMPLE_COLS = ["sku", "name", "category", "brand", "price", "stock"] as const;
-
-const box: React.CSSProperties = {
-  border: "2px dashed #b9c0d4",
-  borderRadius: 8,
-  padding: 20,
-  textAlign: "center",
-  cursor: "pointer",
-  background: "#f7f9fd",
-};
-const td: React.CSSProperties = { padding: "4px 8px", borderBottom: "1px solid #eee", fontSize: 13 };
 
 export function UploadForm({ storeId }: { storeId: string }) {
   const [file, setFile] = useState<File | null>(null);
@@ -56,9 +57,9 @@ export function UploadForm({ storeId }: { storeId: string }) {
   const sample = result?.sample ?? [];
 
   return (
-    <div style={{ marginTop: 12 }}>
+    <div className="mt-3">
       <div
-        style={box}
+        className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border-2 border-dashed border-brand-ruleHi bg-secondary/50 px-5 py-6 text-center transition-colors hover:border-primary/50"
         onClick={() => inputRef.current?.click()}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
@@ -70,33 +71,29 @@ export function UploadForm({ storeId }: { storeId: string }) {
           ref={inputRef}
           type="file"
           accept=".csv,text/csv"
-          style={{ display: "none" }}
+          className="hidden"
           onChange={(e) => void pick(e.target.files?.[0])}
         />
-        {file ? <b>{file.name}</b> : "Arrastra un CSV aquí o haz clic para elegirlo"}
+        <UploadCloud className="h-5 w-5 text-muted-foreground" />
+        <span className="text-sm">
+          {file ? <b>{file.name}</b> : "Arrastra un CSV aquí o haz clic para elegirlo"}
+        </span>
       </div>
 
-      {busy && <p style={{ color: "#666" }}>Procesando…</p>}
-      {done && <p style={{ color: "#0a7d28" }}>{done}</p>}
+      {busy && <p className="mt-2 text-sm text-muted-foreground">Procesando…</p>}
+      {done && <p className="mt-2 text-sm font-medium text-emerald-700">{done}</p>}
 
       {errors.length > 0 && (
-        <ul style={{ color: "#c0201c", marginTop: 8 }}>
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-destructive">
           {errors.map((e) => (
             <li key={e}>{e}</li>
           ))}
-          <li style={{ listStyle: "none", color: "#666" }}>El catálogo anterior NO se tocó.</li>
+          <li className="list-none text-muted-foreground">El catálogo anterior NO se tocó.</li>
         </ul>
       )}
 
       {warnings.length > 0 && (
-        <ul
-          style={{
-            background: "#fff7dd",
-            border: "1px solid #e8d48a",
-            padding: "8px 8px 8px 24px",
-            marginTop: 8,
-          }}
-        >
+        <ul className="mt-2 list-disc space-y-1 rounded-md border border-amber-300 bg-amber-50 py-2 pl-8 pr-3 text-sm text-amber-900">
           {warnings.map((w) => (
             <li key={w}>{w}</li>
           ))}
@@ -105,38 +102,38 @@ export function UploadForm({ storeId }: { storeId: string }) {
 
       {sample.length > 0 && (
         <>
-          <p style={{ marginTop: 12, color: "#666" }}>
+          <p className="mt-3 text-sm text-muted-foreground">
             Vista previa ({result?.item_count} productos en total):
           </p>
-          <table style={{ borderCollapse: "collapse", width: "100%" }}>
-            <thead>
-              <tr style={{ textAlign: "left" }}>
-                {SAMPLE_COLS.map((c) => (
-                  <th key={c} style={td}>
-                    {c}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {sample.map((r, i) => (
-                <tr key={i}>
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
                   {SAMPLE_COLS.map((c) => (
-                    <td key={c} style={td}>
-                      {r[c] === null || r[c] === undefined ? "—" : String(r[c])}
-                    </td>
+                    <TableHead key={c}>{c}</TableHead>
                   ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {sample.map((r, i) => (
+                  <TableRow key={i}>
+                    {SAMPLE_COLS.map((c) => (
+                      <TableCell key={c} className={cn(c === "sku" && "font-mono text-xs")}>
+                        {r[c] === null || r[c] === undefined ? "—" : String(r[c])}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
         </>
       )}
 
       {file && result?.dry_run && errors.length === 0 && (
-        <button onClick={() => void confirm()} disabled={busy} style={{ marginTop: 12 }}>
+        <Button onClick={() => void confirm()} disabled={busy} className="mt-3">
           Confirmar y reemplazar catálogo
-        </button>
+        </Button>
       )}
     </div>
   );

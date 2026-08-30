@@ -1,0 +1,49 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* M10 — variables de shadcn/ui mapeadas a los VALORES de av-landing/tailwind.config.cjs
+   (navy #091147, signal #2bbffe, ink #0A0A0A, cream #F7F7F5, rule #E5E5E3, muted #5B6478).
+   Un solo tema, sin dark mode a propósito (PLAN-DASHBOARD.md M10, "No construir"). */
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 0 0% 4%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 0 0% 4%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 4%;
+
+    --primary: 232 78% 16%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 60 11% 96%;
+    --secondary-foreground: 0 0% 4%;
+
+    --muted: 60 4% 89%;
+    --muted-foreground: 221 14% 41%;
+
+    --accent: 198 99% 58%;
+    --accent-foreground: 232 78% 16%;
+
+    --destructive: 0 70% 45%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 60 4% 89%;
+    --input: 60 4% 89%;
+    --ring: 198 99% 58%;
+
+    --radius: 0.5rem;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground font-sans;
+  }
+}

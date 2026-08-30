@@ -1493,6 +1493,14 @@ el setup real de abajo:
   lo mismo del lado del dashboard.
 - **Vercel Blob:** no existe todavía. Sin `BLOB_READ_WRITE_TOKEN`, todo M5 funciona (colores, preview)
   excepto subir un logo — responde 500 con mensaje explícito en vez de fallar oscuro.
+- **shadcn/ui CLI (M10):** `npx shadcn@latest` (v4) requiere Node ≥20 y truena en Node 18
+  (`ReferenceError: File is not defined` — Node 18 no tiene el global `File` que usa `undici`
+  internamente) — la misma versión de Node que este documento pide para `@auth0/nextjs-auth0` v3
+  (ver "Comandos de desarrollo" en CLAUDE.md). Con Node 18, usar `npx shadcn@2.3.0 init -y -d` /
+  `npx shadcn@2.3.0 add <componentes> -y` — versión anterior sin ese requisito, compatible. Cuando
+  el entorno tenga Node 20+, `shadcn@latest` corre normal y esta nota deja de aplicar. Instalar
+  Tailwind (`npm install -D tailwindcss@3 postcss autoprefixer && npx tailwindcss init -p`) **antes**
+  de correr `init` — esta versión del CLI no lo hace por ti, solo detecta un config existente.
 
 ### Qué falta configurar para producción, paso a paso
 
