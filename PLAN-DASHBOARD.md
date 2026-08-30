@@ -540,6 +540,41 @@ detalle de tenant con sus tiendas y usuarios.
 **Aceptación:** crear tenant "Ferretería Chiconcuac" + su tienda con el `store_map` real de
 `server.py:26-36`, y un usuario admin. Ese admin entra y ve su tenant, no otros.
 
+#### Estado de la implementación (2026-08-30)
+
+Construido y verificado contra Postgres local:
+
+- `hardware/admin_routes.py` — `APIRouter(prefix="/api/admin", dependencies=[require_superadmin])`
+  con: `GET/POST /tenants`, `GET /tenants/{tid}` (tenant + sus users embebidos),
+  `GET/POST /tenants/{tid}/stores`, `POST /users`. `qr_token` = 8 chars base32 opacos,
+  generado en el INSERT de la tienda. Validación: plan/rol contra un set, slug `^[a-z0-9-]+$`,
+  409 en slug/email duplicado, 422 si un `admin` no trae `tenant_id`. Self-check offline en
+  `python admin_routes.py`.
+- `server.py`: `import admin_routes` + `app.include_router(admin_routes.router)`. `tests.py`
+  sigue verde (no toca el cerebro).
+- `dashboard/`: `lib/api.ts` gana `apiPost` (headers compartidos con `apiGet`).
+  `app/superadmin/page.tsx` (tabla + alta de tenant), `app/superadmin/[tid]/page.tsx`
+  (tiendas + usuarios + altas), `app/superadmin/actions.ts` (server actions →
+  `apiPost` + `revalidatePath`). Estilos inline como `/admin` — Tailwind/shadcn no
+  están instalados y M1 no los pide. **Front sin correr**: `npm install` sigue
+  pendiente (Node 18 en la máquina), igual que en M0.
+
+Prueba manual del backend (con `DEV_AUTH_BYPASS`):
+
+```bash
+cd hardware && DEV_AUTH_BYPASS=alexmova13@gmail.com ../venv/bin/uvicorn server:app --port 8010
+SA='-H X-Dev-Email:alexmova13@gmail.com'
+TID=$(curl -s $SA -H content-type:application/json -XPOST localhost:8010/api/admin/tenants \
+  -d '{"name":"Ferretería Chiconcuac","slug":"chiconcuac"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
+curl -s $SA -H content-type:application/json -XPOST localhost:8010/api/admin/tenants/$TID/stores \
+  -d '{"name":"Sucursal Centro","location":"Chiconcuac, Edomex","store_map":"..."}'
+curl -s $SA -H content-type:application/json -XPOST localhost:8010/api/admin/users \
+  -d "{\"email\":\"admin@chiconcuac.com\",\"role\":\"admin\",\"tenant_id\":\"$TID\"}"
+curl -s -H 'X-Dev-Email: admin@chiconcuac.com' localhost:8010/api/me       # -> tenant "Ferretería Chiconcuac"
+curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Dev-Email: admin@chiconcuac.com' \
+  localhost:8010/api/admin/tenants                                          # -> 403
+```
+
 ---
 
 ### M2 — Chat multi-tenant (el refactor central)

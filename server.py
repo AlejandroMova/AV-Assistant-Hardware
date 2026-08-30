@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 load_dotenv()
 
+import admin_routes  # noqa: E402
 import auth  # noqa: E402 — leen env a nivel módulo; van después de load_dotenv()
 import db  # noqa: E402
 logging.basicConfig(level=logging.INFO)
@@ -572,6 +573,9 @@ app.add_middleware(
     allow_methods=["*"],  # el dashboard hace GET /api/me además del POST /chat
     allow_headers=["*"],
 )
+
+
+app.include_router(admin_routes.router)  # M1: CRUD de superadmin bajo /api/admin
 
 
 @app.get("/api/me")

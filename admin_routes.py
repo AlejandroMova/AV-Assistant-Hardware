@@ -1,0 +1,144 @@
+"""CRUD de superadmin — crear tenant, tienda, usuario. M1 de PLAN-DASHBOARD.md.
+
+Solo el CRUD que desbloquea M2-M9. La vista completa de superadmin (editar plan,
+fechas de pago, suspender, analítica cruzada) es M9 — no va aquí.
+
+Todo el router cuelga de require_superadmin: el tenant nunca viene del request,
+y estas rutas solo las toca altavision.
+"""
+import base64
+import secrets
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+import auth
+import db
+
+router = APIRouter(prefix="/api/admin", dependencies=[Depends(auth.require_superadmin)])
+
+PLANS = {"esencial", "pro", "escala"}
+ROLES = {"admin", "superadmin"}
+
+
+def _qr_token() -> str:
+    # 8 chars base32 (a-z2-7). Opaco a propósito: es lo que deja rotarlo después
+    # (POST .../rotate-token en M4) matando los carteles viejos — un nombre
+    # adivinable no se podría rotar, y no se puede agregar sobre papel ya impreso.
+    return base64.b32encode(secrets.token_bytes(5)).decode().lower()
+
+
+class TenantIn(BaseModel):
+    name: str = Field(min_length=1)
+    slug: str = Field(min_length=1, pattern=r"^[a-z0-9-]+$")  # va en <slug>.altavision.ai
+    plan: str = "esencial"
+
+
+class StoreIn(BaseModel):
+    name: str = Field(min_length=1)
+    location: str | None = None
+    language: str = "Spanish (México)"
+    store_map: str | None = None
+
+
+class UserIn(BaseModel):
+    email: str = Field(min_length=3)
+    role: str
+    tenant_id: str | None = None
+
+
+@router.get("/tenants")
+async def list_tenants():
+    return await db.query(
+        "SELECT id, name, slug, plan, status, last_payment_at, next_due_at, created_at"
+        " FROM tenants ORDER BY created_at DESC"
+    )
+
+
+@router.post("/tenants", status_code=201)
+async def create_tenant(body: TenantIn):
+    if body.plan not in PLANS:
+        raise HTTPException(422, f"plan inválido: {body.plan}")
+    row = await db.query_one(
+        "INSERT INTO tenants (name, slug, plan) VALUES (%s, %s, %s)"
+        " ON CONFLICT (slug) DO NOTHING RETURNING *",
+        (body.name, body.slug, body.plan),
+    )
+    if row is None:
+        raise HTTPException(409, f"el slug '{body.slug}' ya existe")
+    return row
+
+
+@router.get("/tenants/{tid}")
+async def get_tenant(tid: str):
+    tenant = await db.query_one("SELECT * FROM tenants WHERE id = %s", (tid,))
+    if tenant is None:
+        raise HTTPException(404, "tenant no encontrado")
+    tenant["users"] = await db.query(
+        "SELECT email, role, auth0_sub, created_at FROM users"
+        " WHERE tenant_id = %s ORDER BY created_at",
+        (tid,),
+    )
+    return tenant
+
+
+@router.get("/tenants/{tid}/stores")
+async def list_stores(tid: str):
+    return await db.query(
+        "SELECT id, name, location, language, qr_token, store_map, catalog_source,"
+        " catalog_updated_at, created_at FROM stores"
+        " WHERE tenant_id = %s ORDER BY created_at",
+        (tid,),
+    )
+
+
+@router.post("/tenants/{tid}/stores", status_code=201)
+async def create_store(tid: str, body: StoreIn):
+    if not await db.query_one("SELECT 1 FROM tenants WHERE id = %s", (tid,)):
+        raise HTTPException(404, "tenant no encontrado")
+    # qr_token se genera solo, no se pide (ver contrato de M1). UNIQUE choca ~nunca
+    # con 40 bits de entropía; si chocara, el INSERT tira IntegrityError -> 500 y
+    # el operador reintenta. No vale la pena un retry loop.
+    return await db.query_one(
+        "INSERT INTO stores (tenant_id, name, location, language, store_map, qr_token)"
+        " VALUES (%s, %s, %s, %s, %s, %s) RETURNING *",
+        (tid, body.name, body.location, body.language, body.store_map, _qr_token()),
+    )
+
+
+@router.post("/users", status_code=201)
+async def create_user(body: UserIn):
+    if body.role not in ROLES:
+        raise HTTPException(422, f"rol inválido: {body.role}")
+    if body.role == "admin" and not body.tenant_id:
+        raise HTTPException(422, "un admin necesita tenant_id")
+    email = body.email.strip().lower()
+    if body.tenant_id and not await db.query_one(
+        "SELECT 1 FROM tenants WHERE id = %s", (body.tenant_id,)
+    ):
+        raise HTTPException(404, "tenant no encontrado")
+    row = await db.query_one(
+        "INSERT INTO users (email, role, tenant_id) VALUES (%s, %s, %s)"
+        " ON CONFLICT (email) DO NOTHING RETURNING email, role, tenant_id, created_at",
+        (email, body.role, body.tenant_id),
+    )
+    if row is None:
+        raise HTTPException(409, f"el email '{email}' ya está registrado")
+    return row
+
+
+if __name__ == "__main__":
+    # Self-check offline (sin DB): forma del token y que los validators rechacen basura.
+    import pydantic
+
+    toks = {_qr_token() for _ in range(200)}
+    assert all(len(t) == 8 and set(t) <= set("abcdefghijklmnopqrstuvwxyz234567") for t in toks)
+    assert len(toks) == 200, "qr_token repitió en 200 tiradas"
+
+    for bad in ({"name": "x", "slug": "Con Espacios"}, {"name": "", "slug": "ok"}):
+        try:
+            TenantIn(**bad)
+            raise SystemExit(f"TenantIn aceptó algo inválido: {bad}")
+        except pydantic.ValidationError:
+            pass
+    print("admin_routes offline OK")
