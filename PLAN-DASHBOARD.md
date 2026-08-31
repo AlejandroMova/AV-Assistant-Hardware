@@ -1654,6 +1654,13 @@ el setup real de abajo:
 - Sin Actions ni custom claims — el rol (`admin`/`superadmin`) y el `tenant_id` salen de la tabla
   `users` de nuestra base, no de Auth0. Ver la tabla de M0 arriba para la duda abierta sobre `email`
   en el access token.
+- **Branding de la pantalla hospedada (Universal Login):** panel de Auth0 → **Branding → Universal
+  Login**. Esto es config del lado de Auth0, no código de este repo — sube `logo-mark-blue.svg` (o
+  la versión PNG/PNG con fondo, Auth0 no siempre acepta SVG con transparencia según el motor de
+  render) como logo, y pon `accent-600` (`#2294D0`) como color primario. Es lo que hace que la
+  pantalla de Auth0 a la que `/api/auth/login` redirige (ver `dashboard/app/login/page.tsx`) se vea
+  con la marca de altavision en vez del logo genérico de Auth0 — el botón "Iniciar sesión" del
+  dashboard no reemplaza esa pantalla, la dispara.
 
 **2. Vercel Blob** (guarda el logo que sube el admin en M5):
 - En el proyecto de Vercel → pestaña **Storage** → **Create Database** → **Blob**.
