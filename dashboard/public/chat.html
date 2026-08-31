@@ -249,8 +249,13 @@
   const API_URL = "http://localhost:8000"; // apuntar al backend de Railway al deployar
 
   // M2: la sucursal se identifica por el token de su QR. next.config reescribe
-  // /<token> -> /chat.html?t=<token>, así que sale del query string.
-  const token = new URLSearchParams(location.search).get("t") || "";
+  // /<token> -> /chat.html?t=<token>, PERO ese rewrite es interno: el navegador
+  // sigue en /<token> y location.search queda vacío para un archivo estático.
+  // Por eso el token se lee del path (primer segmento) y ?t= es solo el fallback
+  // para abrir /chat.html?t=<token> directo. Mismo patrón [a-z2-7]{8} que el rewrite.
+  const _seg = location.pathname.replace(/^\/+/, "").split("/")[0];
+  const token = new URLSearchParams(location.search).get("t")
+    || (/^[a-z2-7]{8}$/.test(_seg) ? _seg : "");
 
   // M2: BRAND ya no es constante — sale de GET /public/config?t=<token>.
   // applyBrand() no cambió: sigue recibiendo {name, logo, accent, navbarBg, navbarText}.
