@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getSession } from "@auth0/nextjs-auth0";
 import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { landingPath } from "@/lib/api";
 
 // Pantalla de bienvenida pre-login, mismo lenguaje visual que AV-Platform
 // (frontend/src/pages/Login.jsx): split screen, logo real, copy corto,
@@ -20,7 +21,7 @@ export const metadata = { title: "Iniciar sesión — altavision" };
 export default async function LoginPage() {
   if (process.env.AUTH0_ISSUER_BASE_URL) {
     const session = await getSession();
-    if (session) redirect("/admin");
+    if (session) redirect(await landingPath());
   }
 
   return (

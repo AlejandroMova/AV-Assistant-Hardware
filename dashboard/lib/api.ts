@@ -13,6 +13,18 @@ async function authHeaders(): Promise<Record<string, string>> {
   return {};
 }
 
+// A dónde cae el usuario tras autenticarse: superadmin -> /superadmin, resto
+// -> /admin. Lo deciden app/page.tsx y app/login/page.tsx; el rol sale de
+// /api/me (la fila `users`), nunca del request. Si /api/me falla, /admin.
+export async function landingPath(): Promise<string> {
+  try {
+    const me = await apiGet<{ role: string }>("/api/me");
+    return me.role === "superadmin" ? "/superadmin" : "/admin";
+  } catch {
+    return "/admin";
+  }
+}
+
 export async function apiGet<T = unknown>(path: string): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     headers: await authHeaders(),
