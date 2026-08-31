@@ -1618,6 +1618,72 @@ Después de M5, el recorrido completo debe funcionar de corrido:
    "Sin resultado".
 8. `python tests.py` desde `hardware/` — sin llave de API y sin internet.
 
+## Estado real del deploy (2026-08-30/31)
+
+Registro de lo que ya está en producción vs lo que falta, verificado contra las plataformas reales
+(curl/dig), no contra lo que "debería" estar. Actualizar esta sección cuando cambie algo, en vez de
+confiar en memoria de conversación — es lo que le hubiera evitado a esta ronda repetir pasos.
+
+### Railway — backend
+
+- Servicio **`web`**: desplegado, corriendo. Tuvo un crash real por una variable mal nombrada
+  (`DATASET_URL` en vez de `DATABASE_URL` — typo, no un bug de código) que dejó al backend intentando
+  conectar al Postgres local de docker-compose (`localhost:5433`) en vez del de Railway. Corregido.
+- Servicio **Postgres**: agregado, enlazado a `web` vía `DATABASE_URL` como referencia.
+- Servicio nuevo para el **cron de retención** (`retention.py`, M7/privacidad): creado, mismo repo,
+  `DATABASE_URL` enlazada, cron diario configurado. **Pendiente de confirmar:** que su
+  "Custom Start Command" esté en `python retention.py` — si quedó vacío, este servicio corre por
+  default el `Procfile` (`uvicorn`), es decir un segundo servidor web innecesario en vez del script.
+- **Nunca actives "Cron Schedule" en el servicio `web`** — eso apaga el backend real la mayor parte
+  del día (Railway lo interpreta como "todo el servicio corre solo en el horario", no como una tarea
+  aparte). El cron va exclusivamente en el servicio nuevo de retención.
+
+### Vercel — dashboard
+
+- Proyecto **`av-assistant-hardware`**: desplegado, conectado al repo.
+- Dominio **`app.altavision.ai`**: agregado como dominio propio del proyecto (no alcanza con el
+  wildcard, hay que agregarlo aparte). Verificado en vivo (`curl -I https://app.altavision.ai` →
+  `307`, con `x-vercel-id` real) — funciona.
+- Dominio **`*.altavision.ai`** (wildcard, para el link por tenant de M4): agregado al proyecto pero
+  en **"Invalid Configuration"**, a propósito, sin resolver. Vercel exige para wildcards **delegar los
+  nameservers completos** del dominio (`ns1.vercel-dns.com`/`ns2.vercel-dns.com` como NS, no como
+  CNAME) — un CNAME normal como el de `app` no alcanza. Delegar nameservers mueve TODO `altavision.ai`
+  fuera de Cloudflare, lo que rompería el correo de la empresa (MX a `smtp.google.com`, SPF, DKIM,
+  DMARC) y los otros subdominios (`contacto`, `enroll`, `registro`) si no se replican esos ~13
+  registros en el DNS de Vercel primero. **Decisión: no se hace todavía** — no hay tenants reales
+  usando el wildcard hoy, no vale el riesgo de tumbar el correo por una feature sin urgencia.
+
+### Cloudflare — DNS
+
+- `app.altavision.ai` → CNAME → `ns1.vercel-dns.com`, Proxied. Confirmado funcionando.
+- `api.altavision.ai` → se cambió de un Railway viejo (`ddb9rhcy.up.railway.app`, probablemente de
+  AV-Platform) al nuevo (`web-production-24bf8.up.railway.app`). **Sin confirmar del todo**: responde
+  vía Railway y con formato JSON de FastAPI, pero no se pudo verificar con certeza absoluta que sea
+  el servicio nuevo y no el viejo — revisar con una petición a un endpoint que solo exista en este
+  backend antes de confiar en él para nada real.
+- `*.altavision.ai` → CNAME → `ns1.vercel-dns.com` creado, pero no resuelve el wildcard (ver arriba,
+  Vercel lo rechaza). Queda ahí sin efecto, no hace daño dejarlo.
+
+### Auth0 — **nada creado todavía**
+
+Ni cuenta, ni tenant, ni Application. Esto es lo que bloquea todo lo demás de seguridad:
+
+- **`app.altavision.ai` hoy es público y sin login.** El código (`app/page.tsx`) hace exactamente lo
+  que se documentó siempre: sin `AUTH0_ISSUER_BASE_URL`, manda derecho a `/admin` — es el modo de
+  desarrollo (`DEV_AUTH_BYPASS`), nunca pensado para quedar expuesto en el dominio real antes de que
+  Auth0 exista. Apuntar `app.altavision.ai` a producción fue anterior a terminar Auth0 — quedó ese
+  hueco abierto mientras tanto.
+- La pantalla `/login` (mismo lenguaje visual que `AV-Platform/Login.jsx`, adaptada a
+  `@auth0/nextjs-auth0`) ya está construida y pasó `npm run build`/`python tests.py` — pero nunca se
+  probó el flujo real (login → callback → sesión) porque no hay Auth0 contra qué probarlo.
+- Variables que faltan, ninguna puesta: `AUTH0_SECRET`, `AUTH0_BASE_URL`, `AUTH0_ISSUER_BASE_URL`,
+  `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET` (Vercel) y `AUTH0_DOMAIN`, `AUTH0_AUDIENCE` (Railway,
+  verificados contra `auth.py:24-25` — `AUTH0_AUDIENCE` ya trae default `https://api.altavision.ai`
+  si no se pone).
+- **Mientras Auth0 no exista, `/admin` en producción no tiene ninguna barrera real.**
+
+---
+
 ## Setup de plataformas (CLAUDE.md pide listarlo)
 
 ### Cómo corre hoy (local, sin nada de esto configurado)
