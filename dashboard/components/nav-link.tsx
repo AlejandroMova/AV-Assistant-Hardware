@@ -35,7 +35,7 @@ export function SidebarNav({ items }: { items: NavItem[] }) {
               "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150",
               active
                 ? "bg-gradient-to-br from-[#2edaa6] to-accent-600 text-white"
-                : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900",
+                : "text-muted-foreground hover:bg-accent hover:text-foreground",
             )}
           >
             {icon}

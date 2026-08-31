@@ -38,7 +38,6 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     <DashboardShell
       role="admin"
       groupLabel="Panel"
-      subtitle={tenant ?? "Panel de tienda"}
       items={NAV}
       userEmail={email}
       userRole={role}

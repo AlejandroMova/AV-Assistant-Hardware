@@ -46,9 +46,11 @@ function ColorField({
 export function BrandingForm({
   initial,
   qrToken,
+  tenantId,
 }: {
   initial: Branding;
   qrToken: string | null;
+  tenantId?: string;
 }) {
   const [colors, setColors] = useState<Omit<Branding, "brand_logo_url">>({
     brand_accent: initial.brand_accent,
@@ -67,7 +69,7 @@ export function BrandingForm({
     setSaving(true);
     setSavedMsg("");
     try {
-      const r = await updateBranding(colors);
+      const r = await updateBranding(colors, tenantId);
       setColors({
         brand_accent: r.brand_accent,
         brand_navbar_bg: r.brand_navbar_bg,
@@ -86,7 +88,7 @@ export function BrandingForm({
     setLogoErr("");
     const fd = new FormData();
     fd.set("file", f);
-    const r = await uploadLogo(fd);
+    const r = await uploadLogo(fd, tenantId);
     if (r.status >= 400) {
       setLogoErr(r.error ?? `error ${r.status}`);
     } else if (r.brand_logo_url) {
@@ -129,7 +131,7 @@ export function BrandingForm({
               {saving ? "Guardando…" : "Guardar colores"}
             </Button>
             {savedMsg && (
-              <p className={`mt-2 text-sm ${savedMsg.startsWith("Error") ? "text-destructive" : "text-success-700"}`}>
+              <p className={`mt-2 text-sm ${savedMsg.startsWith("Error") ? "text-destructive" : "text-success-500"}`}>
                 {savedMsg}
               </p>
             )}

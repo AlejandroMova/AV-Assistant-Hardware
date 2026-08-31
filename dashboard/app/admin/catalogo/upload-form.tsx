@@ -59,7 +59,7 @@ export function UploadForm({ storeId }: { storeId: string }) {
   return (
     <div className="mt-3">
       <div
-        className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border-2 border-dashed border-zinc-300 bg-zinc-50 px-5 py-6 text-center transition-colors hover:border-accent-500/50 hover:bg-accent-50/40"
+        className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border-2 border-dashed border-border bg-muted/50 px-5 py-6 text-center transition-colors hover:border-accent-500/50 hover:bg-primary/10"
         onClick={() => inputRef.current?.click()}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
@@ -74,14 +74,14 @@ export function UploadForm({ storeId }: { storeId: string }) {
           className="hidden"
           onChange={(e) => void pick(e.target.files?.[0])}
         />
-        <UploadCloud className="h-5 w-5 text-accent-600" />
+        <UploadCloud className="h-5 w-5 text-primary" />
         <span className="text-sm">
           {file ? <b>{file.name}</b> : "Arrastra un CSV aquí o haz clic para elegirlo"}
         </span>
       </div>
 
       {busy && <p className="mt-2 text-sm text-muted-foreground">Procesando…</p>}
-      {done && <p className="mt-2 text-sm font-medium text-success-700">{done}</p>}
+      {done && <p className="mt-2 text-sm font-medium text-success-500">{done}</p>}
 
       {errors.length > 0 && (
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-destructive">

@@ -87,11 +87,13 @@ export function QrCard({ store }: { store: QrStore }) {
     <Card>
       <CardContent className="flex gap-4 p-4">
         <div
+          // ponytail: bg-white fijo aunque el tema sea oscuro — el QR es negro
+          // sobre blanco y tiene que escanear; recolorearlo lo rompe.
           className="h-40 w-40 shrink-0 rounded-lg border bg-white p-2 [&>svg]:h-full [&>svg]:w-full"
           dangerouslySetInnerHTML={{ __html: svg }}
         />
         <div className="min-w-0 flex-1">
-          <b className="text-brand-ink">
+          <b className="text-foreground">
             {store.tenant_name} — {store.name}
           </b>
           <p className="break-all font-mono text-xs text-muted-foreground">{url}</p>

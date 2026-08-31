@@ -2,41 +2,43 @@
 @tailwind components;
 @tailwind utilities;
 
-/* M10 (redo) — variables de shadcn/ui mapeadas a los VALORES de
-   av-landing/tailwind.config.cjs (navy #091147, signal #2bbffe, ink #0A0A0A,
-   cream #F7F7F5, rule #E5E5E3, muted #5B6478), con el mismo canvas gris que
-   AV-Platform/frontend (bg-zinc-100 detrás de tarjetas blancas, ver
-   DashboardLayout.jsx) en vez de fondo blanco plano.
-   Un solo tema, sin dark mode a propósito (PLAN-DASHBOARD.md M10, "No construir"). */
+/* M10 — variables de shadcn/ui mapeadas 1:1 a los VALORES del tema oscuro de
+   AV-Platform/frontend (app.altavision.ai): canvas casi negro neutro (#0A0A0B),
+   tarjetas zinc-900 (#18181B), bordes zinc-800 (#27272A), texto zinc-50, y el
+   azul de marca accent-600 (#2294D0) para botones/links, accent-500 (#2BBFFE)
+   para el focus ring. Un solo tema oscuro — sin light mode, sin clase `dark`. */
 @layer base {
   :root {
-    --background: 240 5% 96%;
-    --foreground: 0 0% 4%;
+    --background: 240 6% 4%;
+    --foreground: 0 0% 98%;
 
-    --card: 0 0% 100%;
-    --card-foreground: 0 0% 4%;
+    --card: 240 6% 10%;
+    --card-foreground: 0 0% 98%;
 
-    --popover: 0 0% 100%;
-    --popover-foreground: 0 0% 4%;
+    --popover: 240 6% 10%;
+    --popover-foreground: 0 0% 98%;
 
-    --primary: 232 78% 16%;
+    /* primary = accent-600 (#2294D0), igual que Button `primary` de AV-Platform */
+    --primary: 200 72% 47%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 60 11% 96%;
-    --secondary-foreground: 0 0% 4%;
+    --secondary: 240 4% 16%;
+    --secondary-foreground: 240 5% 90%;
 
-    --muted: 60 4% 89%;
-    --muted-foreground: 221 14% 41%;
+    --muted: 240 4% 16%;
+    --muted-foreground: 240 5% 65%;
 
-    --accent: 198 99% 58%;
-    --accent-foreground: 232 78% 16%;
+    /* accent = superficie de hover (zinc-800). El azul de marca vive en la
+       rampa accent-50..950 de tailwind.config.js. */
+    --accent: 240 4% 16%;
+    --accent-foreground: 240 5% 96%;
 
-    --destructive: 0 70% 45%;
+    --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 60 4% 89%;
-    --input: 60 4% 89%;
-    --ring: 198 99% 58%;
+    --border: 240 4% 16%;
+    --input: 240 4% 16%;
+    --ring: 197 99% 58%;
 
     --radius: 0.5rem;
   }

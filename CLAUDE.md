@@ -215,6 +215,34 @@ Antes de construir algo nuevo para el dashboard, revisar si la lógica ya existe
 
 El diseño (colores, logos, botones, tipografía) del dashboard debe seguir el de altavision-landing (`/home/alex/dev/AV/AV-Landing/av-landing/`) para paleta y tipografía — pero **el nivel de pulido** (spacing, sombras, radios, composición de tarjetas, sidebar con avatar, iconos reales en vez de texto plano) tiene que igualar el de `/home/alex/dev/AV/AV-Platform/frontend/` (`app.altavision.ai`), el dashboard hermano ya en producción: mismo lenguaje visual de `src/components/layout/` (Sidebar, Header, DashboardLayout) y de sus pantallas reales, no solo los valores de color de av-landing. La primera pasada de M10 solo copió valores de av-landing y quedó plana — ver PLAN-DASHBOARD.md M10 "Estado de la implementación" para el redo y por qué. Esto es **solo referencia visual**, no una dependencia de build; ambas rutas son locales a esta máquina y pueden no existir si el repo se mueve o se clona en otra.
 
+#### Cómo copiamos el diseño de AV-Platform (reglas fijas)
+
+Estas reglas salieron de la sesión de rediseño post-M10 y **mandan sobre cualquier otra intuición de diseño**:
+
+1. **AV-Platform es la fuente de verdad, se copia 1:1.** Cuando algo se vea distinto o "no termine de convencer", NO aproximar a ojo: abrir el archivo real en `/home/alex/dev/AV/AV-Platform/frontend/src/` (`components/layout/{Sidebar,SuperAdminSidebar,DashboardLayout,Header}.jsx`, `components/ui/{Card,Button,Badge}.jsx`, `styles/globals.css`, `tailwind.config.js`) y copiar sus clases/valores tal cual, traduciendo solo React-Router → Next y `dark:` → token.
+
+2. **Un solo tema oscuro.** Sin light mode, sin clase `dark`, sin toggle, sin variantes `dark:`. `:root` en `app/globals.css` **es** el tema. Ninguna pantalla puede volver a introducir fondo claro.
+
+3. **Paleta = valores del modo oscuro de AV-Platform** (`html.dark` en su `globals.css` + escala `zinc`), mapeados a las CSS vars de shadcn en `app/globals.css`:
+   - `--background` = `#0A0A0B` (casi negro neutro, ~`240 6% 4%`) · `--foreground` = zinc-50
+   - `--card` / `--popover` = zinc-900 `#18181B` (~`240 6% 10%`)
+   - `--border` / `--input` / `--muted` / `--secondary` / `--accent` (superficie de hover) = zinc-800 `#27272A` (~`240 4% 16%`)
+   - `--muted-foreground` = zinc-400 (~`240 5% 65%`)
+   - `--primary` = **accent-600 `#2294D0`** (igual que `Button` variant `primary` de AV-Platform), texto blanco — NO el cyan-500 brillante
+   - `--ring` = accent-500 `#2BBFFE`
+   - El azul de marca completo vive en la rampa `accent-50..950` de `tailwind.config.js` (idéntica a la de AV-Platform); `accent-500 = #2BBFFE`.
+
+4. **Sidebar = copia de `SuperAdminSidebar.jsx` / `Sidebar.jsx`.** Estructura y spacing exactos:
+   - `<aside>` con `bg-background` (mismo casi-negro que el canvas; los separa el `border-r border-border`), `w-64`
+   - Bloque de marca: `px-4 py-5`, `border-b`, con `logo-horizontal-white.svg` a **`h-8 w-auto`**. **Sin subtítulo** bajo el logo (nada de "Panel de tienda" ni repetir "altavision").
+   - Nav: `<nav>` `px-2 py-3`; label de grupo `px-3 mt-4 mb-1.5 text-[10px] font-semibold uppercase tracking-wider` en `text-muted-foreground`; items `px-3 py-2 rounded-lg gap-3`, ícono `h-[17px] w-[17px]`.
+   - Item activo: `bg-gradient-to-br from-[#2edaa6] to-accent-600 text-white`. Inactivo: `text-muted-foreground hover:bg-accent hover:text-foreground`.
+   - Footer de usuario: `px-3 py-3`, `border-t`, avatar `h-9 w-9` con el mismo gradiente teal→azul, email + rol en dos líneas.
+
+5. **Reutilizar, no reinventar.** Los componentes (`Card`, `Button`, `Badge`, `Alert`, `Input`, `Table`, …) ya leen las CSS vars — el cambio de tema es cambiar `:root`, no tocar componentes. No crear componentes nuevos ni un tema paralelo. Si falta un componente shadcn, instalarlo con `npx shadcn@latest add <nombre>`, no escribirlo a mano.
+
+6. **Sin hex sueltos para superficies.** Fondo/tarjeta/borde/texto salen de los tokens (`bg-background`, `bg-card`, `border-border`, `text-foreground`, `text-muted-foreground`). Excepción documentada con comentario `ponytail:`: el `bg-white` del QR en `qr-card.tsx` (tiene que escanear).
+
 ### Construcción por módulos
 
 El desarrollo del dashboard avanza módulo por módulo (ej. primero la interfaz para subir CSV, luego cambiar colores, etc). Cada módulo nuevo debe integrarse con lo ya construido — verificar que la app siga funcionando como un todo coherente, no como piezas sueltas.

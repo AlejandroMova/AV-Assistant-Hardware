@@ -1298,9 +1298,24 @@ confirmar.
 - Editar plan, fechas de pago, suspender/reactivar (`status='suspendido'` → `POST /chat` responde 403 y
   `chat.html` muestra "servicio no disponible").
 - Alta de usuarios (email + rol + tenant) — la pre-autorización de M0.
-- Ver el dashboard de cualquier tenant en modo lectura, reusando los componentes de M3/M4/M5/M7.
+- **Decisión revisada (post-M10):** el superadmin no tiene un dashboard aparte y recortado — entra a
+  **las mismas 4 pantallas del admin** (Panel, Catálogo, Marca, Analítica) de cualquier tenant, **con
+  edición real**, no solo lectura. Reemplaza la versión anterior de este punto ("modo lectura, reusando
+  componentes"), que dejó Catálogo/Marca como resúmenes recortados en vez de las pantallas de verdad —
+  decisión explícita del usuario, tomada al ver el resultado.
+  - Backend: los routers de M3/M5/M7 (`catalog_routes.py`, `branding_routes.py`, `analytics_routes.py`)
+    resuelven el tenant/store de la URL en vez de solo `user["tenant_id"]`, y permiten la operación si
+    `user["role"] == "superadmin"` **o** el tenant coincide con el del usuario — un admin normal sigue
+    sin poder tocar nada fuera del suyo.
+    (`admin_routes.py` no cambia: ya era 100% superadmin.)
+  - Frontend: `/admin/*` deja de asumir "el tenant del usuario logueado" — recibe opcionalmente un
+    tenant/store de contexto (ej. `/superadmin/[tid]/admin/catalogo`, o un query param), y son las
+    MISMAS 4 páginas para los dos roles, sin duplicar pantallas. `/superadmin/[tid]/analitica` que ya
+    existe se vuelve la plantilla a seguir para Catálogo y Marca, no algo que se descarta.
 
-**No construir:** impersonation con sesión real, auditoría, facturación.
+**No construir:** auditoría, facturación. **Ya no aplica:** la restricción de "impersonation con sesión
+real" que tenía esta lista antes — se revirtió a propósito (ver "Decisión revisada" arriba): el
+superadmin SÍ edita como el admin, es lo que se acaba de pedir y construir.
 
 #### Estado de la implementación (2026-08-30)
 
@@ -1396,6 +1411,82 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Dev-Email: nadie@m9test.com' -H c
 construir", igual que hizo M6/M7. No se agregó ninguna variable/cuenta/servicio
 nueva a "## Setup de plataformas" — M9 no toca nada que no estuviera ya
 provisionado (mismo Postgres, mismo Auth0 en stub).
+
+#### Estado de la implementación — Catálogo y Marca reales para superadmin (2026-08-30, post-M10)
+
+Ejecuta la "Decisión revisada (post-M10)" de arriba: `/superadmin/[tid]` ya no
+enseña resúmenes recortados de catálogo (solo `item_count`) ni de marca (solo
+un `<img>` + swatches de solo lectura) — ahora son links a las pantallas
+REALES de admin (`/superadmin/[tid]/catalogo`, `/superadmin/[tid]/marca`),
+con edición real, igual que `/superadmin/[tid]/analitica` ya hacía desde el
+M9 original.
+
+- **Backend.** `catalog_routes.py` (`_owned_store`) y `analytics_routes.py`
+  (`_store_and_features`) **ya** permitían `user["role"] == "superadmin"` sin
+  importar su `tenant_id` — no se tocaron. El único router que bloqueaba al
+  superadmin era `branding_routes.py`: `_require_tenant` tronaba 403 si
+  `user["tenant_id"]` era `None`, que es siempre el caso de un superadmin.
+  Se reemplazó por `_resolve_tenant(user, tenant_id)`:
+  - `role == "superadmin"` → el tenant sale de `?tenant_id=` en el query
+    string (400 si falta — un superadmin no tiene tenant propio que asumir).
+  - admin normal → su propio `user["tenant_id"]` de siempre; si además manda
+    un `?tenant_id=` que no es el suyo, 403 — la regla de frontera no se
+    relaja para el rol admin, solo se agrega la excepción de superadmin.
+  `GET/PUT /api/branding` y `POST /api/branding/logo` ganan el query param
+  opcional `tenant_id`. Self-check ampliado en `python branding_routes.py`
+  (admin propio, admin pidiendo otro tenant → 403, superadmin sin tenant_id →
+  400, superadmin con tenant_id → pasa).
+- **Frontend — mismas 4 pantallas, no duplicadas.** Se extrajo la
+  presentación de cada pantalla de admin a un componente reusable, exactamente
+  el patrón que ya usaba `/superadmin/[tid]/analitica` con `AnalyticsView`:
+  - `app/admin/catalogo/view.tsx` (NUEVO) — `CatalogoView({ stores })`, la
+    lógica que antes vivía inline en `page.tsx` (una `Card` + `UploadForm`
+    por tienda). `app/admin/catalogo/page.tsx` ahora solo hace el fetch de
+    `/api/stores` (tiendas del usuario) y renderiza `<CatalogoView>`.
+    `app/superadmin/[tid]/catalogo/page.tsx` (NUEVO) hace el mismo fetch pero
+    de `GET /api/admin/tenants/{tid}/stores` (M1, ya trae `item_count`) y
+    renderiza el mismo `<CatalogoView>` — el `UploadForm` que ya tenía llama
+    `POST /api/stores/{id}/catalog`, que ya validaba "dueño o superadmin", así
+    que la edición es real sin tocar ese archivo.
+  - `app/admin/marca/view.tsx` (NUEVO) — `MarcaView({ tenantId? })`: si
+    `tenantId` está ausente pide `/api/branding` (el tenant del usuario);
+    si viene, pide `/api/branding?tenant_id=`. `app/admin/marca/page.tsx`
+    renderiza `<MarcaView />` sin prop. `app/superadmin/[tid]/marca/page.tsx`
+    (NUEVO) renderiza `<MarcaView tenantId={tid} />`. `BrandingForm` y sus
+    Server Actions (`updateBranding`, `uploadLogo`) ganan un `tenantId?`
+    opcional que se reenvía como el mismo query param al PUT/POST — así el
+    guardado de colores y la subida de logo quedan sobre el tenant correcto
+    también quedando editados de verdad, no solo mostrados.
+  - `app/superadmin/[tid]/page.tsx`: se quitó la columna "Catálogo"
+    (`item_count`) de la tabla de tiendas y la Card "Marca" de solo lectura
+    (swatches + `<img>`). En su lugar, la fila de links ganó "Catálogo →" y
+    "Marca →" junto a los ya existentes "QRs de esta cadena →" y
+    "Analítica →" — mismo tratamiento para las 4 pantallas.
+- **Selección de tienda con varias sucursales — decisión tomada:** Catálogo
+  sigue el patrón que ya tenía `/admin/catalogo` (no uno nuevo): una `Card`
+  con su propio `UploadForm` **por tienda**, todas visibles a la vez — no
+  hace falta un selector porque subir catálogo es una acción por tienda, no
+  un reporte que se arme sobre una sola. Marca no tiene este problema: es un
+  campo del tenant, no de la tienda (`tenants.brand_*`), así que no hay nada
+  que elegir — el único lugar donde SÍ hay una tienda a elegir es el iframe
+  de preview del chat dentro de `BrandingForm`, que ya tomaba `stores[0]` sin
+  selector desde M5 y no se tocó. Analítica y QR, que sí necesitan elegir
+  tienda (un reporte o un cartel por sucursal), ya resolvían esto con un
+  `<select>` (`AnalyticsView`) o listando todas las tarjetas (`/superadmin/qr`)
+  — sin cambios, este módulo no los toca.
+- **Verificado contra Postgres local** (`DEV_AUTH_BYPASS`): dos tenants
+  (A y B) con un admin cada uno; como superadmin, `POST /api/stores/{id}/catalog`
+  sobre la tienda de A subió 8 productos (confirmado con `SELECT count(*) FROM
+  catalog_items WHERE store_id=...` → 8) y `PUT /api/branding?tenant_id=<A>`
+  cambió `brand_accent` (confirmado con `SELECT brand_accent FROM tenants
+  WHERE id=...` → el valor nuevo). `admin@tenantb.com` (admin normal de B)
+  recibió **403** en catálogo, estado de catálogo, marca (GET y PUT) y
+  analítica de la tienda/tenant de A, y **200** editando su propia marca
+  (sin `tenant_id`) — la regla de frontera se mantiene para admin, la
+  excepción es solo para superadmin.
+- `npx tsc --noEmit` y `npm run build` (Next 14, dashboard/) verdes, incluyendo
+  las dos rutas nuevas (`/superadmin/[tid]/catalogo`, `/superadmin/[tid]/marca`)
+  en la salida del build. `python tests.py` verde (no toca el cerebro).
 
 ---
 

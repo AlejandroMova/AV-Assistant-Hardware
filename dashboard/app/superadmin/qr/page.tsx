@@ -31,10 +31,10 @@ export default async function QrPage({ searchParams }: { searchParams: { tenant?
         </Link>
       )}
       <div className="mb-2 flex items-center gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-50 text-accent-600">
+        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
           <QrCode className="h-5 w-5" />
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-brand-ink">QRs por sucursal</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">QRs por sucursal</h1>
       </div>
       <p className="mb-6 text-sm text-muted-foreground">
         Descarga el SVG y pásalo a Claude Design para componer el cartel. El logo y los
@@ -43,7 +43,7 @@ export default async function QrPage({ searchParams }: { searchParams: { tenant?
       {tenant && (
         <p className="mb-4 text-sm">
           Mostrando solo <b>{tenant}</b> —{" "}
-          <Link href="/superadmin/qr" className="text-accent-600 hover:underline">
+          <Link href="/superadmin/qr" className="text-primary hover:underline">
             ver todas →
           </Link>
         </p>

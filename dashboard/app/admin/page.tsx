@@ -36,10 +36,10 @@ export default async function AdminPage() {
   return (
     <div className="mx-auto max-w-4xl px-6 py-8 sm:px-8">
       <div className="mb-6 flex items-center gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-50 text-accent-600">
+        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
           <LayoutDashboard className="h-5 w-5" />
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-brand-ink">Panel</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Panel</h1>
       </div>
 
       {body && (
@@ -72,7 +72,7 @@ export default async function AdminPage() {
 
             {usage.length > 0 && (
               <div className="mt-6">
-                <h3 className="mb-2 text-sm font-semibold text-brand-ink">Consumo de {usage[0].mes}</h3>
+                <h3 className="mb-2 text-sm font-semibold text-foreground">Consumo de {usage[0].mes}</h3>
                 <div className="overflow-x-auto rounded-lg border">
                   <Table>
                     <TableHeader>

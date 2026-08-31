@@ -58,10 +58,6 @@ module.exports = {
           DEFAULT: "hsl(var(--muted))",
           foreground: "hsl(var(--muted-foreground))",
         },
-        accent: {
-          DEFAULT: "hsl(var(--accent))",
-          foreground: "hsl(var(--accent-foreground))",
-        },
         popover: {
           DEFAULT: "hsl(var(--popover))",
           foreground: "hsl(var(--popover-foreground))",
@@ -73,9 +69,12 @@ module.exports = {
         // Escalas de AV-Platform/frontend/tailwind.config.js (dashboard hermano en
         // producción) — mismo nivel de pulido: tiles de icono, badges de plan/estado
         // y el pill activo del sidebar necesitan una rampa completa, no solo el hex
-        // suelto de av-landing. `accent` conserva DEFAULT/foreground de shadcn arriba
-        // y agrega los pasos numéricos: mismo azul de marca (accent-500 = #2BBFFE).
+        // suelto de av-landing. `accent` = DEFAULT/foreground de shadcn (superficie
+        // de hover, lee las CSS vars) + los pasos numéricos del azul de marca
+        // (accent-500 = #2BBFFE) para tiles de icono, badges y el pill del sidebar.
         accent: {
+          DEFAULT: "hsl(var(--accent))",
+          foreground: "hsl(var(--accent-foreground))",
           50: "#DAF7FF",
           100: "#C2F1FF",
           200: "#97E0F8",

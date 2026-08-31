@@ -35,7 +35,7 @@ const selectClass =
 // AV-Platform/frontend/src/pages/superadmin/SuperAdminDashboards.jsx: la
 // tarjeta se lee de un vistazo sin abrir el detalle.
 const PLAN_BADGE: Record<string, string> = {
-  esencial: "bg-zinc-100 text-zinc-700",
+  esencial: "bg-muted text-muted-foreground",
   pro: "bg-accent-50 text-accent-700",
   escala: "bg-success-50 text-success-700",
 };
@@ -46,30 +46,30 @@ function TenantCard({ tenant, pct, overdue }: { tenant: Tenant; pct: number; ove
     <Card className="flex flex-col gap-4 p-5 transition-shadow hover:shadow-soft-md">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <Link href={`/superadmin/${tenant.id}`} className="truncate text-sm font-semibold text-brand-ink hover:underline">
+          <Link href={`/superadmin/${tenant.id}`} className="truncate text-sm font-semibold text-foreground hover:underline">
             {tenant.name}
           </Link>
           <p className="truncate text-xs text-muted-foreground">{tenant.slug}.altavision.ai</p>
         </div>
         <span
-          className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${PLAN_BADGE[tenant.plan] ?? "bg-zinc-100 text-zinc-700"}`}
+          className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${PLAN_BADGE[tenant.plan] ?? "bg-muted text-muted-foreground"}`}
         >
           {tenant.plan}
         </span>
       </div>
 
       <div className="grid grid-cols-3 gap-2">
-        <div className="flex flex-col items-center gap-1 rounded-lg bg-zinc-50 p-2.5">
-          <StoreIcon className="h-3.5 w-3.5 text-zinc-400" />
-          <p className="text-base font-bold leading-none text-brand-ink">{tenant.store_count}</p>
+        <div className="flex flex-col items-center gap-1 rounded-lg bg-muted p-2.5">
+          <StoreIcon className="h-3.5 w-3.5 text-muted-foreground" />
+          <p className="text-base font-bold leading-none text-foreground">{tenant.store_count}</p>
           <p className="text-center text-[10px] text-muted-foreground">Tiendas</p>
         </div>
-        <div className="flex flex-col items-center gap-1 rounded-lg bg-zinc-50 p-2.5">
-          <p className="text-base font-bold leading-none text-brand-ink">{pct.toFixed(0)}%</p>
+        <div className="flex flex-col items-center gap-1 rounded-lg bg-muted p-2.5">
+          <p className="text-base font-bold leading-none text-foreground">{pct.toFixed(0)}%</p>
           <p className="text-center text-[10px] text-muted-foreground">Uso del mes</p>
         </div>
-        <div className="flex flex-col items-center gap-1 rounded-lg bg-zinc-50 p-2.5">
-          <p className="text-center text-[11px] font-semibold leading-tight text-brand-ink">
+        <div className="flex flex-col items-center gap-1 rounded-lg bg-muted p-2.5">
+          <p className="text-center text-[11px] font-semibold leading-tight text-foreground">
             {tenant.next_due_at ?? "—"}
           </p>
           <p className="text-center text-[10px] text-muted-foreground">Próximo pago</p>
@@ -90,7 +90,7 @@ function TenantCard({ tenant, pct, overdue }: { tenant: Tenant; pct: number; ove
 
       <Link
         href={`/superadmin/${tenant.id}`}
-        className="mt-auto flex items-center justify-center gap-1 rounded-lg border py-1.5 text-xs font-medium text-accent-600 hover:bg-accent-50"
+        className="mt-auto flex items-center justify-center gap-1 rounded-lg border py-1.5 text-xs font-medium text-primary hover:bg-accent"
       >
         Ver detalle <ChevronRight className="h-3.5 w-3.5" />
       </Link>
@@ -127,15 +127,15 @@ export default async function SuperadminPage() {
     <div className="mx-auto max-w-6xl px-6 py-8 sm:px-8">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-50 text-accent-600">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
             <Building2 className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-brand-ink">Tenants</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground">Tenants</h1>
             <p className="text-sm text-muted-foreground">{tenants.length} {tenants.length === 1 ? "cliente" : "clientes"}</p>
           </div>
         </div>
-        <Link href="/superadmin/qr" className="inline-flex items-center gap-1.5 text-sm text-accent-600 hover:underline">
+        <Link href="/superadmin/qr" className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline">
           <QrCode className="h-4 w-4" /> QRs por sucursal
         </Link>
       </div>

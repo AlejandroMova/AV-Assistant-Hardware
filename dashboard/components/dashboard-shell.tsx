@@ -2,14 +2,11 @@ import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { SidebarNav, type NavItem } from "./nav-link";
 
-// M10 (redo) — layout con navegación, restilado al lenguaje visual de
-// AV-Platform/frontend/src/components/layout/{Sidebar,SuperAdminSidebar}.jsx
-// (dashboard hermano en producción, app.altavision.ai): sidebar blanco con el
-// logo real, grupo de nav con label, y footer de usuario con avatar de
-// iniciales + email + rol — antes era un panel navy/ink con texto plano.
-// /admin y /superadmin comparten el mismo shell; se distinguen por el label del
-// grupo ("Panel" vs "Superadmin") y por el contenido del nav, igual que en
-// AV-Platform (dos sidebars distintos, mismo componente NavItem).
+// M10 — copia 1:1 del sidebar de AV-Platform (app.altavision.ai),
+// src/components/layout/SuperAdminSidebar.jsx: mismo bloque de marca (px-4 py-5,
+// logo h-8), mismo nav (px-2 py-3, GroupLabel px-3 mt-4 mb-1.5, NavItem px-3 py-2)
+// y mismo footer de usuario (px-3 py-3, avatar h-9). /admin y /superadmin
+// comparten el shell; solo cambia el label del grupo y el contenido del nav.
 function UserAvatar({ email }: { email: string }) {
   const initials = email ? email.split("@")[0].slice(0, 2).toUpperCase() : "AV";
   return (
@@ -22,7 +19,6 @@ function UserAvatar({ email }: { email: string }) {
 export function DashboardShell({
   role,
   groupLabel,
-  subtitle,
   items,
   userEmail,
   userRole,
@@ -30,7 +26,6 @@ export function DashboardShell({
 }: {
   role: "admin" | "superadmin";
   groupLabel: string;
-  subtitle: string;
   items: NavItem[];
   userEmail: string;
   userRole: string;
@@ -38,29 +33,30 @@ export function DashboardShell({
 }) {
   return (
     <div className="flex min-h-screen">
-      <aside className="flex w-64 shrink-0 flex-col border-r border-zinc-200 bg-white">
-        <div className="flex shrink-0 flex-col gap-1 border-b border-zinc-200 px-4 py-5">
-          {/* Logo real de AV-Platform (app.altavision.ai), no texto plano. */}
-          <img src="/brand/logo-horizontal-color.svg" alt="altavision" className="h-7 w-auto" />
-          <p className="text-xs text-zinc-500">{subtitle}</p>
+      <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-background">
+        {/* Brand — px-4 py-5, logo horizontal blanco a h-8 (idéntico a AV-Platform). */}
+        <div className="flex shrink-0 items-center border-b border-border px-4 py-5">
+          <img src="/brand/logo-horizontal-white.svg" alt="altavision" className="h-8 w-auto" />
         </div>
 
-        <div className="flex-1 overflow-y-auto px-2 py-3">
-          <div className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+        {/* Nav */}
+        <nav className="flex flex-1 flex-col overflow-y-auto px-2 py-3">
+          <div className="mb-1.5 mt-4 px-3 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
             {groupLabel}
           </div>
           <SidebarNav items={items} />
-        </div>
+        </nav>
 
-        <div className="flex shrink-0 items-center gap-3 border-t border-zinc-200 px-3 py-3">
+        {/* User footer */}
+        <div className="flex shrink-0 items-center gap-3 border-t border-border px-3 py-3">
           <UserAvatar email={userEmail} />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-semibold text-zinc-900">{userEmail || "Usuario"}</p>
-            <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+            <p className="truncate text-xs font-semibold text-foreground">{userEmail || "Usuario"}</p>
+            <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
               {userRole || role}
             </p>
           </div>
-          <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400" />
+          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
         </div>
       </aside>
       <main className="min-w-0 flex-1 overflow-y-auto bg-background">{children}</main>

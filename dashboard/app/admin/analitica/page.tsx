@@ -22,10 +22,10 @@ export default async function AnaliticaPage() {
   return (
     <div className="mx-auto max-w-5xl px-6 py-8 sm:px-8">
       <div className="mb-6 flex items-center gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-50 text-accent-600">
+        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
           <BarChart3 className="h-5 w-5" />
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-brand-ink">Analítica</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Analítica</h1>
       </div>
       {error && (
         <Alert variant="destructive" className="mb-6">

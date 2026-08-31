@@ -16,27 +16,32 @@ export type Branding = {
 
 export type ColorFields = Pick<Branding, "brand_accent" | "brand_navbar_bg" | "brand_navbar_text">;
 
-export async function updateBranding(fields: Partial<ColorFields>): Promise<Branding> {
-  const r = await apiPut<Branding>("/api/branding", fields);
-  revalidatePath("/admin/marca");
+// tenantId: ausente = el tenant del usuario logueado (admin); presente = el
+// tenant que el superadmin está editando desde /superadmin/[tid]/marca. El
+// backend (branding_routes._resolve_tenant) valida los dos casos.
+export async function updateBranding(fields: Partial<ColorFields>, tenantId?: string): Promise<Branding> {
+  const qs = tenantId ? `?tenant_id=${tenantId}` : "";
+  const r = await apiPut<Branding>(`/api/branding${qs}`, fields);
+  revalidatePath(tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca");
   return r;
 }
 
 export type LogoResult = { status: number; brand_logo_url?: string; error?: string };
 
-export async function uploadLogo(fd: FormData): Promise<LogoResult> {
+export async function uploadLogo(fd: FormData, tenantId?: string): Promise<LogoResult> {
   const file = fd.get("file");
   if (!(file instanceof File) || file.size === 0) {
     return { status: 400, error: "selecciona una imagen" };
   }
+  const qs = tenantId ? `?tenant_id=${tenantId}` : "";
   const { status, data } = await apiUpload<Record<string, unknown>>(
-    "/api/branding/logo",
+    `/api/branding/logo${qs}`,
     await file.arrayBuffer(),
     file.type,
   );
   if (status >= 400) {
     return { status, error: String((data as { detail?: unknown })?.detail ?? status) };
   }
-  revalidatePath("/admin/marca");
+  revalidatePath(tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca");
   return { status, brand_logo_url: (data as Branding).brand_logo_url ?? undefined };
 }

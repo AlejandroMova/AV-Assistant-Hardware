@@ -6,13 +6,16 @@
 import { Fragment } from "react";
 import type { Bucket, CategoryBucket, DayBucket, HourBucket } from "./actions";
 
-// Paleta de referencia de la skill dataviz (references/palette.md) — slot 1 (azul)
-// y slot 2 (naranja) del orden categórico fijo; rampa secuencial de azul para el heatmap.
-const BLUE = "#2a78d6";
-const ORANGE = "#eb6834";
-const SEQ_STEPS = ["#f0efec", "#cde2fb", "#9ec5f4", "#5598e7", "#2a78d6", "#184f95"]; // 0..5
-const TEXT_PRIMARY = "#0b0b0b";
-const TEXT_SECONDARY = "#666";
+// Paleta de referencia de la skill dataviz (references/palette.md) ajustada al
+// tema oscuro: hues categóricos más brillantes para contrastar sobre el navy,
+// rampa secuencial que arranca en un navy tenue (no en crema) para el heatmap,
+// y los textos leídos de los tokens en vez de negro fijo.
+const BLUE = "#4c9be8";
+const ORANGE = "#f2884f";
+const SEQ_STEPS = ["#1b2136", "#1f3a5c", "#265889", "#3379bd", "#4c9be8", "#7cbcf2"]; // 0..5
+const TEXT_PRIMARY = "hsl(210 20% 92%)";
+const TEXT_SECONDARY = "hsl(218 14% 62%)";
+const TRACK = "rgba(255,255,255,0.08)";
 const DOW_LABELS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
 
 export function BarList({
@@ -46,7 +49,7 @@ export function BarList({
           >
             {labelKey(item)}
           </span>
-          <div style={{ flex: 1, background: "#f0efec", borderRadius: 4, height: 16 }}>
+          <div style={{ flex: 1, background: TRACK, borderRadius: 4, height: 16 }}>
             <div
               title={`${labelKey(item)}: ${item.count}`}
               style={{

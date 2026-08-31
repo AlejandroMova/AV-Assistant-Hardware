@@ -34,10 +34,10 @@ export default async function TenantAnalytics({ params }: { params: { tid: strin
         <ArrowLeft className="h-3.5 w-3.5" /> {tenant?.name ?? "Tenant"}
       </Link>
       <div className="mb-6 flex items-center gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent-50 text-accent-600">
+        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
           <BarChart3 className="h-5 w-5" />
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-brand-ink">
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">
           Analítica{tenant ? ` — ${tenant.name}` : ""}
         </h1>
       </div>

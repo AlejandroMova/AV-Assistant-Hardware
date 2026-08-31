@@ -33,7 +33,7 @@ export function SupportButton({
           WhatsApp
         </a>
       )}
-      <a href={mail} className={`${pill} bg-brand-navy`}>
+      <a href={mail} className={`${pill} bg-accent-600`}>
         Ayuda
       </a>
     </div>

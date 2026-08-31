@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowLeft, BarChart3, QrCode, Store as StoreIcon, Users } from "lucide-react";
+import { ArrowLeft, BarChart3, Package, Palette, QrCode, Store as StoreIcon, Users } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -28,10 +28,6 @@ type Tenant = {
   status: string;
   last_payment_at: string | null; // M9
   next_due_at: string | null; // M9
-  brand_logo_url: string | null; // M9 — reusa los campos de M5, solo lectura aquí
-  brand_accent: string;
-  brand_navbar_bg: string;
-  brand_navbar_text: string;
   users: User[];
 };
 type Store = {
@@ -40,23 +36,11 @@ type Store = {
   location: string | null;
   language: string;
   qr_token: string;
-  catalog_source: "csv" | "api"; // M9 — reusa el shape de M3
-  catalog_updated_at: string | null;
-  item_count: number;
 };
 
 const selectClass =
   "h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 const dateClass = selectClass;
-
-// M9 — mismo criterio que /admin/catalogo (M3): "hace X días", sin hora exacta.
-function hace(iso: string | null): string {
-  if (!iso) return "nunca";
-  const dias = Math.floor((Date.now() - Date.parse(iso)) / 86_400_000);
-  if (dias <= 0) return "hoy";
-  if (dias === 1) return "hace 1 día";
-  return `hace ${dias} días`;
-}
 
 export default async function TenantDetail({ params }: { params: { tid: string } }) {
   const { tid } = params;
@@ -101,7 +85,7 @@ export default async function TenantDetail({ params }: { params: { tid: string }
       <Link href="/superadmin" className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="h-3.5 w-3.5" /> Tenants
       </Link>
-      <h1 className="text-2xl font-semibold tracking-tight text-brand-ink">{tenant.name}</h1>
+      <h1 className="text-2xl font-semibold tracking-tight text-foreground">{tenant.name}</h1>
       <p className="mb-6 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         {tenant.slug}.altavision.ai · plan {tenant.plan} ·{" "}
         {suspended ? (
@@ -167,34 +151,8 @@ export default async function TenantDetail({ params }: { params: { tid: string }
         </CardContent>
       </Card>
 
-      {/* M9: campos de marca de M5, solo lectura — editarlos es un módulo de admin,
-          no de superadmin (evitar impersonation con sesión real, ver "No construir"). */}
-      <Card className="mb-6">
-        <CardHeader className="pb-3">
-          <CardTitle className="text-sm text-muted-foreground">Marca</CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-wrap items-center gap-5">
-          {tenant.brand_logo_url ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={tenant.brand_logo_url} alt="" className="h-9" />
-          ) : (
-            <span className="text-sm text-muted-foreground">sin logo</span>
-          )}
-          {([
-            ["acento", tenant.brand_accent],
-            ["navbar", tenant.brand_navbar_bg],
-            ["texto navbar", tenant.brand_navbar_text],
-          ] as const).map(([label, hex]) => (
-            <span key={label} className="flex items-center gap-1.5 text-sm">
-              <span className="inline-block h-3.5 w-3.5 rounded-sm border" style={{ background: hex }} />
-              {label}: {hex}
-            </span>
-          ))}
-        </CardContent>
-      </Card>
-
-      <h2 className="mb-2 mt-8 flex items-center gap-2 text-lg font-semibold text-brand-ink">
-        <StoreIcon className="h-4 w-4 text-zinc-400" /> Tiendas
+      <h2 className="mb-2 mt-8 flex items-center gap-2 text-lg font-semibold text-foreground">
+        <StoreIcon className="h-4 w-4 text-muted-foreground" /> Tiendas
       </h2>
       <div className="mb-2 overflow-x-auto rounded-lg border">
         <Table>
@@ -204,7 +162,6 @@ export default async function TenantDetail({ params }: { params: { tid: string }
               <TableHead>Ubicación</TableHead>
               <TableHead>Idioma</TableHead>
               <TableHead>QR token</TableHead>
-              <TableHead>Catálogo</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -214,16 +171,11 @@ export default async function TenantDetail({ params }: { params: { tid: string }
                 <TableCell>{s.location ?? "—"}</TableCell>
                 <TableCell>{s.language}</TableCell>
                 <TableCell className="font-mono text-xs">{s.qr_token}</TableCell>
-                <TableCell>
-                  {s.catalog_source === "api"
-                    ? "API — no configurado"
-                    : `${s.item_count} productos · ${hace(s.catalog_updated_at)}`}
-                </TableCell>
               </TableRow>
             ))}
             {stores.length === 0 && (
               <TableRow>
-                <TableCell colSpan={5} className="text-muted-foreground">
+                <TableCell colSpan={4} className="text-muted-foreground">
                   Sin tiendas.
                 </TableCell>
               </TableRow>
@@ -232,12 +184,20 @@ export default async function TenantDetail({ params }: { params: { tid: string }
         </Table>
       </div>
 
-      {/* M9: vista de lectura reusando M4 (QR) y M7 (analítica), filtrada a este tenant */}
+      {/* M9 (post-M10): links a las pantallas REALES — mismo tratamiento que ya
+          tenía Analítica desde M9 original, ahora igual para Catálogo y Marca.
+          Edición real ahí, no un resumen recortado en esta página. */}
       <p className="mb-6 flex flex-wrap gap-4 text-sm">
-        <Link href={`/superadmin/qr?tenant=${tenant.slug}`} className="inline-flex items-center gap-1.5 text-accent-600 hover:underline">
+        <Link href={`/superadmin/${tid}/catalogo`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
+          <Package className="h-3.5 w-3.5" /> Catálogo →
+        </Link>
+        <Link href={`/superadmin/${tid}/marca`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
+          <Palette className="h-3.5 w-3.5" /> Marca →
+        </Link>
+        <Link href={`/superadmin/qr?tenant=${tenant.slug}`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
           <QrCode className="h-3.5 w-3.5" /> QRs de esta cadena →
         </Link>
-        <Link href={`/superadmin/${tid}/analitica`} className="inline-flex items-center gap-1.5 text-accent-600 hover:underline">
+        <Link href={`/superadmin/${tid}/analitica`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
           <BarChart3 className="h-3.5 w-3.5" /> Analítica →
         </Link>
       </p>
@@ -257,8 +217,8 @@ export default async function TenantDetail({ params }: { params: { tid: string }
         </CardContent>
       </Card>
 
-      <h2 className="mb-2 flex items-center gap-2 text-lg font-semibold text-brand-ink">
-        <Users className="h-4 w-4 text-zinc-400" /> Usuarios
+      <h2 className="mb-2 flex items-center gap-2 text-lg font-semibold text-foreground">
+        <Users className="h-4 w-4 text-muted-foreground" /> Usuarios
       </h2>
       <div className="mb-6 overflow-x-auto rounded-lg border">
         <Table>

@@ -9,15 +9,17 @@ property en chat.html, y un string libre ahí es inyección de CSS). El logo tie
 propio POST porque es un archivo, no un string: así nunca se acepta una brand_logo_url
 arbitraria sin pasar por la validación de tipo/tamaño.
 
-Regla de frontera: el tenant sale de `users` del token (auth.current_user), nunca del
-request. Un superadmin no tiene tenant propio — este módulo es "admin de un tenant", no
-presta el tenant de nadie por request.
+Regla de frontera: el tenant sale de `users` del token (auth.current_user) para un
+admin normal — nunca del request, no puede mandarlo a mano. Un superadmin no tiene
+tenant propio, así que para él (y SOLO para él, M9 post-M10) el tenant sí viene del
+request via `?tenant_id=` — así puede editar el branding de cualquier tenant desde
+`/superadmin/[tid]/marca`, reusando este mismo endpoint en vez de uno aparte.
 """
 import os
 import re
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, field_validator
 
 import auth
@@ -37,9 +39,18 @@ BLOB_TOKEN = os.getenv("BLOB_READ_WRITE_TOKEN", "").strip()
 BRAND_FIELDS = ("brand_logo_url", "brand_accent", "brand_navbar_bg", "brand_navbar_text")
 
 
-def _require_tenant(user: dict) -> str:
+def _resolve_tenant(user: dict, tenant_id: str | None) -> str:
+    """Superadmin: el tenant SIEMPRE viene de ?tenant_id= (sin él, 400 — no hay
+    tenant propio que asumir). Admin normal: siempre el suyo; si manda un
+    tenant_id que no es el suyo, 403 — no se relaja la regla de frontera para él."""
+    if user["role"] == "superadmin":
+        if not tenant_id:
+            raise HTTPException(400, "falta ?tenant_id= (requerido para superadmin)")
+        return tenant_id
     if not user["tenant_id"]:
         raise HTTPException(403, "esta pantalla es de un admin con tenant, no de superadmin")
+    if tenant_id and tenant_id != user["tenant_id"]:
+        raise HTTPException(403, "no puedes editar la marca de otro tenant")
     return user["tenant_id"]
 
 
@@ -57,8 +68,11 @@ class BrandingIn(BaseModel):
 
 
 @router.get("")
-async def get_branding(user: dict = Depends(auth.current_user)):
-    tid = _require_tenant(user)
+async def get_branding(
+    tenant_id: str | None = Query(None),
+    user: dict = Depends(auth.current_user),
+):
+    tid = _resolve_tenant(user, tenant_id)
     row = await db.query_one(
         f"SELECT {', '.join(BRAND_FIELDS)} FROM tenants WHERE id = %s", (tid,)
     )
@@ -74,8 +88,12 @@ async def get_branding(user: dict = Depends(auth.current_user)):
 
 
 @router.put("")
-async def update_branding(body: BrandingIn, user: dict = Depends(auth.current_user)):
-    tid = _require_tenant(user)
+async def update_branding(
+    body: BrandingIn,
+    tenant_id: str | None = Query(None),
+    user: dict = Depends(auth.current_user),
+):
+    tid = _resolve_tenant(user, tenant_id)
     fields = body.model_dump(exclude_unset=True)
     if not fields:
         raise HTTPException(422, "no llegó ningún campo")
@@ -90,10 +108,14 @@ async def update_branding(body: BrandingIn, user: dict = Depends(auth.current_us
 
 
 @router.post("/logo")
-async def upload_logo(request: Request, user: dict = Depends(auth.current_user)):
+async def upload_logo(
+    request: Request,
+    tenant_id: str | None = Query(None),
+    user: dict = Depends(auth.current_user),
+):
     """Body = la imagen cruda (sin multipart, mismo patrón que /api/stores/{id}/catalog
     en M3). El Content-Type del request dice el tipo de imagen."""
-    tid = _require_tenant(user)
+    tid = _resolve_tenant(user, tenant_id)
     content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
     ext = LOGO_EXT_BY_TYPE.get(content_type)
     if ext is None:
@@ -139,7 +161,7 @@ async def upload_logo(request: Request, user: dict = Depends(auth.current_user))
 
 
 if __name__ == "__main__":
-    # Self-check offline (sin DB, sin red): el validador de hex y _require_tenant.
+    # Self-check offline (sin DB, sin red): el validador de hex y _resolve_tenant.
     import pydantic
 
     BrandingIn(brand_accent="#e21f26", brand_navbar_bg="#1C2A56")  # mayúsculas OK
@@ -150,12 +172,28 @@ if __name__ == "__main__":
         except pydantic.ValidationError:
             pass
 
+    # admin sin tenant (no debería existir, pero blindado igual)
     try:
-        _require_tenant({"tenant_id": None})
-        raise SystemExit("FALLO: _require_tenant aceptó un usuario sin tenant")
+        _resolve_tenant({"role": "admin", "tenant_id": None}, None)
+        raise SystemExit("FALLO: _resolve_tenant aceptó un admin sin tenant")
     except HTTPException as e:
         assert e.status_code == 403
-    assert _require_tenant({"tenant_id": "abc"}) == "abc"
+    # admin normal: su propio tenant, con o sin pasarlo explícito
+    assert _resolve_tenant({"role": "admin", "tenant_id": "abc"}, None) == "abc"
+    assert _resolve_tenant({"role": "admin", "tenant_id": "abc"}, "abc") == "abc"
+    # admin normal intentando otro tenant -> 403 (la regla de frontera no se relaja)
+    try:
+        _resolve_tenant({"role": "admin", "tenant_id": "abc"}, "otro-tenant")
+        raise SystemExit("FALLO: un admin pudo pedir el tenant de alguien más")
+    except HTTPException as e:
+        assert e.status_code == 403
+    # superadmin: requiere ?tenant_id=, no tiene uno propio que asumir
+    try:
+        _resolve_tenant({"role": "superadmin", "tenant_id": None}, None)
+        raise SystemExit("FALLO: superadmin sin tenant_id no debió pasar")
+    except HTTPException as e:
+        assert e.status_code == 400
+    assert _resolve_tenant({"role": "superadmin", "tenant_id": None}, "cualquiera") == "cualquiera"
 
     assert LOGO_EXT_BY_TYPE["image/svg+xml"] == "svg"
     print("branding_routes offline OK")
