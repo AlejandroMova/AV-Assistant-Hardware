@@ -1,4 +1,5 @@
-"""Catálogo por tienda — subir CSV + estado. M3 de PLAN-DASHBOARD.md. Nivel: admin.
+"""Tienda: catálogo (subir CSV + estado) y perfil. M3 de PLAN-DASHBOARD.md +
+Q0b del plan de quoting. Nivel: admin (y superadmin sobre cualquier tienda).
 
 El CSV nunca se guarda: agent.parse_catalog() lo vuelve filas y se tira. Lo que
 queda en `catalog_items` son los productos. Subir de nuevo = DELETE + INSERT en
@@ -7,10 +8,17 @@ una transacción (db.replace_catalog).
 Ruteo: /api/stores/{id}/... — el id se valida contra el tenant del usuario
 (_owned_store). Un admin solo toca sus tiendas; un superadmin, cualquiera.
 `catalog_source` es solo una etiqueta ('csv' | 'api') — no guarda el archivo.
+
+PUT /{sid}/profile (Q0b) edita description + store_map. Vive en este módulo, y no
+en admin_routes, por dos razones: admin_routes cuelga entero de require_superadmin
+y esto lo edita el ADMIN, y el prefijo /api/stores con _owned_store ya resuelve
+exactamente el chequeo de propiedad que hace falta.
+ponytail: si crecen más campos de tienda, se parte a store_routes.py.
 """
 import io
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 
 import agent
 import auth
@@ -89,14 +97,46 @@ async def list_stores(user: dict = Depends(auth.current_user)):
         if not user["tenant_id"]:
             return []
         where, params = " WHERE s.tenant_id = %s", (user["tenant_id"],)
+    # description/store_map: los usan las pantallas de perfil de tienda (Q0b) —
+    # /admin/marca, /quotes/settings y /quotes/catalog reusan este mismo endpoint.
     return await db.query(
-        "SELECT s.id, s.name, s.location, t.name AS tenant, s.catalog_source,"
-        "       s.catalog_updated_at,"
+        "SELECT s.id, s.name, s.location, s.description, s.store_map, t.name AS tenant,"
+        "       s.catalog_source, s.catalog_updated_at,"
         "       (SELECT count(*) FROM catalog_items c WHERE c.store_id = s.id) AS item_count"
         "  FROM stores s JOIN tenants t ON t.id = s.tenant_id" + where +
         " ORDER BY t.name, s.created_at",
         params,
     )
+
+
+class StoreProfileIn(BaseModel):
+    """Perfil de la tienda que entra al system prompt de los dos agentes.
+
+    Los topes no son decoración: esto es texto libre escrito por el cliente que se
+    concatena al prompt en cada request. Sin tope, un pegado accidental de 200 KB
+    infla el costo de cada conversación de esa tienda hasta que alguien lo note."""
+    description: str | None = Field(None, max_length=2000)
+    store_map: str | None = Field(None, max_length=5000)
+
+
+@router.put("/{store_id}/profile")
+async def update_profile(
+    store_id: str, body: StoreProfileIn, user: dict = Depends(auth.current_user)
+):
+    """Q0b — description (qué es el negocio) y store_map (los pasillos). Una sola
+    ruta para admin y superadmin: _owned_store ya distingue (un admin solo sus
+    tiendas, el superadmin cualquiera).
+
+    El caché de load_store_by_token tiene TTL de 60s y no se invalida a propósito
+    (igual que catálogo y branding), así que el cambio tarda hasta un minuto en
+    verse en el chat — la UI lo dice en vez de que parezca que no guardó."""
+    await _owned_store(store_id, user)
+    row = await db.query_one(
+        "UPDATE stores SET description = %s, store_map = %s WHERE id = %s"
+        " RETURNING id, name, description, store_map",
+        (body.description, body.store_map, store_id),
+    )
+    return row
 
 
 @router.get("/{store_id}/catalog/status")
@@ -183,5 +223,18 @@ if __name__ == "__main__":
     # headers desconocidos -> error, cero filas, la DB no se toca
     rows, errors, warns = norm("foo,bar,baz\n1,2,3\n")
     assert errors and not rows, (errors, rows)
+
+    # Q0b: los topes del perfil. Son frontera de confianza — este texto se
+    # concatena al system prompt de cada request de esa tienda.
+    import pydantic
+
+    assert StoreProfileIn().description is None, "todo opcional: guardar solo el mapa es válido"
+    assert StoreProfileIn(description="  x  ").description == "  x  ", "no debe recortar aquí"
+    for malo in ({"description": "z" * 2001}, {"store_map": "z" * 5001}):
+        try:
+            StoreProfileIn(**malo)
+            raise SystemExit(f"StoreProfileIn aceptó algo sin tope: {list(malo)}")
+        except pydantic.ValidationError:
+            pass
 
     print("catalog_routes offline OK")

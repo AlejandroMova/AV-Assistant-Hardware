@@ -52,6 +52,12 @@ async def usage(user: dict = Depends(auth.current_user)):
     mes = date.today().strftime("%Y-%m")
     out = []
     for r in rows:
+        # Un tenant del plan `quoting` no tiene asistente, así que no tiene
+        # conversaciones que contar: aparecería como "0 / 0" y con el badge en 0%,
+        # que se lee como "no lo usan" en vez de "esto no aplica". Se omite.
+        # El consumo de ESE producto son créditos y vive en el sidebar de /quotes.
+        if not plans.has(r["plan"], "assistant"):
+            continue
         limite = plans.PLAN_LIMITS.get(r["plan"], 0)
         conv = r["conversaciones"] or 0
         pct = round(100 * conv / limite, 1) if limite else 0.0
@@ -73,4 +79,9 @@ if __name__ == "__main__":
     # Self-check offline (sin DB): el cálculo de pct contra los límites confirmados.
     assert round(100 * 400 / plans.PLAN_LIMITS["esencial"], 1) == 80.0
     assert round(100 * 1500 / plans.PLAN_LIMITS["pro"], 1) == 100.0
+
+    # El plan `quoting` no se cuenta aquí — se filtra por la feature, no por el
+    # nombre del plan, para que un plan futuro con los dos productos siga contando.
+    assert not plans.has("quoting", "assistant")
+    assert plans.has("esencial", "assistant")
     print("usage_routes offline OK")

@@ -26,6 +26,7 @@ import branding_routes  # noqa: E402
 import catalog_routes  # noqa: E402
 import db  # noqa: E402
 import plans  # noqa: E402
+import quoting_routes  # noqa: E402
 import usage_routes  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
@@ -61,23 +62,37 @@ app.include_router(catalog_routes.router)  # M3: catálogo por tienda bajo /api/
 app.include_router(branding_routes.router) # M5: logo y color por tenant bajo /api/branding
 app.include_router(usage_routes.router)    # M6: consumo de conversaciones bajo /api/usage
 app.include_router(analytics_routes.router) # M7: agregados de events bajo /api/analytics
+app.include_router(quoting_routes.router)  # Q1: cotizaciones bajo /api/quotes
 
 
 @app.get("/api/me")
 async def me(user: dict = Depends(auth.current_user)):
     tenant = plan = None
+    creditos = {}
     if user["tenant_id"]:
         row = await db.query_one(
             "SELECT name, plan FROM tenants WHERE id = %s", (user["tenant_id"],)
         )
         if row:
             tenant, plan = row["name"], row["plan"]
+            # Quoting: el saldo viaja en /api/me porque el layout del dashboard ya
+            # lo llama en cada navegación — el contador del sidebar no necesita
+            # endpoint propio ni polling. La mesada se aplica aquí (perezosa, sin
+            # cron): entrar al dashboard es lo que la dispara.
+            if plans.has(plan, "quoting"):
+                await db.refill_credits(user["tenant_id"])
+                c = await db.query_one(
+                    "SELECT credits, monthly_credits FROM tenants WHERE id = %s",
+                    (user["tenant_id"],),
+                )
+                creditos = {"credits": c["credits"], "monthly_credits": c["monthly_credits"]}
     return {
         "email": user["email"],
         "role": user["role"],
         "tenant": tenant,
         "plan": plan,
         "features": plans.features_for(plan),  # M6: PLAN_FEATURES es la única fuente
+        **creditos,
     }
 
 

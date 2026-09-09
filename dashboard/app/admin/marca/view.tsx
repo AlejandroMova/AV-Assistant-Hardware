@@ -1,5 +1,7 @@
 import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { StoreProfileForm } from "@/components/store-profile-form";
+import type { StoreProfile } from "@/components/store-profile-actions";
 import { BrandingForm } from "./branding-form";
 import type { Branding } from "./actions";
 
@@ -10,15 +12,29 @@ import type { Branding } from "./actions";
 // El backend (branding_routes._resolve_tenant) valida los dos casos.
 type BrandingResponse = Branding & { stores: { id: string; name: string; qr_token: string }[] };
 
-export async function MarcaView({ tenantId }: { tenantId?: string }) {
-  let data: BrandingResponse | null = null;
+export async function MarcaView({
+  tenantId,
+  stores,
+}: {
+  tenantId?: string;
+  // Q0b: el store profile (description + store_map) no vive en /api/branding.
+  // /superadmin/[tid]/marca ya trae su propia lista de tiendas (GET
+  // /api/admin/tenants/{tid}/stores) y la pasa aquí para no duplicar el fetch;
+  // /admin/marca no la pasa, así que este componente la trae de GET /api/stores.
+  stores?: StoreProfile[];
+}) {
+  let branding: BrandingResponse | null = null;
+  let profileStores: StoreProfile[] = stores ?? [];
   let error = "";
   try {
     const qs = tenantId ? `?tenant_id=${tenantId}` : "";
-    data = await apiGet<BrandingResponse>(`/api/branding${qs}`);
+    branding = await apiGet<BrandingResponse>(`/api/branding${qs}`);
+    if (!stores) profileStores = await apiGet<StoreProfile[]>("/api/stores");
   } catch (e) {
     error = String(e);
   }
+
+  const marcaPath = tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca";
 
   return (
     <>
@@ -27,8 +43,17 @@ export async function MarcaView({ tenantId }: { tenantId?: string }) {
           <AlertDescription className="font-mono text-xs">{error}</AlertDescription>
         </Alert>
       )}
-      {data && (
-        <BrandingForm initial={data} qrToken={data.stores[0]?.qr_token ?? null} tenantId={tenantId} />
+      {branding && (
+        <BrandingForm initial={branding} qrToken={branding.stores[0]?.qr_token ?? null} tenantId={tenantId} />
+      )}
+
+      {profileStores.length > 0 && (
+        <div className="mt-8 flex flex-col gap-5">
+          <h2 className="text-lg font-semibold text-foreground">Store profile</h2>
+          {profileStores.map((s) => (
+            <StoreProfileForm key={s.id} store={s} paths={[marcaPath]} />
+          ))}
+        </div>
       )}
     </>
   );

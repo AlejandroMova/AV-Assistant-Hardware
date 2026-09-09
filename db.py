@@ -69,9 +69,7 @@ async def load_store_by_token(qr_token):
         return hit[1]
 
     row = await query_one(
-        "SELECT s.id, s.name, s.location, s.language, s.store_map, t.status,"
-        "       t.brand_logo_url, t.brand_accent, t.brand_navbar_bg, t.brand_navbar_text"
-        "  FROM stores s JOIN tenants t ON t.id = s.tenant_id"
+        f"SELECT {_STORE_COLS} FROM stores s JOIN tenants t ON t.id = s.tenant_id"
         " WHERE s.qr_token = %s",
         (qr_token,),
     )
@@ -80,30 +78,56 @@ async def load_store_by_token(qr_token):
         if row["status"] != "activo":
             suspended = True
         else:
-            items = await query(
-                "SELECT sku, name, description, category, brand, price, stock, image"
-                "  FROM catalog_items WHERE store_id = %s",
-                (row["id"],),
-            )
-            catalog = [_clean_item(it) for it in items]
-            store = Store(
-                id=str(row["id"]),
-                name=row["name"],
-                location=row["location"] or "",
-                language=row["language"],
-                store_map=row["store_map"] or "",
-                catalog=catalog,
-                catalog_by_sku={it["sku"]: it for it in catalog},
-                brand={
-                    "logo": row["brand_logo_url"],
-                    "accent": row["brand_accent"],
-                    "navbar_bg": row["brand_navbar_bg"],
-                    "navbar_text": row["brand_navbar_text"],
-                },
-            )
+            store = await _build_store(row)
     result = (store, suspended)
     _store_cache[qr_token] = (now, result)
     return result
+
+
+# Columnas que el cerebro necesita de una tienda. Una sola constante porque las
+# consumen dos caminos distintos: el chat entra por qr_token, quoting por store_id.
+_STORE_COLS = (
+    "s.id, s.name, s.location, s.language, s.store_map, s.description, t.status,"
+    " t.brand_logo_url, t.brand_accent, t.brand_navbar_bg, t.brand_navbar_text"
+)
+
+
+async def _build_store(row) -> Store:
+    """Fila de stores+tenants -> Store con su catálogo cargado."""
+    items = await query(
+        "SELECT sku, name, description, category, brand, price, stock, image"
+        "  FROM catalog_items WHERE store_id = %s",
+        (row["id"],),
+    )
+    catalog = [_clean_item(it) for it in items]
+    return Store(
+        id=str(row["id"]),
+        name=row["name"],
+        location=row["location"] or "",
+        language=row["language"],
+        store_map=row["store_map"] or "",
+        description=row["description"] or "",
+        catalog=catalog,
+        catalog_by_sku={it["sku"]: it for it in catalog},
+        brand={
+            "logo": row["brand_logo_url"],
+            "accent": row["brand_accent"],
+            "navbar_bg": row["brand_navbar_bg"],
+            "navbar_text": row["brand_navbar_text"],
+        },
+    )
+
+
+async def load_store(store_id) -> Store | None:
+    """Store por id, para cotizaciones. SIN caché a propósito: una cotización se
+    corre a mano unas cuantas veces al día, no 100 veces por minuto como /chat —
+    y así una descripción recién editada aplica de inmediato en vez de en 60s."""
+    row = await query_one(
+        f"SELECT {_STORE_COLS} FROM stores s JOIN tenants t ON t.id = s.tenant_id"
+        " WHERE s.id = %s",
+        (store_id,),
+    )
+    return await _build_store(row) if row is not None else None
 
 
 async def replace_catalog(store_id, rows, warnings):
@@ -139,6 +163,121 @@ def _clean_item(it):
     if it["price"] is not None:
         it["price"] = float(it["price"])
     return it
+
+
+# --- Créditos y cotizaciones (producto `quoting`) ---
+# El asistente QR se cuenta y no se corta (plans.py). Quoting es al revés: se vende
+# por créditos y en 0 SÍ corta. Es una reversión deliberada de esa política, acotada
+# a este producto y confirmada con el usuario.
+
+
+class NoCredits(Exception):
+    """Saldo agotado. quoting_routes lo traduce a 402."""
+
+
+async def refill_credits(tenant_id) -> None:
+    """Mesada mensual, perezosa (sin cron): se llama al entrar a cualquier ruta de
+    quoting. monthly_credits NULL = cuenta demo -> el WHERE no matchea y NUNCA
+    recarga, que es justo el requisito. credits_refilled_on hace el UPDATE
+    idempotente aunque entren dos peticiones a la vez: la segunda re-evalúa el
+    WHERE después del lock de fila y ya no matchea.
+
+    ponytail: la mesada SE SUMA al saldo manual. Si debe RESETEAR en vez de sumar,
+    cambiar `credits + monthly_credits` por `GREATEST(credits, monthly_credits)`.
+    """
+    await execute(
+        "UPDATE tenants SET credits = credits + monthly_credits,"
+        "       credits_refilled_on = date_trunc('month', current_date)::date"
+        " WHERE id = %s AND monthly_credits IS NOT NULL"
+        "   AND (credits_refilled_on IS NULL"
+        "        OR credits_refilled_on < date_trunc('month', current_date))",
+        (tenant_id,),
+    )
+
+
+async def create_quote(tenant_id, **campos) -> dict:
+    """Cobra 1 crédito, saca folio e inserta la cotización — TODO en una
+    transacción. Sin saldo -> NoCredits y no queda ni fila huérfana ni folio
+    quemado.
+
+    El `credits > 0` va DENTRO del UPDATE, no en un SELECT previo: entre leer el
+    saldo y descontarlo hay una ventana, y en una ruta de dinero esa ventana es un
+    bug, no un detalle. El mismo UPDATE incrementa quote_seq, así que el lock de la
+    fila de tenants serializa también los folios: dos peticiones simultáneas del
+    mismo tenant no pueden sacar el mismo número.
+
+    quote_seq no se reinicia por año a propósito — el UNIQUE (tenant_id, number)
+    aguanta el cambio de año solo, y un contador que se reinicia necesita saber en
+    qué año iba, que es estado que nadie pidió.
+    """
+    from datetime import date
+
+    from psycopg.types.json import Jsonb
+
+    async with pool.connection() as conn:
+        async with conn.transaction():
+            cur = await conn.execute(
+                "UPDATE tenants SET credits = credits - 1, quote_seq = quote_seq + 1"
+                " WHERE id = %s AND credits > 0 RETURNING credits, quote_seq",
+                (tenant_id,),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                raise NoCredits
+            number = f"Q-{date.today().year}-{row['quote_seq']:04d}"
+            cur = await conn.execute(
+                "INSERT INTO quotes (tenant_id, store_id, number, created_by, intake,"
+                " lines, messages, summary, tax_rate, terms, valid_until, total,"
+                " credit_charged_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())"
+                " RETURNING *",
+                (
+                    tenant_id, campos["store_id"], number, campos["created_by"],
+                    Jsonb(campos["intake"]), Jsonb(campos["lines"]), Jsonb(campos["messages"]),
+                    campos["summary"], campos["tax_rate"], campos["terms"],
+                    campos["valid_until"], campos["total"],
+                ),
+            )
+            return await cur.fetchone()
+
+
+async def charge_quote(tenant_id, quote_id) -> int:
+    """Cobra 1 crédito por ESTA cotización, una sola vez en su vida. Devuelve el
+    saldo restante. Ya cobrada -> devuelve el saldo sin recobrar (regenerar y
+    corregir son gratis). Sin saldo -> NoCredits.
+
+    Hoy create_quote ya cobró al crear el draft, así que en la práctica esto sale
+    por el camino "ya cobrada". Es la red: si el punto de cobro se mueve a la
+    generación del documento, esta función ya es correcta sin tocarla.
+
+    El FOR UPDATE sobre la fila de `quotes` serializa dos peticiones del MISMO
+    quote (doble clic en "Generate documents").
+    """
+    async with pool.connection() as conn:
+        async with conn.transaction():
+            cur = await conn.execute(
+                "SELECT credit_charged_at FROM quotes WHERE id = %s AND tenant_id = %s"
+                " FOR UPDATE",
+                (quote_id, tenant_id),
+            )
+            q = await cur.fetchone()
+            if q is None:
+                raise LookupError("quote not found")
+            if q["credit_charged_at"] is not None:
+                cur = await conn.execute("SELECT credits FROM tenants WHERE id = %s", (tenant_id,))
+                return (await cur.fetchone())["credits"]
+            cur = await conn.execute(
+                "UPDATE tenants SET credits = credits - 1"
+                " WHERE id = %s AND credits > 0 RETURNING credits",
+                (tenant_id,),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                raise NoCredits
+            await conn.execute(
+                "UPDATE quotes SET credit_charged_at = now() WHERE id = %s", (quote_id,)
+            )
+            return row["credits"]
 
 
 def migrate():
@@ -179,17 +318,78 @@ def _seed_superadmin(conn):
 
 
 if __name__ == "__main__":
-    # Self-check: corre la migración contra el DATABASE_URL actual y verifica que
-    # las 6 tablas + el superadmin quedaron. Necesita Postgres arriba
-    # (docker compose up -d db).
+    # Self-check: corre la migración contra el DATABASE_URL actual, verifica que las
+    # tablas + el superadmin quedaron, y prueba la ruta de dinero bajo concurrencia.
+    # Necesita Postgres arriba (docker compose up -d db).
+    import asyncio
+    import re
+
     logging.basicConfig(level=logging.INFO)
     migrate()
     with psycopg.connect(DATABASE_URL) as c:
         tablas = {r[0] for r in c.execute(
             "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
         )}
-        faltan = {"tenants", "stores", "users", "catalog_items", "events"} - tablas
+        faltan = {"tenants", "stores", "users", "catalog_items", "events",
+                  "quotes", "quote_docs"} - tablas
         assert not faltan, f"faltan tablas: {faltan}"
         n = c.execute("SELECT count(*) FROM users WHERE role = 'superadmin'").fetchone()[0]
         assert n >= 1, "no se sembró el superadmin"
-    print("migración OK —", sorted(tablas))
+
+    def _draft(**extra):
+        base = dict(store_id=None, created_by=None, intake={}, lines=[], messages=[],
+                    summary=None, tax_rate=0, terms=None, valid_until=None, total=0)
+        return {**base, **extra}
+
+    async def _check_creditos():
+        """Un solo crédito y dos cotizaciones a la vez: exactamente una cobra.
+        Es LA prueba que justifica que el `credits > 0` viva dentro del UPDATE —
+        con un SELECT previo, las dos pasarían y el saldo quedaría en -1."""
+        await pool.open()
+        try:
+            t = await query_one(
+                "INSERT INTO tenants (name, slug, plan, credits) VALUES"
+                " ('selfcheck', 'selfcheck-db-py', 'quoting', 1) RETURNING id"
+            )
+            tid = t["id"]
+            try:
+                r = await asyncio.gather(
+                    create_quote(tid, **_draft()), create_quote(tid, **_draft()),
+                    return_exceptions=True,
+                )
+                ok = [x for x in r if isinstance(x, dict)]
+                sin = [x for x in r if isinstance(x, NoCredits)]
+                assert len(ok) == 1 and len(sin) == 1, f"esperaba 1 y 1, salió {r}"
+                saldo = (await query_one("SELECT credits FROM tenants WHERE id=%s", (tid,)))["credits"]
+                assert saldo == 0, f"saldo quedó en {saldo}, no en 0"
+
+                # Folio con el formato del contrato, y una sola cotización creada.
+                assert re.fullmatch(r"Q-\d{4}-\d{4}", ok[0]["number"]), ok[0]["number"]
+                n = await query_one("SELECT count(*) AS n FROM quotes WHERE tenant_id=%s", (tid,))
+                assert n["n"] == 1
+
+                # Regenerar es gratis: cobrar dos veces la MISMA cotización no mueve
+                # el saldo, ni siquiera con el saldo ya en 0.
+                for _ in range(2):
+                    assert await charge_quote(tid, ok[0]["id"]) == 0
+                saldo = (await query_one("SELECT credits FROM tenants WHERE id=%s", (tid,)))["credits"]
+                assert saldo == 0, f"recobró una cotización ya sellada: {saldo}"
+
+                # Cuenta demo: monthly_credits NULL no recarga nunca.
+                await refill_credits(tid)
+                saldo = (await query_one("SELECT credits FROM tenants WHERE id=%s", (tid,)))["credits"]
+                assert saldo == 0, f"una cuenta demo se recargó sola: {saldo}"
+
+                # Con mesada sí recarga, y solo una vez en el mes.
+                await execute("UPDATE tenants SET monthly_credits = 10 WHERE id=%s", (tid,))
+                await refill_credits(tid)
+                await refill_credits(tid)
+                saldo = (await query_one("SELECT credits FROM tenants WHERE id=%s", (tid,)))["credits"]
+                assert saldo == 10, f"la mesada no es idempotente: {saldo}"
+            finally:
+                await execute("DELETE FROM tenants WHERE id = %s", (tid,))  # CASCADE
+        finally:
+            await pool.close()
+
+    asyncio.run(_check_creditos())
+    print("migración + créditos OK —", sorted(tablas))

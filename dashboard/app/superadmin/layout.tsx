@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { Building2, QrCode } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { DashboardShell } from "@/components/dashboard-shell";
@@ -17,7 +18,7 @@ const NAV = [
 
 export default async function SuperadminLayout({ children }: { children: React.ReactNode }) {
   let email = "";
-  let role = "superadmin";
+  let role = "";
   try {
     const me = await apiGet<Me>("/api/me");
     email = me.email;
@@ -26,6 +27,11 @@ export default async function SuperadminLayout({ children }: { children: React.R
     // Igual que /admin: sin /api/me el sidebar sigue montado, solo sin el
     // email/rol prellenados en el footer.
   }
+
+  // Espejo del guard de /admin: un admin que llega a /superadmin/* se va a su
+  // panel. Si /api/me falló, role === "" y se deja pasar (el backend igual
+  // bloquea /api/admin/* con require_superadmin).
+  if (role && role !== "superadmin") redirect("/admin");
 
   return (
     <DashboardShell

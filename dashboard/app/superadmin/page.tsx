@@ -22,6 +22,7 @@ type Tenant = {
   last_payment_at: string | null;
   next_due_at: string | null;
   store_count: number; // M9
+  credits: number; // Q2 (solo aplica a plan quoting)
   created_at: string;
 };
 
@@ -38,6 +39,7 @@ const PLAN_BADGE: Record<string, string> = {
   esencial: "bg-muted text-muted-foreground",
   pro: "bg-accent-50 text-accent-700",
   escala: "bg-success-50 text-success-700",
+  quoting: "bg-warning-50 text-warning-700",
 };
 
 function TenantCard({ tenant, pct, overdue }: { tenant: Tenant; pct: number; overdue: boolean }) {
@@ -65,8 +67,17 @@ function TenantCard({ tenant, pct, overdue }: { tenant: Tenant; pct: number; ove
           <p className="text-center text-[10px] text-muted-foreground">Tiendas</p>
         </div>
         <div className="flex flex-col items-center gap-1 rounded-lg bg-muted p-2.5">
-          <p className="text-base font-bold leading-none text-foreground">{pct.toFixed(0)}%</p>
-          <p className="text-center text-[10px] text-muted-foreground">Uso del mes</p>
+          {tenant.plan === "quoting" ? (
+            <>
+              <p className="text-base font-bold leading-none text-foreground">{tenant.credits}</p>
+              <p className="text-center text-[10px] text-muted-foreground">Credits</p>
+            </>
+          ) : (
+            <>
+              <p className="text-base font-bold leading-none text-foreground">{pct.toFixed(0)}%</p>
+              <p className="text-center text-[10px] text-muted-foreground">Uso del mes</p>
+            </>
+          )}
         </div>
         <div className="flex flex-col items-center gap-1 rounded-lg bg-muted p-2.5">
           <p className="text-center text-[11px] font-semibold leading-tight text-foreground">
@@ -179,6 +190,7 @@ export default async function SuperadminPage() {
                 <option value="esencial">esencial</option>
                 <option value="pro">pro</option>
                 <option value="escala">escala</option>
+                <option value="quoting">quoting</option>
               </select>
               <Button type="submit" className="justify-self-start">
                 Crear

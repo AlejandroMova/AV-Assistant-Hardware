@@ -67,6 +67,17 @@ export async function updateStatus(tid: string, formData: FormData) {
   revalidatePath("/superadmin");
 }
 
+// Q2 — créditos de cotización. Semántica de SET, no de delta: el formulario
+// manda el saldo completo. monthly_credits llega vacío -> null -> apaga la
+// mesada (cuenta demo con X créditos fijos que nunca se recargan).
+export async function updateCredits(tid: string, formData: FormData) {
+  await apiPut(`/api/admin/tenants/${tid}/credits`, {
+    credits: Number(formData.get("credits") || 0),
+    monthly_credits: formData.get("monthly_credits") ? Number(formData.get("monthly_credits")) : null,
+  });
+  revalidatePath(`/superadmin/${tid}`);
+}
+
 // M9: alta de un usuario superadmin — sin tenant, a diferencia de createUser (que
 // siempre ata el nuevo usuario al tenant de la pantalla en la que vive).
 export async function createSuperadmin(formData: FormData) {

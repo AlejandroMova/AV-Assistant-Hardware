@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { LayoutDashboard, Package, Palette, BarChart3 } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { DashboardShell } from "@/components/dashboard-shell";
@@ -7,7 +8,7 @@ import { SupportButton } from "./support-button";
 // /admin, /admin/catalogo, /admin/marca y /admin/analitica lo hereden solos.
 // Nivel admin únicamente: el superadmin ES el soporte (altavision), no necesita
 // contactarse a sí mismo — ver PLAN-DASHBOARD.md M8.
-type Me = { email: string; role: string; tenant: string | null };
+type Me = { email: string; role: string; tenant: string | null; features: string[] };
 type Store = { name: string };
 
 const ICON = "h-[17px] w-[17px] shrink-0";
@@ -22,17 +23,30 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   let tenant: string | null = null;
   let email = "";
   let role = "";
+  let features: string[] = [];
   let stores: Store[] = [];
   try {
     const me = await apiGet<Me>("/api/me");
     tenant = me.tenant;
     email = me.email;
     role = me.role;
+    features = me.features ?? [];
     if (tenant) stores = await apiGet<Store[]>("/api/stores");
   } catch {
     // Sin /api/me (backend caído, sesión vencida) el botón sigue montado,
     // solo sin prellenar quién escribe — no bloquea el resto del panel.
   }
+
+  // El superadmin nunca administra una tienda desde /admin: su panel es
+  // /superadmin/*. Cualquier entrada a /admin/* (login, bookmark, callback de
+  // Auth0) lo rebota. Si /api/me falló, role === "" y se deja pasar.
+  if (role === "superadmin") redirect("/superadmin");
+
+  // Los dos productos son mutuamente excluyentes por plan (plans.py): un tenant
+  // de `quoting` no tiene ninguna de las pantallas de este layout (Catálogo/Marca/
+  // Analítica del asistente QR) — su panel es /quotes/*. Si /api/me falló,
+  // features === [] y se deja pasar (el backend igual gatea cada ruta).
+  if (features.includes("quoting") && !features.includes("assistant")) redirect("/quotes");
 
   return (
     <DashboardShell

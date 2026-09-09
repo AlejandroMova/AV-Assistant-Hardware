@@ -3,6 +3,7 @@ import { ArrowLeft, Palette } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { MarcaView } from "@/app/admin/marca/view";
+import type { StoreProfile } from "@/components/store-profile-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -16,9 +17,13 @@ type Tenant = { id: string; name: string };
 export default async function TenantMarca({ params }: { params: { tid: string } }) {
   const { tid } = params;
   let tenant: Tenant | null = null;
+  let stores: StoreProfile[] = [];
   let error = "";
   try {
-    tenant = await apiGet<Tenant>(`/api/admin/tenants/${tid}`);
+    [tenant, stores] = await Promise.all([
+      apiGet<Tenant>(`/api/admin/tenants/${tid}`),
+      apiGet<StoreProfile[]>(`/api/admin/tenants/${tid}/stores`),
+    ]);
   } catch (e) {
     error = String(e);
   }
@@ -41,7 +46,7 @@ export default async function TenantMarca({ params }: { params: { tid: string } 
           <AlertDescription className="font-mono text-xs">{error}</AlertDescription>
         </Alert>
       )}
-      {!error && <MarcaView tenantId={tid} />}
+      {!error && <MarcaView tenantId={tid} stores={stores} />}
     </div>
   );
 }

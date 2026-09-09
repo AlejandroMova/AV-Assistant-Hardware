@@ -47,16 +47,22 @@ class Store:
     catalog: list
     catalog_by_sku: dict
     brand: dict
+    # Qué es este negocio y a quién le vende, en prosa, escrito por el retailer.
+    # Default "" para no romper a quien construya un Store a mano (tests, notebook).
+    description: str = ""
 
 
 def build_system_store(store: Store) -> str:
     """SYSTEM_STORE — chico, propio de cada tienda, su propio breakpoint de cache.
     Mismo f-string de siempre: los bytes tienen que ser estables entre requests del
     mismo store o cada llamada paga cache-write y nunca lee."""
+    # Un <business> vacío sería una etiqueta hueca en el prompt: una tienda sin
+    # descripción no debe pagar tokens ni invitar al modelo a rellenar el hueco.
+    negocio = f"\n<business>\n{store.description.strip()}\n</business>\n" if store.description.strip() else ""
     return f"""<store_profile>
 Store: {store.name}, located at {store.location}. Customers reach you by scanning a QR code in the store.
 Language: {store.language}
-
+{negocio}
 {store.store_map}
 </store_profile>
 """

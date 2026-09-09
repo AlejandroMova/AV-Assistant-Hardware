@@ -6,3 +6,5 @@ psycopg[binary]
 psycopg-pool
 pyjwt[crypto]
 httpx
+fpdf2
+openpyxl

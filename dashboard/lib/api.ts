@@ -1,6 +1,8 @@
 import { getAccessToken } from "@auth0/nextjs-auth0";
 
-const API_URL = process.env.API_URL ?? "http://localhost:8000";
+// .replace: un API_URL con "/" al final (footgun clásico en Vercel) haría
+// fetch("https://backend//api/me") y Starlette responde 404 a la doble barra.
+const API_URL = (process.env.API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
 
 // Con Auth0 configurado adjunta el access token; en dev (stub) manda X-Dev-Email
 // y el backend lo acepta por DEV_AUTH_BYPASS.
@@ -13,13 +15,16 @@ async function authHeaders(): Promise<Record<string, string>> {
   return {};
 }
 
-// A dónde cae el usuario tras autenticarse: superadmin -> /superadmin, resto
-// -> /admin. Lo deciden app/page.tsx y app/login/page.tsx; el rol sale de
-// /api/me (la fila `users`), nunca del request. Si /api/me falla, /admin.
+// A dónde cae el usuario tras autenticarse: superadmin -> /superadmin, tenant
+// con la feature `quoting` -> /quotes, resto -> /admin. Lo deciden app/page.tsx
+// y app/login/page.tsx; el rol/plan salen de /api/me (la fila `users`+`tenants`),
+// nunca del request. Si /api/me falla, /admin.
 export async function landingPath(): Promise<string> {
   try {
-    const me = await apiGet<{ role: string }>("/api/me");
-    return me.role === "superadmin" ? "/superadmin" : "/admin";
+    const me = await apiGet<{ role: string; features?: string[] }>("/api/me");
+    if (me.role === "superadmin") return "/superadmin";
+    if (me.features?.includes("quoting")) return "/quotes";
+    return "/admin";
   } catch {
     return "/admin";
   }
@@ -70,6 +75,24 @@ export async function apiGetText(
   const cd = res.headers.get("content-disposition") ?? "";
   const filename = /filename="([^"]+)"/.exec(cd)?.[1] ?? null;
   return { text: await res.text(), filename };
+}
+
+// Q3 — descarga binaria (PDF/XLSX de una cotización). Devuelve base64 porque un
+// Server Action solo puede regresarle al client component datos serializables;
+// el cliente arma el Blob y dispara la descarga, mismo patrón que
+// app/admin/analitica/view.tsx con el CSV.
+export async function apiGetBytes(
+  path: string,
+): Promise<{ base64: string; filename: string | null; contentType: string | null }> {
+  const res = await fetch(`${API_URL}${path}`, {
+    headers: await authHeaders(),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`${path} -> ${res.status} ${await res.text()}`);
+  const cd = res.headers.get("content-disposition") ?? "";
+  const filename = /filename="([^"]+)"/.exec(cd)?.[1] ?? null;
+  const buf = Buffer.from(await res.arrayBuffer());
+  return { base64: buf.toString("base64"), filename, contentType: res.headers.get("content-type") };
 }
 
 // Sube un archivo crudo (sin multipart). NO lanza en 4xx: el 400/413 trae el detalle

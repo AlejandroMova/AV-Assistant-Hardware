@@ -16,7 +16,22 @@ import { commitCatalog, previewCatalog, type UploadResult } from "./actions";
 
 const SAMPLE_COLS = ["sku", "name", "category", "brand", "price", "stock"] as const;
 
-export function UploadForm({ storeId }: { storeId: string }) {
+// Los textos de esta capa (botón, dropzone, preview) tienen prop de idioma —
+// los WARNINGS/ERRORS que vienen del backend (agent.parse_catalog,
+// catalog_routes._normalize) siguen en español pase lo que pase: son texto de
+// dominio generado por el servidor, no de esta pantalla, y traducirlos es un
+// cambio al cerebro (CLAUDE.md) fuera del alcance de este componente.
+const LABELS = {
+  es: { drop: "Arrastra un CSV aquí o haz clic para elegirlo", processing: "Procesando…",
+        untouched: "El catálogo anterior no se tocó.", preview: (n?: number) => `Vista previa (${n} productos en total):`,
+        confirm: "Confirmar y reemplazar catálogo", loaded: (n?: number) => `${n} productos cargados.` },
+  en: { drop: "Drag a CSV here or click to choose one", processing: "Processing…",
+        untouched: "The previous catalog was not touched.", preview: (n?: number) => `Preview (${n} products total):`,
+        confirm: "Confirm and replace catalog", loaded: (n?: number) => `${n} products loaded.` },
+};
+
+export function UploadForm({ storeId, lang = "es" }: { storeId: string; lang?: "es" | "en" }) {
+  const t = LABELS[lang];
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<UploadResult | null>(null);
   const [done, setDone] = useState("");
@@ -45,7 +60,7 @@ export function UploadForm({ storeId }: { storeId: string }) {
     const r = await commitCatalog(storeId, fd(file));
     setResult(r);
     if (r.status < 400) {
-      setDone(`${r.item_count} productos cargados.`);
+      setDone(t.loaded(r.item_count));
       setFile(null);
       if (inputRef.current) inputRef.current.value = "";
     }
@@ -76,11 +91,11 @@ export function UploadForm({ storeId }: { storeId: string }) {
         />
         <UploadCloud className="h-5 w-5 text-primary" />
         <span className="text-sm">
-          {file ? <b>{file.name}</b> : "Arrastra un CSV aquí o haz clic para elegirlo"}
+          {file ? <b>{file.name}</b> : t.drop}
         </span>
       </div>
 
-      {busy && <p className="mt-2 text-sm text-muted-foreground">Procesando…</p>}
+      {busy && <p className="mt-2 text-sm text-muted-foreground">{t.processing}</p>}
       {done && <p className="mt-2 text-sm font-medium text-success-500">{done}</p>}
 
       {errors.length > 0 && (
@@ -88,7 +103,7 @@ export function UploadForm({ storeId }: { storeId: string }) {
           {errors.map((e) => (
             <li key={e}>{e}</li>
           ))}
-          <li className="list-none text-muted-foreground">El catálogo anterior no se tocó.</li>
+          <li className="list-none text-muted-foreground">{t.untouched}</li>
         </ul>
       )}
 
@@ -102,9 +117,7 @@ export function UploadForm({ storeId }: { storeId: string }) {
 
       {sample.length > 0 && (
         <>
-          <p className="mt-3 text-sm text-muted-foreground">
-            Vista previa ({result?.item_count} productos en total):
-          </p>
+          <p className="mt-3 text-sm text-muted-foreground">{t.preview(result?.item_count)}</p>
           <div className="mt-1 overflow-x-auto rounded-lg border">
             <Table>
               <TableHeader>
@@ -132,7 +145,7 @@ export function UploadForm({ storeId }: { storeId: string }) {
 
       {file && result?.dry_run && errors.length === 0 && (
         <Button onClick={() => void confirm()} disabled={busy} className="mt-3">
-          Confirmar y reemplazar catálogo
+          {t.confirm}
         </Button>
       )}
     </div>

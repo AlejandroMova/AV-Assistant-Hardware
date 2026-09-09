@@ -28,7 +28,7 @@ import agent  # noqa: E402 — el cerebro (M2 lo separó de server.py)
 import server  # noqa: E402
 
 
-def _fake_store(catalog=None):
+def _fake_store(catalog=None, description=""):
     """Un agent.Store para los tests del loop. Por default usa el catálogo real de
     catalog.csv para que search_catalog devuelva SKUs de verdad (PT-2001, etc.)."""
     catalog = agent.load_catalog("catalog.csv") if catalog is None else catalog
@@ -36,6 +36,7 @@ def _fake_store(catalog=None):
         id="store-test", name="Ferretería Test", location="X",
         language="Spanish (México)", store_map="Pasillo 1: Pintura",
         catalog=catalog, catalog_by_sku={r["sku"]: r for r in catalog}, brand={},
+        description=description,
     )
 
 
@@ -434,6 +435,78 @@ def test_parse_catalog_reporta_warnings():
     assert len(agent.load_catalog("catalog.csv")) == 8  # el CSV real, intacto
 
 
+def test_store_description():
+    """Q0b — la descripción del negocio entra al <store_profile>, y el espejo con
+    el notebook no se rompió.
+
+    El segundo assert es el que importa: CLAUDE.md pone "la forma de
+    <store_profile>" en la lista de lo que vive en agent.py Y en main.ipynb, y
+    hasta ahora nada verificaba ese espejo — se rompía en silencio."""
+    con = agent.build_system_store(_fake_store(description="Distribuidor industrial."))
+    assert "<business>" in con and "Distribuidor industrial." in con
+
+    # Sin descripción no se emite la etiqueta: una <business></business> vacía
+    # paga tokens e invita al modelo a rellenar el hueco.
+    sin = agent.build_system_store(_fake_store())
+    assert "<business>" not in sin, sin
+
+    # Espejo: el notebook tiene el mismo bloque y su propia store_description.
+    assert "store_description" in NB, "main.ipynb no espejó store_description"
+    assert "<business>" in NB["SYSTEM_STORE"], "main.ipynb no espejó el bloque <business>"
+
+
+def test_quoting_no_toca_al_asistente():
+    """Q1 — el producto de cotizaciones no comparte prompt ni tools con el asistente.
+
+    No toca test_orden_de_tools: ese asserta sobre NB["TOOLS"], la lista del
+    NOTEBOOK, y quoting_agent.TOOLS es otra lista en un módulo que el notebook no
+    ve. Nada de quoting puede moverlo."""
+    import quoting_agent
+
+    assert agent.show_product_card_schema not in quoting_agent.TOOLS
+    assert quoting_agent.SYSTEM_QUOTING != agent.SYSTEM_GENERIC
+    assert agent.TOOLS[-1] is agent.search_catalog_schema      # agent.py intacto
+    assert quoting_agent.TOOLS[-1] is quoting_agent.submit_quote_schema
+
+    # El `type` del server tool va atado al modelo: el asistente corre en Haiku 4.5
+    # (web_search_20250305) y quoting en Opus 5 (web_search_20260209). Reusar el
+    # schema del asistente emparejaría una versión vieja con el modelo nuevo.
+    assert quoting_agent.web_search_schema["type"] != agent.web_search_schema["type"]
+    assert quoting_agent.MODEL != agent.model
+
+
+def test_quoting_line_toma_precio_del_catalogo():
+    """El modelo manda sku+qty; el precio sale del catálogo aunque mande otro.
+    Mismo bug que motivó show_product_card (CLAUDE.md), pero aquí la cifra mal
+    copiada acaba en un documento que un cliente firma."""
+    import quoting_agent
+
+    st = _fake_store()
+    pintura = st.catalog[0]
+    linea = quoting_agent.build_lines(st, [{
+        "kind": "catalog", "sku": pintura["sku"], "qty": 3,
+        "unit_price": 9999.99, "description": "Lo que el modelo quiso poner",
+    }])[0]
+    assert linea["unit_price"] == pintura["price"], linea
+    assert linea["description"] == pintura["name"], linea
+
+    # Un sku inventado no llega a la cotización: revienta y vuelve como is_error.
+    try:
+        quoting_agent.build_lines(st, [{"kind": "catalog", "sku": "NO-EXISTE", "qty": 1}])
+        raise AssertionError("build_lines aceptó un sku que no está en el catálogo")
+    except ValueError:
+        pass
+
+
+def test_quoting_totales():
+    """La aritmética del documento. Decimal, no float: 3 x 0.335 tiene que dar
+    1.01, no 1.00."""
+    import quotes
+
+    t = quotes.compute_totals([{"qty": 3, "unit_price": 0.335}], tax_rate=8.25)
+    assert t["subtotal"] == 1.01 and t["tax"] == 0.08 and t["total"] == 1.09, t
+
+
 if __name__ == "__main__":
     test_catalogo()
     test_search_catalog()
@@ -450,4 +523,8 @@ if __name__ == "__main__":
     test_dos_stores_responden_de_su_propio_catalogo()
     test_eventos_se_registran()
     test_parse_catalog_reporta_warnings()
+    test_store_description()
+    test_quoting_no_toca_al_asistente()
+    test_quoting_line_toma_precio_del_catalogo()
+    test_quoting_totales()
     print("todo OK")

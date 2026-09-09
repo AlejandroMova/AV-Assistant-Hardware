@@ -41,6 +41,9 @@ class StoreIn(BaseModel):
     location: str | None = None
     language: str = "Spanish (México)"
     store_map: str | None = None
+    # Q0b — qué es el negocio, en prosa. La leen los DOS agentes; el superadmin la
+    # siembra en el onboarding y el admin la edita después (PUT /api/stores/{sid}/profile).
+    description: str | None = Field(None, max_length=2000)
 
 
 class UserIn(BaseModel):
@@ -63,6 +66,15 @@ class StatusIn(BaseModel):
     status: str  # M9: activo | suspendido
 
 
+class CreditsIn(BaseModel):
+    """Créditos de cotización. Semántica de SET, no de delta: la pantalla muestra un
+    número y un botón Guardar, no un "+5". monthly_credits=None APAGA la mesada —
+    ese es el requisito de cuenta demo (X créditos que nunca se recargan), y por eso
+    es un campo nullable y no un booleano aparte."""
+    credits: int = Field(ge=0, le=100_000)
+    monthly_credits: int | None = Field(None, ge=1, le=100_000)
+
+
 STATUSES = {"activo", "suspendido"}
 
 
@@ -72,7 +84,7 @@ async def list_tenants():
     # segundo roundtrip por tenant.
     return await db.query(
         "SELECT t.id, t.name, t.slug, t.plan, t.status, t.last_payment_at, t.next_due_at,"
-        " t.created_at,"
+        " t.created_at, t.credits, t.monthly_credits,"
         " (SELECT count(*) FROM stores s WHERE s.tenant_id = t.id) AS store_count"
         " FROM tenants t ORDER BY t.created_at DESC"
     )
@@ -111,7 +123,7 @@ async def list_stores(tid: str):
     # /superadmin/{tid} sin reimplementar catalog_routes.
     return await db.query(
         "SELECT s.id, s.name, s.location, s.language, s.qr_token, s.store_map,"
-        " s.catalog_source, s.catalog_updated_at, s.created_at,"
+        " s.description, s.catalog_source, s.catalog_updated_at, s.created_at,"
         " (SELECT count(*) FROM catalog_items c WHERE c.store_id = s.id) AS item_count"
         " FROM stores s WHERE s.tenant_id = %s ORDER BY s.created_at",
         (tid,),
@@ -138,9 +150,10 @@ async def create_store(tid: str, body: StoreIn):
     # con 40 bits de entropía; si chocara, el INSERT tira IntegrityError -> 500 y
     # el operador reintenta. No vale la pena un retry loop.
     return await db.query_one(
-        "INSERT INTO stores (tenant_id, name, location, language, store_map, qr_token)"
-        " VALUES (%s, %s, %s, %s, %s, %s) RETURNING *",
-        (tid, body.name, body.location, body.language, body.store_map, _qr_token()),
+        "INSERT INTO stores (tenant_id, name, location, language, store_map,"
+        " description, qr_token) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING *",
+        (tid, body.name, body.location, body.language, body.store_map,
+         body.description, _qr_token()),
     )
 
 
@@ -235,6 +248,25 @@ async def update_payment(tid: str, body: PaymentIn):
     return row
 
 
+@router.put("/tenants/{tid}/credits")
+async def update_credits(tid: str, body: CreditsIn):
+    """Saldo de créditos de cotización + mesada mensual. Solo superadmin (todo el
+    router cuelga de require_superadmin) — el admin únicamente lo VE, en /api/me y
+    en el contador del sidebar.
+
+    monthly_credits llega como null para apagar la mesada: cuenta demo con X
+    créditos fijos. No hay un flag aparte porque "sin mesada" y "mesada de N" son
+    el mismo campo con y sin valor."""
+    row = await db.query_one(
+        "UPDATE tenants SET credits = %s, monthly_credits = %s WHERE id = %s"
+        " RETURNING id, name, credits, monthly_credits, credits_refilled_on",
+        (body.credits, body.monthly_credits, tid),
+    )
+    if row is None:
+        raise HTTPException(404, "tenant no encontrado")
+    return row
+
+
 @router.put("/tenants/{tid}/status")
 async def update_status(tid: str, body: StatusIn):
     # M9: suspender/reactivar. db.load_store_by_token (M2) ya distingue "tienda
@@ -267,8 +299,28 @@ if __name__ == "__main__":
             pass
 
     # M6: PLANS sale de plans.py, no de un set duplicado a mano.
-    assert PLANS == {"esencial", "pro", "escala"}
+    assert PLANS == {"esencial", "pro", "escala", "quoting"}
     PlanIn(plan="pro")
+    PlanIn(plan="quoting")
+
+    # Créditos: el rango se enforcea en el schema, y monthly_credits=None (apagar
+    # la mesada) es un valor VÁLIDO, no un error de validación.
+    assert CreditsIn(credits=0, monthly_credits=None).monthly_credits is None
+    assert CreditsIn(credits=50).monthly_credits is None, "el default debe ser sin mesada"
+    for malo in ({"credits": -1}, {"credits": 5, "monthly_credits": 0}):
+        try:
+            CreditsIn(**malo)
+            raise SystemExit(f"CreditsIn aceptó algo inválido: {malo}")
+        except pydantic.ValidationError:
+            pass
+
+    # Q0b: la descripción es opcional y tiene tope — es texto libre que va al prompt.
+    assert StoreIn(name="x").description is None
+    try:
+        StoreIn(name="x", description="z" * 2001)
+        raise SystemExit("StoreIn aceptó una descripción sin tope")
+    except pydantic.ValidationError:
+        pass
 
     # M9: fechas de pago y status.
     assert STATUSES == {"activo", "suspendido"}

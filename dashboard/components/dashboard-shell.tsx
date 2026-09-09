@@ -22,6 +22,7 @@ export function DashboardShell({
   items,
   userEmail,
   userRole,
+  footerSlot,
   children,
 }: {
   role: "admin" | "superadmin";
@@ -29,6 +30,10 @@ export function DashboardShell({
   items: NavItem[];
   userEmail: string;
   userRole: string;
+  // Contenido opcional entre el nav y el footer de cuenta — hoy solo lo usa
+  // /quotes para el contador de créditos. /admin y /superadmin no lo pasan:
+  // cero cambio visual para ellos.
+  footerSlot?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -46,6 +51,8 @@ export function DashboardShell({
           </div>
           <SidebarNav items={items} />
         </nav>
+
+        {footerSlot}
 
         {/* User footer */}
         <div className="flex shrink-0 items-center gap-3 border-t border-border px-3 py-3">

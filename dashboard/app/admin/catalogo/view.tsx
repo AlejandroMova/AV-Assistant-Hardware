@@ -19,17 +19,30 @@ export type CatalogStore = {
   item_count: number;
 };
 
-function hace(iso: string | null): string {
-  if (!iso) return "nunca";
+const LABELS = {
+  es: { nunca: "nunca", hoy: "hoy", hace1: "hace 1 día", haceN: (n: number) => `hace ${n} días`,
+        noStores: "No hay tiendas asignadas.", origen: "Origen: sincronización por API — ",
+        noConfig: "no configurado", items: (n: number) => `${n} productos`, subido: "subido por CSV" },
+  en: { nunca: "never", hoy: "today", hace1: "1 day ago", haceN: (n: number) => `${n} days ago`,
+        noStores: "No stores assigned.", origen: "Source: API sync — ",
+        noConfig: "not configured", items: (n: number) => `${n} products`, subido: "uploaded via CSV" },
+};
+
+function hace(iso: string | null, t: typeof LABELS.es): string {
+  if (!iso) return t.nunca;
   const dias = Math.floor((Date.now() - Date.parse(iso)) / 86_400_000);
-  if (dias <= 0) return "hoy";
-  if (dias === 1) return "hace 1 día";
-  return `hace ${dias} días`;
+  if (dias <= 0) return t.hoy;
+  if (dias === 1) return t.hace1;
+  return t.haceN(dias);
 }
 
-export function CatalogoView({ stores }: { stores: CatalogStore[] }) {
+// lang: CatalogoView es compartida por el producto del asistente (español,
+// /admin/catalogo, /superadmin/[tid]/catalogo) y el de quoting (inglés, mercado
+// US, /quotes/catalog) — un prop de idioma es más chico que dos componentes.
+export function CatalogoView({ stores, lang = "es" }: { stores: CatalogStore[]; lang?: "es" | "en" }) {
+  const t = LABELS[lang];
   if (stores.length === 0) {
-    return <p className="text-sm text-muted-foreground">No hay tiendas asignadas.</p>;
+    return <p className="text-sm text-muted-foreground">{t.noStores}</p>;
   }
 
   return (
@@ -46,14 +59,14 @@ export function CatalogoView({ stores }: { stores: CatalogStore[] }) {
           <CardContent>
             {s.catalog_source === "api" ? (
               <p className="text-sm">
-                Origen: sincronización por API — <b>no configurado</b>.
+                {t.origen}<b>{t.noConfig}</b>.
               </p>
             ) : (
               <p className="text-sm">
-                {s.item_count} productos · subido por CSV {hace(s.catalog_updated_at)}
+                {t.items(s.item_count)} · {t.subido} {hace(s.catalog_updated_at, t)}
               </p>
             )}
-            <UploadForm storeId={s.id} />
+            <UploadForm storeId={s.id} lang={lang} />
           </CardContent>
         </Card>
       ))}

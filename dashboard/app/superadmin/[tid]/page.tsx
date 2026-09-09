@@ -15,7 +15,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { createStore, createUser, updatePlan, updatePayment, updateStatus } from "../actions";
+import { createStore, createUser, updatePlan, updatePayment, updateStatus, updateCredits } from "../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +28,8 @@ type Tenant = {
   status: string;
   last_payment_at: string | null; // M9
   next_due_at: string | null; // M9
+  credits: number; // Q2
+  monthly_credits: number | null; // Q2
   users: User[];
 };
 type Store = {
@@ -75,6 +77,7 @@ export default async function TenantDetail({ params }: { params: { tid: string }
   const changePlan = updatePlan.bind(null, tid);
   const changePayment = updatePayment.bind(null, tid); // M9
   const changeStatus = updateStatus.bind(null, tid); // M9
+  const changeCredits = updateCredits.bind(null, tid); // Q2
 
   const suspended = tenant.status === "suspendido";
   const today = new Date().toISOString().slice(0, 10);
@@ -108,6 +111,7 @@ export default async function TenantDetail({ params }: { params: { tid: string }
                 <option value="esencial">esencial</option>
                 <option value="pro">pro</option>
                 <option value="escala">escala</option>
+                <option value="quoting">quoting</option>
               </select>
               <Button type="submit" size="sm">Guardar plan</Button>
             </form>
@@ -130,6 +134,37 @@ export default async function TenantDetail({ params }: { params: { tid: string }
           </CardContent>
         </Card>
       </div>
+
+      {/* Q2 — créditos de cotización, solo para tenants del plan quoting. Set-
+          semantics: el form manda el saldo completo, no un delta. monthly_credits
+          vacío -> null -> apaga la mesada (cuenta demo). */}
+      {tenant.plan === "quoting" && (
+        <Card className="mb-6">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-sm text-muted-foreground">Quote credits</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <form action={changeCredits} className="flex flex-wrap items-end gap-4">
+              <label className="flex flex-col gap-1 text-sm">
+                Balance
+                <input
+                  type="number" name="credits" min={0} max={100000} defaultValue={tenant.credits}
+                  className={dateClass}
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-sm">
+                Monthly refill (blank = off, for demo accounts)
+                <input
+                  type="number" name="monthly_credits" min={1} max={100000}
+                  defaultValue={tenant.monthly_credits ?? ""}
+                  className={dateClass}
+                />
+              </label>
+              <Button type="submit" size="sm">Save credits</Button>
+            </form>
+          </CardContent>
+        </Card>
+      )}
 
       {/* M9: registro manual de pagos (sin Stripe) */}
       <Card className="mb-6">
