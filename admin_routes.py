@@ -82,12 +82,17 @@ STATUSES = {"activo", "suspendido"}
 async def list_tenants():
     # M9: + store_count — la tabla de /superadmin necesita "# tiendas" sin un
     # segundo roundtrip por tenant.
-    return await db.query(
+    rows = await db.query(
         "SELECT t.id, t.name, t.slug, t.plan, t.status, t.last_payment_at, t.next_due_at,"
         " t.created_at, t.credits, t.monthly_credits,"
         " (SELECT count(*) FROM stores s WHERE s.tenant_id = t.id) AS store_count"
         " FROM tenants t ORDER BY t.created_at DESC"
     )
+    # Q2: features por producto — la tarjeta decide qué mostrar (subdominio, %
+    # de uso vs créditos) por FEATURE, no por nombre de plan.
+    for r in rows:
+        r["features"] = plans.features_for(r["plan"])
+    return rows
 
 
 @router.post("/tenants", status_code=201)
@@ -114,6 +119,11 @@ async def get_tenant(tid: str):
         " WHERE tenant_id = %s ORDER BY created_at",
         (tid,),
     )
+    # Q2: el detalle de superadmin gatea secciones enteras (QR, mapa de pasillos,
+    # links de Analítica/QRs) por PRODUCTO, no por nombre de plan — mismo criterio
+    # que /api/me. Sin esto, /superadmin/[tid] no tiene forma de saber si el tenant
+    # trae el asistente o quoting.
+    tenant["features"] = plans.features_for(tenant["plan"])
     return tenant
 
 
@@ -162,12 +172,17 @@ async def all_stores():
     # Lista plana de todas las sucursales + slug y colores de marca del tenant.
     # La usa /superadmin/qr: el QR y los assets son función pura de estos campos,
     # no hay endpoint que "genere" ni guarde nada (M4).
-    return await db.query(
-        "SELECT s.id, s.name, s.qr_token, t.name AS tenant_name, t.slug AS tenant_slug,"
+    rows = await db.query(
+        "SELECT s.id, s.name, s.qr_token, t.name AS tenant_name, t.slug AS tenant_slug, t.plan,"
         "       t.brand_logo_url, t.brand_accent, t.brand_navbar_bg"
         "  FROM stores s JOIN tenants t ON t.id = s.tenant_id"
         " ORDER BY t.name, s.created_at"
     )
+    # Un tenant de quoting no compró el asistente: su qr_token existe (se genera
+    # al crear cualquier tienda, ver create_store) pero /chat lo rechaza
+    # (db.load_store_by_token). Imprimir un cartel que apunta a un 403 es peor
+    # que no listarlo — se filtra aquí en vez de en el frontend.
+    return [r for r in rows if plans.has(r["plan"], "assistant")]
 
 
 @router.post("/stores/{sid}/rotate-token")

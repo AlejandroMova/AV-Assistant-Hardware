@@ -30,6 +30,7 @@ type Tenant = {
   next_due_at: string | null; // M9
   credits: number; // Q2
   monthly_credits: number | null; // Q2
+  features: string[]; // Q2 — qué producto trae, para no gatear por nombre de plan
   users: User[];
 };
 type Store = {
@@ -82,6 +83,10 @@ export default async function TenantDetail({ params }: { params: { tid: string }
   const suspended = tenant.status === "suspendido";
   const today = new Date().toISOString().slice(0, 10);
   const overdue = Boolean(tenant.next_due_at && tenant.next_due_at < today);
+  // El QR, el mapa de pasillos y sus pantallas de análisis/carteles son del
+  // ASISTENTE (entra por QR/subdominio) — un tenant de quoting no tiene esa
+  // puerta y mostrárselos es UI de un producto que no compró.
+  const hasAssistant = tenant.features.includes("assistant");
 
   return (
     <div className="mx-auto max-w-4xl px-6 py-8 sm:px-8">
@@ -90,7 +95,7 @@ export default async function TenantDetail({ params }: { params: { tid: string }
       </Link>
       <h1 className="text-2xl font-semibold tracking-tight text-foreground">{tenant.name}</h1>
       <p className="mb-6 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-        {tenant.slug}.altavision.ai · plan {tenant.plan} ·{" "}
+        {hasAssistant && `${tenant.slug}.altavision.ai · `}plan {tenant.plan} ·{" "}
         {suspended ? (
           <Badge variant="destructive">Suspendido</Badge>
         ) : (
@@ -196,7 +201,9 @@ export default async function TenantDetail({ params }: { params: { tid: string }
               <TableHead>Nombre</TableHead>
               <TableHead>Ubicación</TableHead>
               <TableHead>Idioma</TableHead>
-              <TableHead>QR token</TableHead>
+              {/* El QR token solo existe para que el asistente resuelva la
+                  tienda por link/cartel — un tenant de quoting nunca lo usa. */}
+              {hasAssistant && <TableHead>QR token</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -205,12 +212,12 @@ export default async function TenantDetail({ params }: { params: { tid: string }
                 <TableCell>{s.name}</TableCell>
                 <TableCell>{s.location ?? "—"}</TableCell>
                 <TableCell>{s.language}</TableCell>
-                <TableCell className="font-mono text-xs">{s.qr_token}</TableCell>
+                {hasAssistant && <TableCell className="font-mono text-xs">{s.qr_token}</TableCell>}
               </TableRow>
             ))}
             {stores.length === 0 && (
               <TableRow>
-                <TableCell colSpan={4} className="text-muted-foreground">
+                <TableCell colSpan={hasAssistant ? 4 : 3} className="text-muted-foreground">
                   Sin tiendas.
                 </TableCell>
               </TableRow>
@@ -223,18 +230,25 @@ export default async function TenantDetail({ params }: { params: { tid: string }
           tenía Analítica desde M9 original, ahora igual para Catálogo y Marca.
           Edición real ahí, no un resumen recortado en esta página. */}
       <p className="mb-6 flex flex-wrap gap-4 text-sm">
+        {/* Catálogo y Marca sirven a los DOS productos (el catálogo alimenta a
+            quoting igual que al asistente; Marca ahora incluye el store profile
+            de Q0b). QRs y Analítica son solo del asistente. */}
         <Link href={`/superadmin/${tid}/catalogo`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
           <Package className="h-3.5 w-3.5" /> Catálogo →
         </Link>
         <Link href={`/superadmin/${tid}/marca`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
           <Palette className="h-3.5 w-3.5" /> Marca →
         </Link>
-        <Link href={`/superadmin/qr?tenant=${tenant.slug}`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
-          <QrCode className="h-3.5 w-3.5" /> QRs de esta cadena →
-        </Link>
-        <Link href={`/superadmin/${tid}/analitica`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
-          <BarChart3 className="h-3.5 w-3.5" /> Analítica →
-        </Link>
+        {hasAssistant && (
+          <>
+            <Link href={`/superadmin/qr?tenant=${tenant.slug}`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
+              <QrCode className="h-3.5 w-3.5" /> QRs de esta cadena →
+            </Link>
+            <Link href={`/superadmin/${tid}/analitica`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
+              <BarChart3 className="h-3.5 w-3.5" /> Analítica →
+            </Link>
+          </>
+        )}
       </p>
 
       <Card className="mb-8">
@@ -246,7 +260,9 @@ export default async function TenantDetail({ params }: { params: { tid: string }
             <Input name="name" placeholder="Nombre (Sucursal Centro)" required />
             <Input name="location" placeholder="Ubicación" />
             <Input name="language" placeholder="Idioma" defaultValue="Spanish (México)" />
-            <Textarea name="store_map" placeholder="Mapa de pasillos" rows={6} />
+            {/* El mapa de pasillos solo lo usa el asistente en tienda — para
+                quoting no significa nada (ver agent.build_system_store). */}
+            {hasAssistant && <Textarea name="store_map" placeholder="Mapa de pasillos" rows={6} />}
             <Button type="submit" className="justify-self-start">Crear tienda</Button>
           </form>
         </CardContent>

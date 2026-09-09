@@ -23,6 +23,7 @@ type Tenant = {
   next_due_at: string | null;
   store_count: number; // M9
   credits: number; // Q2 (solo aplica a plan quoting)
+  features: string[]; // Q2 — qué producto trae, para no gatear por nombre de plan
   created_at: string;
 };
 
@@ -51,7 +52,12 @@ function TenantCard({ tenant, pct, overdue }: { tenant: Tenant; pct: number; ove
           <Link href={`/superadmin/${tenant.id}`} className="truncate text-sm font-semibold text-foreground hover:underline">
             {tenant.name}
           </Link>
-          <p className="truncate text-xs text-muted-foreground">{tenant.slug}.altavision.ai</p>
+          {/* El subdominio <slug>.altavision.ai es la entrada del asistente QR
+              (chat.html) — un tenant de quoting no tiene esa puerta, así que
+              mostrarlo ahí implicaría un link que no existe. */}
+          {tenant.features.includes("assistant") && (
+            <p className="truncate text-xs text-muted-foreground">{tenant.slug}.altavision.ai</p>
+          )}
         </div>
         <span
           className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${PLAN_BADGE[tenant.plan] ?? "bg-muted text-muted-foreground"}`}

@@ -16,6 +16,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
+import plans
 from agent import CANONICAL_FIELDS, Store
 
 log = logging.getLogger("altavision.db")
@@ -75,7 +76,13 @@ async def load_store_by_token(qr_token):
     )
     store, suspended = None, False
     if row is not None:
-        if row["status"] != "activo":
+        # Un tenant sin la feature `assistant` (p.ej. plan `quoting`) no compró
+        # este producto — su qr_token existe (se genera al crear cualquier
+        # tienda) pero /chat no debe servirlo igual que a un tenant suspendido.
+        # Mismo 403 "Servicio no disponible": para el cliente que escaneó el QR
+        # es la misma experiencia, y no crea un tercer estado que cada llamador
+        # tendría que aprender a distinguir.
+        if row["status"] != "activo" or not plans.has(row["plan"], "assistant"):
             suspended = True
         else:
             store = await _build_store(row)
@@ -87,7 +94,7 @@ async def load_store_by_token(qr_token):
 # Columnas que el cerebro necesita de una tienda. Una sola constante porque las
 # consumen dos caminos distintos: el chat entra por qr_token, quoting por store_id.
 _STORE_COLS = (
-    "s.id, s.name, s.location, s.language, s.store_map, s.description, t.status,"
+    "s.id, s.name, s.location, s.language, s.store_map, s.description, t.status, t.plan,"
     " t.brand_logo_url, t.brand_accent, t.brand_navbar_bg, t.brand_navbar_text"
 )
 
@@ -345,8 +352,7 @@ if __name__ == "__main__":
         """Un solo crédito y dos cotizaciones a la vez: exactamente una cobra.
         Es LA prueba que justifica que el `credits > 0` viva dentro del UPDATE —
         con un SELECT previo, las dos pasarían y el saldo quedaría en -1."""
-        await pool.open()
-        try:
+        if True:
             t = await query_one(
                 "INSERT INTO tenants (name, slug, plan, credits) VALUES"
                 " ('selfcheck', 'selfcheck-db-py', 'quoting', 1) RETURNING id"
@@ -388,8 +394,38 @@ if __name__ == "__main__":
                 assert saldo == 10, f"la mesada no es idempotente: {saldo}"
             finally:
                 await execute("DELETE FROM tenants WHERE id = %s", (tid,))  # CASCADE
+
+    async def _check_chat_bloqueado_para_quoting():
+        """Un tenant de plan `quoting` no compró el asistente: su qr_token existe
+        (se genera al crear cualquier tienda) pero load_store_by_token debe
+        devolver suspended=True igual que un tenant realmente suspendido — es la
+        línea que evita que ese tenant reciba el otro producto gratis."""
+        if True:
+            t = await query_one(
+                "INSERT INTO tenants (name, slug, plan) VALUES"
+                " ('selfcheck2', 'selfcheck-db-py-2', 'quoting') RETURNING id"
+            )
+            tid = t["id"]
+            try:
+                s = await query_one(
+                    "INSERT INTO stores (tenant_id, name, language, qr_token)"
+                    " VALUES (%s, 'x', 'English (US)', 'selfcheck2tok') RETURNING id",
+                    (tid,),
+                )
+                store, suspended = await load_store_by_token("selfcheck2tok")
+                assert store is None and suspended, (store, suspended)
+            finally:
+                await execute("DELETE FROM tenants WHERE id = %s", (tid,))  # CASCADE
+
+    async def _run_checks():
+        # Un solo pool para las dos pruebas: AsyncConnectionPool no se reabre una
+        # vez cerrado, así que abrir/cerrar por función revienta la segunda.
+        await pool.open()
+        try:
+            await _check_creditos()
+            await _check_chat_bloqueado_para_quoting()
         finally:
             await pool.close()
 
-    asyncio.run(_check_creditos())
+    asyncio.run(_run_checks())
     print("migración + créditos OK —", sorted(tablas))
