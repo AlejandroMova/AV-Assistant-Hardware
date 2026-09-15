@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { apiPost, apiPut } from "@/lib/api";
+import { apiPost, apiPut, apiUpload } from "@/lib/api";
 
 // ponytail: si el POST falla (slug duplicado, etc.) la acción lanza y Next pinta
 // su error boundary. Para una herramienta interna de un solo operador alcanza;
@@ -29,6 +29,34 @@ export async function createStore(tid: string, formData: FormData) {
 export async function rotateToken(sid: string) {
   await apiPost(`/api/admin/stores/${sid}/rotate-token`, {});
   revalidatePath("/superadmin/qr");
+}
+
+// Cartel/QR final por tienda: lo compone Claude Design a partir de lo que baja
+// /superadmin/qr, y el superadmin lo sube aquí. El admin de esa tienda solo lo ve
+// y lo descarga (/admin/impresos) — nunca sube, por eso no hay acción gemela ahí.
+export type AssetResult = { status: number; url?: string; error?: string };
+
+export async function uploadAsset(
+  storeId: string,
+  kind: "qr" | "poster",
+  fd: FormData,
+): Promise<AssetResult> {
+  const file = fd.get("file");
+  if (!(file instanceof File) || file.size === 0) {
+    return { status: 400, error: "selecciona un archivo" };
+  }
+  const { status, data } = await apiUpload<Record<string, unknown>>(
+    `/api/stores/${storeId}/assets/${kind}`,
+    await file.arrayBuffer(),
+    file.type,
+  );
+  if (status >= 400) {
+    return { status, error: String((data as { detail?: unknown })?.detail ?? status) };
+  }
+  revalidatePath("/superadmin/qr");
+  revalidatePath("/admin/impresos");
+  const key = kind === "qr" ? "qr_asset_url" : "poster_asset_url";
+  return { status, url: (data as Record<string, string>)[key] };
 }
 
 export async function createUser(tid: string, formData: FormData) {

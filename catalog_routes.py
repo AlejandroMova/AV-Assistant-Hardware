@@ -99,9 +99,13 @@ async def list_stores(user: dict = Depends(auth.current_user)):
         where, params = " WHERE s.tenant_id = %s", (user["tenant_id"],)
     # description/store_map: los usan las pantallas de perfil de tienda (Q0b) —
     # /admin/marca, /quotes/settings y /quotes/catalog reusan este mismo endpoint.
+    # qr_asset_url/poster_asset_url/assets_updated_at: los sube el superadmin
+    # (assets_routes) y los lee /admin/impresos — viajan gratis aquí igual que
+    # el resto de columnas de tienda, sin un GET aparte.
     return await db.query(
         "SELECT s.id, s.name, s.location, s.description, s.store_map, t.name AS tenant,"
         "       s.catalog_source, s.catalog_updated_at,"
+        "       s.qr_asset_url, s.poster_asset_url, s.assets_updated_at,"
         "       (SELECT count(*) FROM catalog_items c WHERE c.store_id = s.id) AS item_count"
         "  FROM stores s JOIN tenants t ON t.id = s.tenant_id" + where +
         " ORDER BY t.name, s.created_at",

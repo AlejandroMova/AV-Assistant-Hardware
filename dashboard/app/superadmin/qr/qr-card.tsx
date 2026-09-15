@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { Check, Copy, Download, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { rotateToken } from "../actions";
+import { rotateToken, uploadAsset } from "../actions";
 
 // El footgun de M4 es imprimir carteles apuntando a localhost o a una preview.
 // El QR solo se puede descargar si el dominio base es el de producción; en
@@ -24,6 +24,8 @@ export type QrStore = {
   brand_logo_url: string | null;
   brand_accent: string | null;
   brand_navbar_bg: string | null;
+  qr_asset_url: string | null;
+  poster_asset_url: string | null;
 };
 
 // H: el cartel se ensucia y se raya en una ferretería. margin 2: sin quiet zone no escanea.
@@ -41,11 +43,72 @@ function download(name: string, href: string) {
   a.click();
 }
 
+// El cierre manual de M4: el cartel (y el QR ya compuesto) que Claude Design
+// entrega después de bajar el SVG/logo/colores de esta pantalla. Sube aquí,
+// /admin/impresos solo lo lee.
+function AssetUpload({
+  storeId,
+  kind,
+  label,
+  url,
+  onUploaded,
+}: {
+  storeId: string;
+  kind: "qr" | "poster";
+  label: string;
+  url: string | null;
+  onUploaded: (url: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  async function pick(f: File | null | undefined) {
+    if (!f) return;
+    setBusy(true);
+    setErr("");
+    const fd = new FormData();
+    fd.set("file", f);
+    const r = await uploadAsset(storeId, kind, fd);
+    if (r.status >= 400) setErr(r.error ?? `error ${r.status}`);
+    else if (r.url) onUploaded(r.url);
+    setBusy(false);
+    if (fileRef.current) fileRef.current.value = "";
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <span className="w-20 shrink-0 text-muted-foreground">{label}:</span>
+      {url ? (
+        <a href={url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+          descargar
+        </a>
+      ) : (
+        <span className="text-muted-foreground">sin subir</span>
+      )}
+      <label className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
+        {busy ? "subiendo…" : url ? "reemplazar" : "subir"}
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/svg+xml,application/pdf"
+          className="hidden"
+          onChange={(e) => void pick(e.target.files?.[0])}
+          disabled={busy}
+        />
+      </label>
+      {err && <span className="text-destructive">{err}</span>}
+    </div>
+  );
+}
+
 export function QrCard({ store }: { store: QrStore }) {
   const url = `https://${store.tenant_slug}.${BASE_DOMAIN || PROD_DOMAIN}/${store.qr_token}`;
   const [svg, setSvg] = useState("");
   const [copied, setCopied] = useState("");
   const [busy, setBusy] = useState(false);
+  const [qrAsset, setQrAsset] = useState(store.qr_asset_url);
+  const [poster, setPoster] = useState(store.poster_asset_url);
 
   useEffect(() => {
     let ok = true;
@@ -154,6 +217,11 @@ export function QrCard({ store }: { store: QrStore }) {
           >
             <RotateCw className="h-3.5 w-3.5" /> {busy ? "Rotando…" : "Rotar token"}
           </Button>
+
+          <div className="mt-3 flex flex-col gap-1.5 border-t pt-3">
+            <AssetUpload storeId={store.id} kind="qr" label="QR final" url={qrAsset} onUploaded={setQrAsset} />
+            <AssetUpload storeId={store.id} kind="poster" label="Cartel" url={poster} onUploaded={setPoster} />
+          </div>
         </div>
       </CardContent>
     </Card>

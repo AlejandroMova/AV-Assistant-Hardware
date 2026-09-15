@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { LayoutDashboard, Package, Palette, BarChart3 } from "lucide-react";
+import { LayoutDashboard, Package, Palette, BarChart3, Printer } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { SupportButton } from "./support-button";
@@ -17,6 +17,7 @@ const NAV = [
   { href: "/admin/catalogo", label: "Catálogo", icon: <Package className={ICON} /> },
   { href: "/admin/marca", label: "Marca", icon: <Palette className={ICON} /> },
   { href: "/admin/analitica", label: "Analítica", icon: <BarChart3 className={ICON} /> },
+  { href: "/admin/impresos", label: "QR y cartel", icon: <Printer className={ICON} /> },
 ];
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {

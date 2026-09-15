@@ -174,7 +174,8 @@ async def all_stores():
     # no hay endpoint que "genere" ni guarde nada (M4).
     rows = await db.query(
         "SELECT s.id, s.name, s.qr_token, t.name AS tenant_name, t.slug AS tenant_slug, t.plan,"
-        "       t.brand_logo_url, t.brand_accent, t.brand_navbar_bg"
+        "       t.brand_logo_url, t.brand_accent, t.brand_navbar_bg,"
+        "       s.qr_asset_url, s.poster_asset_url"
         "  FROM stores s JOIN tenants t ON t.id = s.tenant_id"
         " ORDER BY t.name, s.created_at"
     )

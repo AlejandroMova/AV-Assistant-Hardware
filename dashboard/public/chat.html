@@ -246,7 +246,7 @@
   </div>
 
 <script>
-  const API_URL = "http://localhost:8000"; // apuntar al backend de Railway al deployar
+  const API_URL = location.hostname === "localhost" ? "http://localhost:8000" : "https://api.altavision.ai";
 
   // M2: la sucursal se identifica por el token de su QR. next.config reescribe
   // /<token> -> /chat.html?t=<token>, PERO ese rewrite es interno: el navegador
