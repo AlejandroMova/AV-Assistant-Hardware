@@ -49,7 +49,7 @@ export async function MarcaView({
 
       {profileStores.length > 0 && (
         <div className="mt-8 flex flex-col gap-5">
-          <h2 className="text-lg font-semibold text-foreground">Store profile</h2>
+          <h2 className="text-lg font-semibold text-foreground">Perfil de la tienda</h2>
           {profileStores.map((s) => (
             <StoreProfileForm key={s.id} store={s} paths={[marcaPath]} />
           ))}

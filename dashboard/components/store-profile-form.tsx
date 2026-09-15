@@ -30,7 +30,7 @@ export function StoreProfileForm({
     setMsg("");
     try {
       await action(formData);
-      setMsg("Saved. Changes reach the agent within about a minute (cache).");
+      setMsg("Guardado. Los cambios llegan al agente en aproximadamente un minuto (caché).");
     } catch (e) {
       setMsg(`Error: ${String(e)}`);
     }
@@ -48,7 +48,7 @@ export function StoreProfileForm({
         <form action={onSubmit} className="grid gap-3">
           <div className="grid gap-1.5">
             <Label htmlFor={`desc-${store.id}`} className="font-normal text-muted-foreground">
-              What this business is, and who it sells to
+              A qué se dedica el negocio y a quién le vende
             </Label>
             <Textarea
               id={`desc-${store.id}`}
@@ -56,13 +56,13 @@ export function StoreProfileForm({
               rows={3}
               maxLength={2000}
               defaultValue={store.description ?? ""}
-              placeholder="e.g. Industrial fastener distributor serving contractors in Houston, TX."
+              placeholder="ej. Distribuidor de tornillería industrial para contratistas en Houston, TX."
             />
           </div>
           {showMap && (
             <div className="grid gap-1.5">
               <Label htmlFor={`map-${store.id}`} className="font-normal text-muted-foreground">
-                Aisle map (one section per line)
+                Mapa de pasillos (una sección por línea)
               </Label>
               <Textarea
                 id={`map-${store.id}`}
@@ -70,13 +70,13 @@ export function StoreProfileForm({
                 rows={6}
                 maxLength={5000}
                 defaultValue={store.store_map ?? ""}
-                placeholder={"Aisle 1: Paint & supplies\nAisle 2: Plumbing\n..."}
+                placeholder={"Pasillo 1: Pintura y accesorios\nPasillo 2: Plomería\n..."}
                 className="font-mono text-xs"
               />
             </div>
           )}
           <Button type="submit" disabled={saving} className="justify-self-start">
-            {saving ? "Saving…" : "Save"}
+            {saving ? "Guardando…" : "Guardar"}
           </Button>
           {msg && (
             <p className={`text-sm ${msg.startsWith("Error") ? "text-destructive" : "text-success-700"}`}>
