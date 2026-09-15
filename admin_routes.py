@@ -230,7 +230,16 @@ async def create_user(body: UserIn):
         (email, body.role, body.tenant_id),
     )
     if row is None:
-        raise HTTPException(409, f"el email '{email}' ya está registrado")
+        # Ya pre-autorizado. Mismo rol/tenant -> reintentar el invite es lo que se
+        # espera (p. ej. se creó antes de que Auth0 estuviera cableado y el correo
+        # nunca salió). Rol/tenant distinto -> ahí sí es un choque real.
+        existing = await db.query_one(
+            "SELECT email, role, tenant_id, created_at FROM users WHERE email = %s", (email,)
+        )
+        existing_tid = str(existing["tenant_id"]) if existing["tenant_id"] else None
+        if existing["role"] != body.role or existing_tid != body.tenant_id:
+            raise HTTPException(409, f"el email '{email}' ya está registrado con otro rol/tenant")
+        row = existing
     # La pre-autorización (arriba) ya es lo que importa para el 403 de auth.py —
     # si el correo de Auth0 falla no se deshace el INSERT, solo se reporta.
     row["auth0_invite"] = await auth.invite_user(email)
