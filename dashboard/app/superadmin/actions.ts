@@ -32,12 +32,16 @@ export async function rotateToken(sid: string) {
 }
 
 export async function createUser(tid: string, formData: FormData) {
-  await apiPost("/api/admin/users", {
+  const { auth0_invite } = await apiPost<{ auth0_invite: string }>("/api/admin/users", {
     email: formData.get("email"),
     role: "admin", // esta pantalla da de alta admins de un tenant; superadmins se siembran en db.migrate()
     tenant_id: tid,
   });
   revalidatePath(`/superadmin/${tid}`);
+  // El usuario ya quedó pre-autorizado (eso no falló, o ya habría tronado arriba)
+  // — esto solo avisa si el correo de invitación de Auth0 no salió, mismo patrón
+  // de "lanza y que Next pinte el error boundary" del resto de esta pantalla.
+  if (auth0_invite.startsWith("error:")) throw new Error(`No se pudo enviar el correo de invitación: ${auth0_invite}`);
 }
 
 // M6: solo el superadmin cambia el plan de un tenant.

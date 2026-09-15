@@ -12,6 +12,7 @@ igual, así que la aceptación de M0 se puede probar sin Auth0.
 """
 import logging
 import os
+import secrets
 
 import httpx
 import jwt
@@ -24,6 +25,15 @@ log = logging.getLogger("altavision.auth")
 AUTH0_DOMAIN = os.getenv("AUTH0_DOMAIN", "").strip()
 AUTH0_AUDIENCE = os.getenv("AUTH0_AUDIENCE", "https://api.altavision.ai").strip()
 DEV_AUTH_BYPASS = os.getenv("DEV_AUTH_BYPASS", "").strip()
+
+# Invite: create_user (M1) llama a esto para que el admin recién pre-autorizado
+# reciba un correo real. AUTH0_CLIENT_ID es el mismo client de la app web (el que
+# ya usa el dashboard para login); el M2M es una app aparte en Auth0 con el scope
+# create:users, solo para este paso.
+AUTH0_CLIENT_ID = os.getenv("AUTH0_CLIENT_ID", "").strip()
+AUTH0_M2M_CLIENT_ID = os.getenv("AUTH0_M2M_CLIENT_ID", "").strip()
+AUTH0_M2M_CLIENT_SECRET = os.getenv("AUTH0_M2M_CLIENT_SECRET", "").strip()
+AUTH0_DB_CONNECTION = os.getenv("AUTH0_DB_CONNECTION", "Username-Password-Authentication").strip()
 
 # PyJWKClient cachea las llaves solo; se construye perezoso y no toca la red hasta
 # el primer token. En modo bypass no se crea.
@@ -107,6 +117,60 @@ async def require_superadmin(user: dict = Depends(current_user)) -> dict:
     return user
 
 
+async def invite_user(email: str) -> str:
+    """Crea la cuenta en Auth0 y dispara el correo de "set your password" — Auth0
+    no tiene invite nativo fuera de Organizations, así que el patrón estándar es
+    create user (Management API, password random que nunca se usa) + POST
+    /dbconnections/change_password (Authentication API pública, esa sí manda
+    el correo sola).
+
+    No rompe la pre-autorización si falla: el email ya quedó habilitado en
+    `users` (eso es lo que importa para el 403 de auth.py), esto solo intenta
+    avisarle. Por eso atrapa el error y lo regresa como string en vez de tronar
+    el POST /api/admin/users completo.
+    """
+    if DEV_AUTH_BYPASS or not (AUTH0_DOMAIN and AUTH0_CLIENT_ID
+                                and AUTH0_M2M_CLIENT_ID and AUTH0_M2M_CLIENT_SECRET):
+        return "omitido (Auth0 no configurado)"
+
+    async with httpx.AsyncClient(timeout=5.0) as c:
+        try:
+            token_r = await c.post(
+                f"https://{AUTH0_DOMAIN}/oauth/token",
+                json={
+                    "grant_type": "client_credentials",
+                    "client_id": AUTH0_M2M_CLIENT_ID,
+                    "client_secret": AUTH0_M2M_CLIENT_SECRET,
+                    "audience": f"https://{AUTH0_DOMAIN}/api/v2/",
+                },
+            )
+            token_r.raise_for_status()
+            mgmt_token = token_r.json()["access_token"]
+
+            create_r = await c.post(
+                f"https://{AUTH0_DOMAIN}/api/v2/users",
+                headers={"Authorization": f"Bearer {mgmt_token}"},
+                json={
+                    "email": email,
+                    "connection": AUTH0_DB_CONNECTION,
+                    "password": secrets.token_urlsafe(24),
+                    "email_verified": False,
+                },
+            )
+            if create_r.status_code not in (201, 409):  # 409: ya existe en Auth0, seguimos igual
+                create_r.raise_for_status()
+
+            change_r = await c.post(
+                f"https://{AUTH0_DOMAIN}/dbconnections/change_password",
+                json={"client_id": AUTH0_CLIENT_ID, "email": email, "connection": AUTH0_DB_CONNECTION},
+            )
+            change_r.raise_for_status()
+        except httpx.HTTPError as e:
+            log.warning("invite_user falló para %s: %s", email, e)
+            return f"error: {e}"
+    return "correo enviado"
+
+
 if __name__ == "__main__":
     # Self-check offline de la ruta de seguridad: un RS256 bien firmado con la
     # audiencia correcta se acepta; con otra audiencia se rechaza. No toca la red.
@@ -129,4 +193,13 @@ if __name__ == "__main__":
         raise SystemExit("FALLO: aceptó una audiencia equivocada")
     except jwt.InvalidAudienceError:
         pass
+
+    # invite_user: solo el guard se prueba offline. Si ya hay credenciales reales
+    # de Auth0 en el entorno, correr esto de verdad mandaría un correo — se salta
+    # para no disparar una invitación real desde un self-check.
+    import asyncio
+    if not (AUTH0_M2M_CLIENT_ID and AUTH0_M2M_CLIENT_SECRET and AUTH0_CLIENT_ID):
+        result = asyncio.run(invite_user("nadie@test.com"))
+        assert result.startswith("omitido"), result
+
     print("auth offline OK")

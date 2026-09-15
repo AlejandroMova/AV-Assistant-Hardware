@@ -231,6 +231,9 @@ async def create_user(body: UserIn):
     )
     if row is None:
         raise HTTPException(409, f"el email '{email}' ya está registrado")
+    # La pre-autorización (arriba) ya es lo que importa para el 403 de auth.py —
+    # si el correo de Auth0 falla no se deshace el INSERT, solo se reporta.
+    row["auth0_invite"] = await auth.invite_user(email)
     return row
 
 
