@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Building2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { updateStoreProfile, type StoreProfile } from "./store-profile-actions";
@@ -46,6 +47,12 @@ export function StoreProfileForm({
       </CardHeader>
       <CardContent>
         <form action={onSubmit} className="grid gap-3">
+          <div className="grid gap-1.5">
+            <Label htmlFor={`name-${store.id}`} className="font-normal text-muted-foreground">
+              Nombre de la tienda
+            </Label>
+            <Input id={`name-${store.id}`} name="name" required defaultValue={store.name} />
+          </div>
           <div className="grid gap-1.5">
             <Label htmlFor={`desc-${store.id}`} className="font-normal text-muted-foreground">
               A qué se dedica el negocio y a quién le vende

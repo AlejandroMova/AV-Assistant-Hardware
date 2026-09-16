@@ -178,7 +178,13 @@ class StoreProfileIn(BaseModel):
 
     Los topes no son decoración: esto es texto libre escrito por el cliente que se
     concatena al prompt en cada request. Sin tope, un pegado accidental de 200 KB
-    infla el costo de cada conversación de esa tienda hasta que alguien lo note."""
+    infla el costo de cada conversación de esa tienda hasta que alguien lo note.
+
+    name es None por default (no todos los que llaman a este endpoint mandan un
+    nombre nuevo) y se ignora con COALESCE en el UPDATE en vez de limpiar la
+    tienda a NULL — a diferencia de description/store_map, "sin valor" nunca
+    debe borrar el nombre."""
+    name: str | None = Field(None, min_length=1, max_length=200)
     description: str | None = Field(None, max_length=2000)
     store_map: str | None = Field(None, max_length=5000)
 
@@ -196,9 +202,9 @@ async def update_profile(
     verse en el chat — la UI lo dice en vez de que parezca que no guardó."""
     await _owned_store(store_id, user)
     row = await db.query_one(
-        "UPDATE stores SET description = %s, store_map = %s WHERE id = %s"
-        " RETURNING id, name, description, store_map",
-        (body.description, body.store_map, store_id),
+        "UPDATE stores SET name = COALESCE(%s, name), description = %s, store_map = %s"
+        " WHERE id = %s RETURNING id, name, description, store_map",
+        (body.name, body.description, body.store_map, store_id),
     )
     return row
 
@@ -300,8 +306,9 @@ if __name__ == "__main__":
     import pydantic
 
     assert StoreProfileIn().description is None, "todo opcional: guardar solo el mapa es válido"
+    assert StoreProfileIn().name is None, "name ausente no debe intentar borrar el nombre"
     assert StoreProfileIn(description="  x  ").description == "  x  ", "no debe recortar aquí"
-    for malo in ({"description": "z" * 2001}, {"store_map": "z" * 5001}):
+    for malo in ({"description": "z" * 2001}, {"store_map": "z" * 5001}, {"name": ""}):
         try:
             StoreProfileIn(**malo)
             raise SystemExit(f"StoreProfileIn aceptó algo sin tope: {list(malo)}")

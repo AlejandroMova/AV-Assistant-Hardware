@@ -17,6 +17,7 @@ export async function updateStoreProfile(
   formData: FormData,
 ): Promise<StoreProfile> {
   const r = await apiPut<StoreProfile>(`/api/stores/${storeId}/profile`, {
+    name: formData.get("name") || null,
     description: formData.get("description") || null,
     store_map: formData.get("store_map") || null,
   });
