@@ -33,22 +33,21 @@ SAMPLE_COLS = ("sku", "name", "category", "brand", "price", "stock")
 
 MANUAL_URL_CHECK_CONCURRENCY = 10
 MANUAL_URL_CHECK_TIMEOUT = 3.0
+# Campos que puede rellenar agent.BRAND_URL_TEMPLATES -- mismo riesgo en los dos:
+# un link roto, venga del CSV o de un template de marca.
+URL_FIELDS = ("manual_url", "image")
+FIELD_LABELS_URL = {"manual_url": "instructivo", "image": "imagen"}
 
 
-async def _check_manual_urls(rows):
-    """HEAD (con fallback a GET si el sitio no soporta HEAD) a cada manual_url
-    distinto del CSV -- venga del CSV o de agent.BRAND_URL_TEMPLATES, es el mismo
-    riesgo: un link roto que el cliente clickea o que el agente intenta leer con
-    web_fetch. No bloquea la subida, solo agrega un warning a la lista que ya
-    existe. Timeout corto + concurrencia limitada para no colgar el endpoint con
-    un catálogo grande."""
-    urls = {r["manual_url"] for r in rows if r.get("manual_url")}
+async def _check_urls(client, urls):
+    """HEAD (con fallback a GET si el sitio no soporta HEAD) a cada URL distinta.
+    Timeout corto + concurrencia limitada para no colgar el endpoint con un
+    catálogo grande. Devuelve el set de las que salieron rotas."""
     if not urls:
-        return []
-
+        return set()
     sem = asyncio.Semaphore(MANUAL_URL_CHECK_CONCURRENCY)
 
-    async def _check(client, url):
+    async def _check(url):
         async with sem:
             try:
                 resp = await client.head(url)
@@ -58,14 +57,33 @@ async def _check_manual_urls(rows):
             except httpx.HTTPError:
                 return url, False
 
-    async with httpx.AsyncClient(timeout=MANUAL_URL_CHECK_TIMEOUT, follow_redirects=True) as client:
-        resultados = await asyncio.gather(*(_check(client, u) for u in urls))
+    resultados = await asyncio.gather(*(_check(u) for u in urls))
+    return {url for url, ok in resultados if not ok}
 
-    rotas = [url for url, ok in resultados if not ok]
-    if not rotas:
-        return []
-    return [f"{len(rotas)} link(s) de instructivo no cargaron (ej. {rotas[0]}) "
-            f"-- revisa BRAND_URL_TEMPLATES o el CSV"]
+
+async def _check_and_clean_catalog_urls(rows):
+    """Revisa manual_url e image de cada fila. Un link roto NO se queda guardado
+    con un warning al lado -- se borra del row (None), para que el product card
+    simplemente no muestre botón/imagen en vez de mostrar uno muerto. Solo avisa
+    cuántos se limpiaron, para que el retailer sepa que un template de marca no
+    está funcionando. No bloquea la subida."""
+    warnings = []
+    async with httpx.AsyncClient(timeout=MANUAL_URL_CHECK_TIMEOUT, follow_redirects=True) as client:
+        for field in URL_FIELDS:
+            urls = {r[field] for r in rows if r.get(field)}
+            rotas = await _check_urls(client, urls)
+            if not rotas:
+                continue
+            limpiadas = 0
+            for r in rows:
+                if r.get(field) in rotas:
+                    r[field] = None
+                    limpiadas += 1
+            warnings.append(
+                f"{limpiadas} producto(s) traían un link de {FIELD_LABELS_URL[field]} que no "
+                f"cargó (ej. {next(iter(rotas))}) -- se dejó vacío en vez de guardarlo roto"
+            )
+    return warnings
 
 
 async def _owned_store(store_id: str, user: dict) -> dict:
@@ -231,7 +249,7 @@ async def upload_catalog(
         # 400 con los warnings incluidos y sin tocar la DB (contrato de M3).
         raise HTTPException(400, {"errors": errors, "warnings": warnings})
 
-    warnings += await _check_manual_urls(rows)
+    warnings += await _check_and_clean_catalog_urls(rows)
 
     sample = [{k: r[k] for k in SAMPLE_COLS} for r in rows[:5]]
     if dry_run:
@@ -272,9 +290,10 @@ if __name__ == "__main__":
     rows, errors, warns = norm("foo,bar,baz\n1,2,3\n")
     assert errors and not rows, (errors, rows)
 
-    # _check_manual_urls: el camino sin manual_url no debe pegarle a la red.
-    assert asyncio.run(_check_manual_urls([])) == []
-    assert asyncio.run(_check_manual_urls([{"manual_url": None}, {"manual_url": ""}])) == []
+    # _check_and_clean_catalog_urls: el camino sin urls no debe pegarle a la red.
+    assert asyncio.run(_check_and_clean_catalog_urls([])) == []
+    sin_urls = [{"manual_url": None, "image": ""}]
+    assert asyncio.run(_check_and_clean_catalog_urls(sin_urls)) == []
 
     # Q0b: los topes del perfil. Son frontera de confianza — este texto se
     # concatena al system prompt de cada request de esa tienda.

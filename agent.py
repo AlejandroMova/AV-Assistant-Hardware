@@ -198,15 +198,26 @@ HEADER_ALIASES = {
 # corre aquí, al parsear el CSV, NUNCA en el modelo. Dejar que el modelo retipeara
 # una URL ya causó un bug real (ver CLAUDE.md: cambió un carácter en medio de una
 # URL de imagen larga); un template de string no tiene ese riesgo.
-# Vacío por default a propósito: solo aplica cuando el SKU de ESA tienda es el
-# mismo código que usa el sitio del fabricante, y eso hay que confirmarlo a mano
-# durante el onboarding — no es el caso de catalog.csv (TL-1055 es el código
-# interno del reseller, no el de Truper). Tienda nueva con SKU == código de
-# fabricante confirmado -> agregar una línea, ej.:
-#   "truper": {"manual_url": "https://www.truper.com/ficha_tecnica/controllers/index.php?codigo={sku}"}
-# Si no coincide, esa tienda debe traer manual_url directo en su CSV (columna
-# 'instructivo' arriba) en vez de depender de este mecanismo.
-BRAND_URL_TEMPLATES = {}
+#
+# Los dos patrones de abajo están confirmados con un ejemplo real visto en el sitio
+# del fabricante (no adivinados):
+#   truper.com/ficha_tecnica/controllers/index.php?codigo=14481  -> "Brocha profesional 1\""
+#   descargas.steren.com.mx/LOCK-500-instr.pdf                   -> manual del LOCK-500
+# Comex y Urrea NO están aquí: sus fichas técnicas se buscan por un buscador interno del
+# sitio, no hay una URL con el código directo en la dirección que se pueda confirmar sin
+# adivinar — antes de agregarlas, alguien tiene que abrir un producto real y confirmar el
+# patrón a mano.
+#
+# OJO de cualquier forma: esto solo genera un link correcto si el SKU de ESA tienda es el
+# mismo código que usa el sitio del fabricante — hay que confirmarlo por tienda durante el
+# onboarding. No es el caso de catalog.csv (TL-1055 es el código interno del reseller, no
+# el de Truper), así que ninguna fila de la tienda semilla lo usa hoy. Si no coincide, esa
+# tienda debe traer manual_url directo en su CSV (columna 'instructivo' arriba) en vez de
+# depender de este mecanismo.
+BRAND_URL_TEMPLATES = {
+    "truper": {"manual_url": "https://www.truper.com/ficha_tecnica/controllers/index.php?codigo={sku}"},
+    "steren": {"manual_url": "https://descargas.steren.com.mx/{sku}-instr.pdf"},
+}
 
 
 def parse_catalog(fileobj):
