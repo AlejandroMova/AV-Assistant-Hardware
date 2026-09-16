@@ -60,7 +60,7 @@ NB = cargar_notebook()  # al importar, para que pytest también lo agarre
 def test_catalogo():
     """load_catalog normaliza los headers del POS y castea precio/existencia."""
     CATALOG = NB["CATALOG"]
-    assert len(CATALOG) == 8, len(CATALOG)
+    assert len(CATALOG) == 139, len(CATALOG)
 
     pintura = CATALOG[0]
     assert pintura["sku"] == "PT-2001"
@@ -102,6 +102,7 @@ def test_show_product_card():
     assert tarjeta["nombre"] == pintura["name"]
     assert tarjeta["precio"] == pintura["price"]
     assert tarjeta["imagen"] == pintura["image"]
+    assert tarjeta["instructivo"] == pintura.get("manual_url")
     assert tarjeta["texto"] == "Ideal para exteriores"
     assert tarjeta["ubicacion"] is None
 
@@ -432,7 +433,26 @@ def test_parse_catalog_reporta_warnings():
     headers_raros = agent.parse_catalog(io.StringIO("foo,bar\n1,2\n"))[1]
     assert any("ninguna columna" in w for w in headers_raros), headers_raros
 
-    assert len(agent.load_catalog("catalog.csv")) == 8  # el CSV real, intacto
+    assert len(agent.load_catalog("catalog.csv")) == 139  # el CSV real, intacto
+
+
+def test_brand_url_templates_rellena_manual_url():
+    """El template de marca solo rellena lo que el CSV dejó vacío -- nunca pisa un
+    manual_url/imagen que sí vino en el CSV, y no truena si la marca no tiene template."""
+    real = agent.BRAND_URL_TEMPLATES
+    agent.BRAND_URL_TEMPLATES = {"truper": {"manual_url": "https://truper.example/{sku}"}}
+    try:
+        rows, _ = agent.parse_catalog(io.StringIO(
+            "Código,Nombre,Marca,Precio,Existencia,Instructivo\n"
+            "T-1,Martillo,Truper,10.00,5,\n"
+            "T-2,Sierra,Truper,20.00,3,https://ya-tenia.example/T-2\n"
+            "T-3,Foco,Osram,3.00,9,\n"
+        ))
+        assert rows[0]["manual_url"] == "https://truper.example/T-1"
+        assert rows[1]["manual_url"] == "https://ya-tenia.example/T-2"  # no lo pisa
+        assert not rows[2]["manual_url"]  # Osram no tiene template
+    finally:
+        agent.BRAND_URL_TEMPLATES = real
 
 
 def test_store_description():
@@ -523,6 +543,7 @@ if __name__ == "__main__":
     test_dos_stores_responden_de_su_propio_catalogo()
     test_eventos_se_registran()
     test_parse_catalog_reporta_warnings()
+    test_brand_url_templates_rellena_manual_url()
     test_store_description()
     test_quoting_no_toca_al_asistente()
     test_quoting_line_toma_precio_del_catalogo()

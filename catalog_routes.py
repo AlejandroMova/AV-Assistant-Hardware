@@ -15,8 +15,10 @@ y esto lo edita el ADMIN, y el prefijo /api/stores con _owned_store ya resuelve
 exactamente el chequeo de propiedad que hace falta.
 ponytail: si crecen más campos de tienda, se parte a store_routes.py.
 """
+import asyncio
 import io
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
@@ -28,6 +30,42 @@ router = APIRouter(prefix="/api/stores")
 
 MAX_CSV_BYTES = 10 * 1024 * 1024  # ponytail: un catálogo de ferretería no llega a 10MB
 SAMPLE_COLS = ("sku", "name", "category", "brand", "price", "stock")
+
+MANUAL_URL_CHECK_CONCURRENCY = 10
+MANUAL_URL_CHECK_TIMEOUT = 3.0
+
+
+async def _check_manual_urls(rows):
+    """HEAD (con fallback a GET si el sitio no soporta HEAD) a cada manual_url
+    distinto del CSV -- venga del CSV o de agent.BRAND_URL_TEMPLATES, es el mismo
+    riesgo: un link roto que el cliente clickea o que el agente intenta leer con
+    web_fetch. No bloquea la subida, solo agrega un warning a la lista que ya
+    existe. Timeout corto + concurrencia limitada para no colgar el endpoint con
+    un catálogo grande."""
+    urls = {r["manual_url"] for r in rows if r.get("manual_url")}
+    if not urls:
+        return []
+
+    sem = asyncio.Semaphore(MANUAL_URL_CHECK_CONCURRENCY)
+
+    async def _check(client, url):
+        async with sem:
+            try:
+                resp = await client.head(url)
+                if resp.status_code >= 400:
+                    resp = await client.get(url)  # algunos sitios no responden HEAD
+                return url, resp.status_code < 400
+            except httpx.HTTPError:
+                return url, False
+
+    async with httpx.AsyncClient(timeout=MANUAL_URL_CHECK_TIMEOUT, follow_redirects=True) as client:
+        resultados = await asyncio.gather(*(_check(client, u) for u in urls))
+
+    rotas = [url for url, ok in resultados if not ok]
+    if not rotas:
+        return []
+    return [f"{len(rotas)} link(s) de instructivo no cargaron (ej. {rotas[0]}) "
+            f"-- revisa BRAND_URL_TEMPLATES o el CSV"]
 
 
 async def _owned_store(store_id: str, user: dict) -> dict:
@@ -193,6 +231,8 @@ async def upload_catalog(
         # 400 con los warnings incluidos y sin tocar la DB (contrato de M3).
         raise HTTPException(400, {"errors": errors, "warnings": warnings})
 
+    warnings += await _check_manual_urls(rows)
+
     sample = [{k: r[k] for k in SAMPLE_COLS} for r in rows[:5]]
     if dry_run:
         return {"dry_run": True, "item_count": len(rows), "warnings": warnings, "sample": sample}
@@ -231,6 +271,10 @@ if __name__ == "__main__":
     # headers desconocidos -> error, cero filas, la DB no se toca
     rows, errors, warns = norm("foo,bar,baz\n1,2,3\n")
     assert errors and not rows, (errors, rows)
+
+    # _check_manual_urls: el camino sin manual_url no debe pegarle a la red.
+    assert asyncio.run(_check_manual_urls([])) == []
+    assert asyncio.run(_check_manual_urls([{"manual_url": None}, {"manual_url": ""}])) == []
 
     # Q0b: los topes del perfil. Son frontera de confianza — este texto se
     # concatena al system prompt de cada request de esa tienda.

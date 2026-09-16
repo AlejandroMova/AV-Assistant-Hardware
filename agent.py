@@ -111,6 +111,8 @@ You also have a `web_search` tool. It answers the question that comes BEFORE the
 - <web_search_sources> below lists sites we trust by topic — prefer them when relevant, but the tool isn't limited to them; search wherever the answer actually is.
 - When the figure you need is tied to a specific product (how much of THIS paint/adhesive/sealant covers X m²), search `search_catalog` first so you know the exact product and brand, then search the web BY that brand + product name — a generic query ("how much paint do I need") only returns generic answers.
 
+You also have a `web_fetch` tool — it reads a URL you already know, instead of searching for one. When a `search_catalog` or `show_product_card` result already includes a `manual_url` for the product, call `web_fetch` on that exact URL to read the manufacturer's instructions/spec sheet directly — don't call `web_search` for an address you already have. If the fetch fails or the page doesn't answer the question, treat it like an empty `web_search`: say you couldn't confirm it, don't fill the gap with a guess.
+
 You also have a `show_product_card` tool. You MUST call it every time you present a specific, confirmed product to the customer — never describe its price, coverage, or aisle in plain paragraph text. This applies on every turn, not just the first: if a follow-up question makes you restate that product's name, price, stock, or other confirmed details, call the tool again instead of typing them, even if you already showed a card for it earlier in this conversation. Don't call it for products you're only mentioning in passing (e.g. comparing categories before a search).
 
 Example — you already called `show_product_card` for a product earlier, and the customer now asks "which one is it again?" or "how much was it?":
@@ -124,7 +126,7 @@ You also have a `calculate` tool. Use it for any arithmetic behind a number you 
 </tools>
 
 <grounding>
-Every specific number you give a customer — price, stock, coverage/yield, load rating, dimensions, cure/drying time, anything — has to trace back to a tool result you actually received this conversation: a `search_catalog` row, or a `web_search` result you read. If you can't point to which result it came from, you don't have it yet.
+Every specific number you give a customer — price, stock, coverage/yield, load rating, dimensions, cure/drying time, anything — has to trace back to a tool result you actually received this conversation: a `search_catalog` row, or a `web_search`/`web_fetch` result you read. If you can't point to which result it came from, you don't have it yet.
 - Don't average, round, or blend several sources into a figure none of them actually stated — that's still inventing it, even after a real search.
 - If nothing you found gives a clean number, say the estimate is rough / that you're not fully sure, and offer to confirm with a staff member — don't fill the gap with a plausible-sounding one from general knowledge.
 - `calculate` only does arithmetic on numbers you already have — it doesn't ground anything by itself. Every input you feed it still has to pass the rule above.
@@ -147,6 +149,10 @@ Preferred sources by topic — not a restriction, just where to look first:
 - Adhesives and sealants: loctiteproducts.com, 3m.com, sika.com
 - Concrete and masonry: quikrete.com
 - Plumbing, electrical, and general DIY: homedepot.com, lowes.com, familyhandyman.com, thisoldhouse.com
+- Mexican general hardware (Truper, Pretul, Volteck, Fiero, Hermex, Foset, Klintek): truper.com
+- Mexican hand/power tools (Urrea, Surtek): urrea.com
+- Mexican electrical/electronics: steren.com.mx
+- Mexican plumbing and bath fixtures: helvex.com.mx
 </web_search_sources>
 
 <scope_and_safety>
@@ -161,13 +167,13 @@ Preferred sources by topic — not a restriction, just where to look first:
 """
 
 
-CANONICAL_FIELDS = ["sku", "name", "description", "category", "brand", "price", "stock", "image"]
-OPTIONAL_FIELDS = {"description", "image"}
+CANONICAL_FIELDS = ["sku", "name", "description", "category", "brand", "price", "stock", "image", "manual_url"]
+OPTIONAL_FIELDS = {"description", "image", "manual_url"}
 # Etiqueta en español para los warnings que ve el retailer en /admin/catalogo (M3).
 FIELD_LABELS = {
     "sku": "SKU / Código", "name": "nombre", "description": "descripción",
     "category": "categoría", "brand": "marca", "price": "precio",
-    "stock": "existencia", "image": "imagen",
+    "stock": "existencia", "image": "imagen", "manual_url": "instructivo",
 }
 
 # ponytail: covers the POS formats we've actually onboarded (EN + MX-ES).
@@ -184,7 +190,23 @@ HEADER_ALIASES = {
     "qty": "stock", "quantity": "stock", "cantidad": "stock",
     "image": "image", "imagen": "image", "image url": "image", "foto": "image",
     "photo": "image", "picture": "image", "img": "image",
+    "manual_url": "manual_url", "instructivo": "manual_url", "manual": "manual_url",
+    "ficha tecnica": "manual_url", "ficha técnica": "manual_url", "manual url": "manual_url",
 }
+
+# ponytail: sustitución determinística de {sku} en un template de URL por marca —
+# corre aquí, al parsear el CSV, NUNCA en el modelo. Dejar que el modelo retipeara
+# una URL ya causó un bug real (ver CLAUDE.md: cambió un carácter en medio de una
+# URL de imagen larga); un template de string no tiene ese riesgo.
+# Vacío por default a propósito: solo aplica cuando el SKU de ESA tienda es el
+# mismo código que usa el sitio del fabricante, y eso hay que confirmarlo a mano
+# durante el onboarding — no es el caso de catalog.csv (TL-1055 es el código
+# interno del reseller, no el de Truper). Tienda nueva con SKU == código de
+# fabricante confirmado -> agregar una línea, ej.:
+#   "truper": {"manual_url": "https://www.truper.com/ficha_tecnica/controllers/index.php?codigo={sku}"}
+# Si no coincide, esa tienda debe traer manual_url directo en su CSV (columna
+# 'instructivo' arriba) en vez de depender de este mecanismo.
+BRAND_URL_TEMPLATES = {}
 
 
 def parse_catalog(fileobj):
@@ -221,6 +243,14 @@ def parse_catalog(fileobj):
             field = header_map.get(header)
             if field:
                 row[field] = value.strip() if isinstance(value, str) else value
+
+        # Solo rellena lo que el CSV dejó vacío -- un manual_url/imagen que sí vino
+        # en el CSV nunca se pisa.
+        templates = BRAND_URL_TEMPLATES.get((row["brand"] or "").strip().lower())
+        if templates and row["sku"]:
+            for field, template in templates.items():
+                if not row.get(field):
+                    row[field] = template.format(sku=row["sku"])
 
         for field, cast in (("price", float), ("stock", int)):
             try:
@@ -276,6 +306,7 @@ def show_product_card(store, sku, texto, descripcion=None, ubicacion=None):
         "texto": texto,
         "precio": row["price"],
         "imagen": row["image"],
+        "instructivo": row.get("manual_url"),
         "descripcion": descripcion,
         "ubicacion": ubicacion,
     }
@@ -333,8 +364,9 @@ show_product_card_schema: ToolParam = {
         "in plain text. Call it once a product is confirmed via `search_catalog` and worth "
         "showing on its own — a direct match, or one option in a comparison.\n\n"
         "Pass the exact `sku` from that `search_catalog` result — the backend looks up the "
-        "product's real name, price and image from the catalog itself, so you never retype them "
-        "(and never get them wrong). `texto` is the short line that goes WITH the card (why this "
+        "product's real name, price, image, and manufacturer's instructions link (when the "
+        "catalog has one) from the catalog itself, so you never retype them (and never get them "
+        "wrong). `texto` is the short line that goes WITH the card (why this "
         "one, what it's for) — the name/price are already shown by the card itself, so keep them "
         "out of `texto`. Fill `ubicacion` by reasoning the product's category against the store "
         "map in your instructions — never invent a specific aisle number that isn't backed by the "
@@ -402,8 +434,8 @@ calculate_schema: ToolParam = {
         "reliable at arithmetic; this tool is. Do the unit conversion inline in the expression "
         "(e.g. liters to gallons: divide by 3.785).\n\n"
         "This only does the math — it never supplies the numbers that go into it. Every value "
-        "you plug in still has to come from `search_catalog` or a `web_search` result, per "
-        "<grounding> above."
+        "you plug in still has to come from `search_catalog` or a `web_search`/`web_fetch` "
+        "result, per <grounding> above."
     ),
     "strict": True,
     "input_schema": {
@@ -429,10 +461,21 @@ web_search_schema = {
     "max_uses": 5,
 }
 
-# ponytail: web_search PRIMERO, search_catalog AL FINAL — _stream_kwargs no pone
-# cache_control por tool (el prefijo hoy no llega al piso cacheable), pero el orden
-# se mantiene por si vuelve, y test_orden_de_tools lo fija.
-TOOLS = [web_search_schema, show_product_card_schema, calculate_schema, search_catalog_schema]
+# Hermano de web_search: en vez de buscar, trae el contenido de una URL exacta.
+# Server tool igual que web_search — Anthropic lo corre, no hay función local que
+# despachar (ver _run_tools: sus bloques tampoco son "tool_use"). Se usa cuando
+# search_catalog/show_product_card YA dieron un manual_url — lee esa URL directo
+# en vez de volver a buscar. Mismo versionado atado al modelo que web_search.
+web_fetch_schema = {
+    "type": "web_fetch_20250910",
+    "name": "web_fetch",
+    "max_uses": 5,
+}
+
+# ponytail: web_search/web_fetch PRIMERO, search_catalog AL FINAL — _stream_kwargs no
+# pone cache_control por tool (el prefijo hoy no llega al piso cacheable), pero el
+# orden se mantiene por si vuelve, y test_orden_de_tools lo fija.
+TOOLS = [web_search_schema, web_fetch_schema, show_product_card_schema, calculate_schema, search_catalog_schema]
 
 
 def tool_funcs(store):
@@ -452,6 +495,7 @@ def tool_funcs(store):
 # realmente empieza a llamar ese tool (ver _una_llamada), no simulados.
 STATUS_LABELS = {
     "web_search": "Buscando en internet…",
+    "web_fetch": "Leyendo instructivo…",
     "search_catalog": "Buscando en catálogo…",
     "calculate": "Calculando…",
 }

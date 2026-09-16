@@ -227,6 +227,19 @@
     font-weight: 600;
     color: var(--text);
   }
+
+  .card-manual {
+    display: inline-block;
+    margin-top: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent);
+    text-decoration: none;
+  }
+
+  .card-manual:hover {
+    text-decoration: underline;
+  }
 </style>
 </head>
 <body>
@@ -382,6 +395,16 @@
       meta.appendChild(price);
       meta.appendChild(loc);
       body.appendChild(meta);
+    }
+
+    if (card.instructivo) {
+      const manual = document.createElement("a");
+      manual.className = "card-manual";
+      manual.href = card.instructivo;
+      manual.target = "_blank";
+      manual.rel = "noopener noreferrer";
+      manual.textContent = "Ver instructivo →";
+      body.appendChild(manual);
     }
 
     el.appendChild(body);
