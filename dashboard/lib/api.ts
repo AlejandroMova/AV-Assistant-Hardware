@@ -62,6 +62,17 @@ export async function apiPut<T = unknown>(path: string, body: unknown): Promise<
   return res.json() as Promise<T>;
 }
 
+// DELETE sin body — el endpoint responde 204 (borrar un store_asset), así que no
+// hay nada que parsear como JSON.
+export async function apiDelete(path: string): Promise<void> {
+  const res = await fetch(`${API_URL}${path}`, {
+    method: "DELETE",
+    headers: await authHeaders(),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`${path} -> ${res.status} ${await res.text()}`);
+}
+
 // M7: como apiGet, pero para una respuesta de texto (el CSV de /api/analytics) en vez
 // de JSON. Devuelve también el filename del Content-Disposition, si vino.
 export async function apiGetText(

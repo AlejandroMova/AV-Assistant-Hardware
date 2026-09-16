@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { apiPost, apiPut, apiUpload } from "@/lib/api";
+import { apiDelete, apiPost, apiPut, apiUpload } from "@/lib/api";
 
 // ponytail: si el POST falla (slug duplicado, etc.) la acción lanza y Next pinta
 // su error boundary. Para una herramienta interna de un solo operador alcanza;
@@ -31,10 +31,12 @@ export async function rotateToken(sid: string) {
   revalidatePath("/superadmin/qr");
 }
 
-// Cartel/QR final por tienda: lo compone Claude Design a partir de lo que baja
-// /superadmin/qr, y el superadmin lo sube aquí. El admin de esa tienda solo lo ve
-// y lo descarga (/admin/impresos) — nunca sube, por eso no hay acción gemela ahí.
-export type AssetResult = { status: number; url?: string; error?: string };
+// Cartel(es)/QR final por tienda: los compone Claude Design a partir de lo que
+// baja /superadmin/qr, y el superadmin los sube aquí, uno o varios (tamaños,
+// idiomas, entrada/pasillo). El admin de esa tienda solo los ve y descarga
+// (/admin/impresos) — nunca sube, por eso no hay acción gemela ahí.
+export type StoreAsset = { id: string; kind: "qr" | "poster"; label: string | null; url: string; created_at: string };
+export type AssetResult = { status: number; asset?: StoreAsset; error?: string };
 
 export async function uploadAsset(
   storeId: string,
@@ -45,8 +47,10 @@ export async function uploadAsset(
   if (!(file instanceof File) || file.size === 0) {
     return { status: 400, error: "selecciona un archivo" };
   }
+  const label = String(fd.get("label") ?? "").trim();
+  const qs = label ? `?label=${encodeURIComponent(label)}` : "";
   const { status, data } = await apiUpload<Record<string, unknown>>(
-    `/api/stores/${storeId}/assets/${kind}`,
+    `/api/stores/${storeId}/assets/${kind}${qs}`,
     await file.arrayBuffer(),
     file.type,
   );
@@ -55,8 +59,13 @@ export async function uploadAsset(
   }
   revalidatePath("/superadmin/qr");
   revalidatePath("/admin/impresos");
-  const key = kind === "qr" ? "qr_asset_url" : "poster_asset_url";
-  return { status, url: (data as Record<string, string>)[key] };
+  return { status, asset: data as StoreAsset };
+}
+
+export async function deleteAsset(storeId: string, assetId: string) {
+  await apiDelete(`/api/stores/${storeId}/assets/${assetId}`);
+  revalidatePath("/superadmin/qr");
+  revalidatePath("/admin/impresos");
 }
 
 export async function createUser(tid: string, formData: FormData) {

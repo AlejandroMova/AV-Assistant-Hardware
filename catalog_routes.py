@@ -99,14 +99,18 @@ async def list_stores(user: dict = Depends(auth.current_user)):
         where, params = " WHERE s.tenant_id = %s", (user["tenant_id"],)
     # description/store_map: los usan las pantallas de perfil de tienda (Q0b) —
     # /admin/marca, /quotes/settings y /quotes/catalog reusan este mismo endpoint.
-    # qr_asset_url/poster_asset_url/assets_updated_at: los sube el superadmin
-    # (assets_routes) y los lee /admin/impresos — viajan gratis aquí igual que
-    # el resto de columnas de tienda, sin un GET aparte.
+    # assets: QR(s) y cartel(es) que sube el superadmin (assets_routes) y lee
+    # /admin/impresos — json_agg trae la lista completa en el mismo roundtrip,
+    # igual que item_count de abajo; '[]' si la tienda todavía no tiene ninguno.
     return await db.query(
         "SELECT s.id, s.name, s.location, s.description, s.store_map, t.name AS tenant,"
         "       s.catalog_source, s.catalog_updated_at,"
-        "       s.qr_asset_url, s.poster_asset_url, s.assets_updated_at,"
-        "       (SELECT count(*) FROM catalog_items c WHERE c.store_id = s.id) AS item_count"
+        "       (SELECT count(*) FROM catalog_items c WHERE c.store_id = s.id) AS item_count,"
+        "       COALESCE((SELECT json_agg(json_build_object("
+        "         'id', a.id, 'kind', a.kind, 'label', a.label,"
+        "         'url', a.url, 'created_at', a.created_at)"
+        "         ORDER BY a.created_at DESC)"
+        "        FROM store_assets a WHERE a.store_id = s.id), '[]') AS assets"
         "  FROM stores s JOIN tenants t ON t.id = s.tenant_id" + where +
         " ORDER BY t.name, s.created_at",
         params,

@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
-import { Check, Copy, Download, RotateCw } from "lucide-react";
+import { Check, Copy, Download, RotateCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { rotateToken, uploadAsset } from "../actions";
+import { Input } from "@/components/ui/input";
+import { deleteAsset, rotateToken, uploadAsset, type StoreAsset } from "../actions";
 
 // El footgun de M4 es imprimir carteles apuntando a localhost o a una preview.
 // El QR solo se puede descargar si el dominio base es el de producción; en
@@ -24,8 +25,7 @@ export type QrStore = {
   brand_logo_url: string | null;
   brand_accent: string | null;
   brand_navbar_bg: string | null;
-  qr_asset_url: string | null;
-  poster_asset_url: string | null;
+  assets: StoreAsset[];
 };
 
 // H: el cartel se ensucia y se raya en una ferretería. margin 2: sin quiet zone no escanea.
@@ -43,22 +43,24 @@ function download(name: string, href: string) {
   a.click();
 }
 
-// El cierre manual de M4: el cartel (y el QR ya compuesto) que Claude Design
-// entrega después de bajar el SVG/logo/colores de esta pantalla. Sube aquí,
-// /admin/impresos solo lo lee.
-function AssetUpload({
+// El cierre manual de M4: el/los cartel(es) (y el QR ya compuesto) que Claude
+// Design entrega después de bajar el SVG/logo/colores de esta pantalla. Sube aquí,
+// /admin/impresos solo lee y descarga. Varios por kind a propósito — subir NUNCA
+// reemplaza uno existente, agrega otra fila; "label" los distingue en la lista.
+function AssetGroup({
   storeId,
   kind,
-  label,
-  url,
-  onUploaded,
+  title,
+  items,
+  onChange,
 }: {
   storeId: string;
   kind: "qr" | "poster";
-  label: string;
-  url: string | null;
-  onUploaded: (url: string) => void;
+  title: string;
+  items: StoreAsset[];
+  onChange: (items: StoreAsset[]) => void;
 }) {
+  const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
@@ -69,35 +71,59 @@ function AssetUpload({
     setErr("");
     const fd = new FormData();
     fd.set("file", f);
+    if (label.trim()) fd.set("label", label.trim());
     const r = await uploadAsset(storeId, kind, fd);
     if (r.status >= 400) setErr(r.error ?? `error ${r.status}`);
-    else if (r.url) onUploaded(r.url);
+    else if (r.asset) {
+      onChange([r.asset, ...items]);
+      setLabel("");
+    }
     setBusy(false);
     if (fileRef.current) fileRef.current.value = "";
   }
 
+  async function remove(id: string) {
+    await deleteAsset(storeId, id);
+    onChange(items.filter((a) => a.id !== id));
+  }
+
   return (
-    <div className="flex flex-wrap items-center gap-2 text-sm">
-      <span className="w-20 shrink-0 text-muted-foreground">{label}:</span>
-      {url ? (
-        <a href={url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
-          descargar
-        </a>
-      ) : (
-        <span className="text-muted-foreground">sin subir</span>
-      )}
-      <label className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
-        {busy ? "subiendo…" : url ? "reemplazar" : "subir"}
-        <input
-          ref={fileRef}
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/svg+xml,application/pdf"
-          className="hidden"
-          onChange={(e) => void pick(e.target.files?.[0])}
+    <div className="text-sm">
+      <span className="text-muted-foreground">{title}:</span>
+      {items.length === 0 && <span className="ml-1 text-muted-foreground">sin subir</span>}
+      <ul className="mt-1 flex flex-col gap-1">
+        {items.map((a) => (
+          <li key={a.id} className="flex items-center gap-1.5 pl-2">
+            <a href={a.url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+              {a.label || "descargar"}
+            </a>
+            <button onClick={() => void remove(a.id)} className="text-muted-foreground hover:text-destructive" title="borrar">
+              <X className="h-3 w-3" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-2">
+        <Input
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+          placeholder="etiqueta (opcional)"
           disabled={busy}
+          className="h-6 w-32 text-xs"
         />
-      </label>
-      {err && <span className="text-destructive">{err}</span>}
+        <label className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
+          {busy ? "subiendo…" : "+ subir"}
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/svg+xml,application/pdf"
+            className="hidden"
+            onChange={(e) => void pick(e.target.files?.[0])}
+            disabled={busy}
+          />
+        </label>
+        {err && <span className="text-destructive">{err}</span>}
+      </div>
     </div>
   );
 }
@@ -107,8 +133,13 @@ export function QrCard({ store }: { store: QrStore }) {
   const [svg, setSvg] = useState("");
   const [copied, setCopied] = useState("");
   const [busy, setBusy] = useState(false);
-  const [qrAsset, setQrAsset] = useState(store.qr_asset_url);
-  const [poster, setPoster] = useState(store.poster_asset_url);
+  const [assets, setAssets] = useState(store.assets);
+  const qrAssets = assets.filter((a) => a.kind === "qr");
+  const posterAssets = assets.filter((a) => a.kind === "poster");
+
+  function setForKind(kind: "qr" | "poster", items: typeof assets) {
+    setAssets((prev) => [...items, ...prev.filter((a) => a.kind !== kind)]);
+  }
 
   useEffect(() => {
     let ok = true;
@@ -218,9 +249,9 @@ export function QrCard({ store }: { store: QrStore }) {
             <RotateCw className="h-3.5 w-3.5" /> {busy ? "Rotando…" : "Rotar token"}
           </Button>
 
-          <div className="mt-3 flex flex-col gap-1.5 border-t pt-3">
-            <AssetUpload storeId={store.id} kind="qr" label="QR final" url={qrAsset} onUploaded={setQrAsset} />
-            <AssetUpload storeId={store.id} kind="poster" label="Cartel" url={poster} onUploaded={setPoster} />
+          <div className="mt-3 flex flex-col gap-2.5 border-t pt-3">
+            <AssetGroup storeId={store.id} kind="qr" title="QR final" items={qrAssets} onChange={(i) => setForKind("qr", i)} />
+            <AssetGroup storeId={store.id} kind="poster" title="Cartel" items={posterAssets} onChange={(i) => setForKind("poster", i)} />
           </div>
         </div>
       </CardContent>

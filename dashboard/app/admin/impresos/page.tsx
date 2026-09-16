@@ -3,27 +3,26 @@ import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardContent } from "@/components/ui/card";
 
-// Vista de solo lectura: el QR y el cartel los sube el superadmin (ver
-// /superadmin/qr) una vez que Claude Design los compone. Aquí el admin solo
-// descarga para imprimir — por eso reusa GET /api/stores (ya trae las 3
-// columnas, mismo endpoint de /admin/catalogo y /admin/marca) en vez de un
-// endpoint propio.
-type Store = {
-  id: string;
-  name: string;
-  qr_asset_url: string | null;
-  poster_asset_url: string | null;
-};
+// Vista de solo lectura: el QR y el/los cartel(es) los sube el superadmin (ver
+// /superadmin/qr) una vez que Claude Design los compone — puede haber varios por
+// tienda (tamaños, idiomas, entrada/pasillo). Aquí el admin solo descarga; reusa
+// GET /api/stores (ya trae `assets`, mismo endpoint de /admin/catalogo y
+// /admin/marca) en vez de un endpoint propio.
+type Asset = { id: string; kind: "qr" | "poster"; label: string | null; url: string };
+type Store = { id: string; name: string; assets: Asset[] };
 
 export const dynamic = "force-dynamic";
 
-function AssetLink({ url }: { url: string | null }) {
-  return url ? (
-    <a href={url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
-      descargar
-    </a>
-  ) : (
-    <span className="text-muted-foreground">aún no disponible</span>
+function AssetList({ items }: { items: Asset[] }) {
+  if (items.length === 0) return <span className="text-muted-foreground">aún no disponible</span>;
+  return (
+    <span className="inline-flex flex-wrap gap-x-3">
+      {items.map((a) => (
+        <a key={a.id} href={a.url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+          {a.label || "descargar"}
+        </a>
+      ))}
+    </span>
   );
 }
 
@@ -59,10 +58,10 @@ export default async function ImpresosPage() {
               <b className="text-foreground">{s.name}</b>
               <ul className="mt-2 flex flex-col gap-1 text-sm">
                 <li>
-                  QR: <AssetLink url={s.qr_asset_url} />
+                  QR: <AssetList items={s.assets.filter((a) => a.kind === "qr")} />
                 </li>
                 <li>
-                  Cartel: <AssetLink url={s.poster_asset_url} />
+                  Cartel: <AssetList items={s.assets.filter((a) => a.kind === "poster")} />
                 </li>
               </ul>
             </CardContent>
