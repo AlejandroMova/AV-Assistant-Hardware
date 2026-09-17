@@ -54,17 +54,36 @@ export function DashboardShell({
 
         {footerSlot}
 
-        {/* User footer */}
-        <div className="flex shrink-0 items-center gap-3 border-t border-border px-3 py-3">
-          <UserAvatar email={userEmail} />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-semibold text-foreground">{userEmail || "Usuario"}</p>
-            <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {userRole || role}
-            </p>
+        {/* User footer — el Chevron ya insinuaba que era clickeable, pero no
+            llevaba a nada. Con Auth0 real, es el único logout de todo el
+            dashboard: /api/auth/logout ya está montado por handleAuth() en
+            app/api/auth/[auth0]/route.ts, solo faltaba un link hacia él. En
+            stub (sin AUTH0_ISSUER_BASE_URL) no hay sesión que cerrar. */}
+        {process.env.AUTH0_ISSUER_BASE_URL ? (
+          <a
+            href="/api/auth/logout"
+            className="flex shrink-0 items-center gap-3 border-t border-border px-3 py-3 hover:bg-accent"
+          >
+            <UserAvatar email={userEmail} />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-foreground">{userEmail || "Usuario"}</p>
+              <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                {userRole || role}
+              </p>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+          </a>
+        ) : (
+          <div className="flex shrink-0 items-center gap-3 border-t border-border px-3 py-3">
+            <UserAvatar email={userEmail} />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-foreground">{userEmail || "Usuario"}</p>
+              <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                {userRole || role}
+              </p>
+            </div>
           </div>
-          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-        </div>
+        )}
       </aside>
       <main className="min-w-0 flex-1 overflow-y-auto bg-background">{children}</main>
     </div>
