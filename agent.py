@@ -7,6 +7,7 @@
 # toda tienda y es el bloque de cache compartido (ver CLAUDE.md, prompt caching).
 import ast
 import asyncio
+import inspect
 import json
 import logging
 import operator
@@ -14,6 +15,7 @@ import os
 from dataclasses import dataclass
 
 import anthropic
+import httpx
 from anthropic.types import ToolParam
 
 log = logging.getLogger("altavision.agent")
@@ -199,23 +201,33 @@ HEADER_ALIASES = {
 # una URL ya causó un bug real (ver CLAUDE.md: cambió un carácter en medio de una
 # URL de imagen larga); un template de string no tiene ese riesgo.
 #
-# Los dos patrones de abajo están confirmados con un ejemplo real visto en el sitio
-# del fabricante (no adivinados):
+# Los patrones de abajo están confirmados con un ejemplo real visto en el sitio del
+# fabricante (no adivinados):
 #   truper.com/ficha_tecnica/controllers/index.php?codigo=14481  -> "Brocha profesional 1\""
+#   truper.com/media/import/imagenes/BRT-1.jpg                   -> imagen de ese mismo producto
 #   descargas.steren.com.mx/LOCK-500-instr.pdf                   -> manual del LOCK-500
-# Comex y Urrea NO están aquí: sus fichas técnicas se buscan por un buscador interno del
-# sitio, no hay una URL con el código directo en la dirección que se pueda confirmar sin
-# adivinar — antes de agregarlas, alguien tiene que abrir un producto real y confirmar el
-# patrón a mano.
+# Comex y Urrea NO están aquí: sus sitios no exponen una URL de producto con el código
+# directo en la dirección (Comex es una SPA que carga todo por JavaScript; Urrea sí tiene
+# URL de producto pero exige el nombre completo, no solo el código -- probado a mano,
+# "urrea.com/x-8412" da 404 aunque 8412 sea un código real) — antes de agregarlas, alguien
+# tiene que confirmar un patrón nuevo a mano.
 #
-# OJO de cualquier forma: esto solo genera un link correcto si el SKU de ESA tienda es el
+# OJO -- Truper usa DOS códigos distintos que NO son intercambiables: el numérico interno
+# (14481) para el instructivo, y una clave corta de modelo (BRT-1) para la imagen. Activar
+# uno no activa el otro; cada campo necesita que el SKU de la tienda coincida con SU código.
+#
+# Y de cualquier forma: esto solo genera un link correcto si el SKU de ESA tienda es el
 # mismo código que usa el sitio del fabricante — hay que confirmarlo por tienda durante el
 # onboarding. No es el caso de catalog.csv (TL-1055 es el código interno del reseller, no
-# el de Truper), así que ninguna fila de la tienda semilla lo usa hoy. Si no coincide, esa
-# tienda debe traer manual_url directo en su CSV (columna 'instructivo' arriba) en vez de
-# depender de este mecanismo.
+# el de Truper), así que ninguna fila de la tienda semilla lo usa hoy -- el chequeo de
+# catalog_routes._check_and_clean_catalog_urls los detecta y los deja vacíos. Si no
+# coincide, esa tienda debe traer manual_url/image directo en su CSV en vez de depender
+# de este mecanismo.
 BRAND_URL_TEMPLATES = {
-    "truper": {"manual_url": "https://www.truper.com/ficha_tecnica/controllers/index.php?codigo={sku}"},
+    "truper": {
+        "manual_url": "https://www.truper.com/ficha_tecnica/controllers/index.php?codigo={sku}",
+        "image": "https://www.truper.com/media/import/imagenes/{sku}.jpg",
+    },
     "steren": {"manual_url": "https://descargas.steren.com.mx/{sku}-instr.pdf"},
 }
 
@@ -303,13 +315,53 @@ def search_catalog(store, query, max_results=5):
     return [row for _, row in matches[:max_results]]
 
 
-def show_product_card(store, sku, texto, descripcion=None, ubicacion=None):
+IMAGE_SEARCH_TIMEOUT = 5.0
+
+
+async def search_product_image(brand, name):
+    """Busca una imagen del producto por MARCA + NOMBRE -- nunca por SKU. Un SKU es
+    un código interno del reseller la mayoría de las veces (ver BRAND_URL_TEMPLATES
+    arriba); un buscador externo no sabe qué es "TL-1055", pero sí sabe qué es
+    "Truper martillo de uña 16 oz". Usa SerpApi (Google Images) si hay SERPAPI_KEY
+    configurada; sin key no busca -- el catálogo sigue funcionando sin imagen,
+    como siempre. Devuelve la primera URL de imagen o None."""
+    key = os.getenv("SERPAPI_KEY")
+    query = f"{brand or ''} {name or ''}".strip()
+    if not key or not query:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=IMAGE_SEARCH_TIMEOUT) as client:
+            resp = await client.get("https://serpapi.com/search", params={
+                "engine": "google_images", "q": query, "api_key": key, "num": 1,
+            })
+            resp.raise_for_status()
+            resultados = resp.json().get("images_results") or []
+            return resultados[0]["original"] if resultados else None
+    except (httpx.HTTPError, KeyError, IndexError, ValueError):
+        return None
+
+
+async def show_product_card(store, sku, texto, descripcion=None, ubicacion=None, persist_image=None):
     # nombre/precio/imagen salen del catálogo por sku, nunca de lo que el modelo
     # retipeó — una URL de imagen es una cadena larga y opaca, justo el tipo de
     # cosa que un LLM transcribe casi bien pero no exacta.
     row = store.catalog_by_sku.get(sku)
     if row is None:
         raise ValueError(f"sku desconocido: {sku!r} — no viene de un search_catalog real")
+
+    # Búsqueda perezosa: solo cuando ni el CSV ni BRAND_URL_TEMPLATES (M3, al
+    # subir el catálogo) dejaron una imagen. `row` es el mismo dict que vive en
+    # store.catalog_by_sku (y en store.catalog), así que escribirle aquí ya lo
+    # cachea para el resto de la sesión; persist_image (server.py) lo guarda en
+    # la DB para que ninguna otra sesión/cliente tenga que volver a pagar la
+    # búsqueda por este producto.
+    if not row.get("image"):
+        url = await search_product_image(row["brand"], row["name"])
+        if url:
+            row["image"] = url
+            if persist_image:
+                await persist_image(sku, url)
+
     return {
         "type": "product_card",
         "sku": row["sku"],
@@ -489,14 +541,16 @@ web_fetch_schema = {
 TOOLS = [web_search_schema, web_fetch_schema, show_product_card_schema, calculate_schema, search_catalog_schema]
 
 
-def tool_funcs(store):
+def tool_funcs(store, persist_image=None):
     """TOOL_FUNCS por request: search_catalog y show_product_card cerrados sobre el
-    store del turno; calculate no depende de la tienda."""
+    store del turno; calculate no depende de la tienda. persist_image (opcional,
+    server.py) es el callback async que show_product_card usa para guardar en la
+    DB una imagen recién encontrada -- ver búsqueda perezosa ahí arriba."""
     return {
         "search_catalog": lambda query, max_results=5: search_catalog(store, query, max_results),
         "show_product_card": (
             lambda sku, texto, descripcion=None, ubicacion=None:
-            show_product_card(store, sku, texto, descripcion, ubicacion)
+            show_product_card(store, sku, texto, descripcion, ubicacion, persist_image)
         ),
         "calculate": calculate,
     }
@@ -512,12 +566,14 @@ STATUS_LABELS = {
 }
 
 
-def _run_tools(content, funcs):
+async def _run_tools(content, funcs):
     """Regresa (tool_results_para_claude, product_cards, busquedas).
 
     `busquedas` es la lista de search_catalog de este paso — server.py la escribe a
-    la tabla `events` (M2, punto 6). Aquí no se toca la DB: el cerebro se mantiene
-    puro y espejable al notebook."""
+    la tabla `events` (M2, punto 6). agent.py sigue sin importar db.py directo (el
+    cerebro se mantiene espejable al notebook) — show_product_card puede tocar la
+    DB, pero solo a través del callback persist_image que server.py le pasa, igual
+    que log_event."""
     results = []
     cards = []
     busquedas = []
@@ -526,6 +582,8 @@ def _run_tools(content, funcs):
             continue  # los bloques de web_search los resolvió el servidor
         try:
             output = funcs[block.name](**block.input)
+            if inspect.isawaitable(output):
+                output = await output  # show_product_card: puede buscar+guardar imagen
             if block.name == "show_product_card":
                 cards.append(output)
             if block.name == "search_catalog":
@@ -584,17 +642,19 @@ def _fallo(texto, historial):
     return {"reply": texto, "cards": [], "historial": list(historial)}
 
 
-async def responder_stream(historial, texto_usuario, store, log_event=None):
+async def responder_stream(historial, texto_usuario, store, log_event=None, persist_image=None):
     """Un turno completo del cliente, en vivo. Async generator: yield de strings
     de status mientras el modelo trabaja, y un único yield final de dict
     {reply, cards, historial}.
 
     `store` (M2): de dónde salen catálogo, mapa y nombre — ya no de globals.
     `log_event` (M2, punto 6): callback async opcional que escribe a `events`.
-    server.py lo cablea; el notebook no lo pasa."""
+    `persist_image`: callback async opcional que show_product_card usa para
+    guardar una imagen recién encontrada. Los dos los cablea server.py; el
+    notebook no pasa ninguno."""
     messages = list(historial[-MAX_HISTORY:])
     messages.append({"role": "user", "content": texto_usuario})
-    funcs = tool_funcs(store)
+    funcs = tool_funcs(store, persist_image)
     cards = []
 
     if log_event:
@@ -636,7 +696,7 @@ async def responder_stream(historial, texto_usuario, store, log_event=None):
             yield {"reply": texto, "cards": cards, "historial": messages}
             return
 
-        results, new_cards, busquedas = _run_tools(message.content, funcs)
+        results, new_cards, busquedas = await _run_tools(message.content, funcs)
         cards.extend(new_cards)
         if log_event:
             for b in busquedas:

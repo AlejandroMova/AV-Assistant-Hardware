@@ -84,6 +84,22 @@ Si `sku` no está en `CATALOG_BY_SKU`, truena con `ValueError` — llega a Claud
 
 `ubicacion` sigue viniendo del modelo porque no está en el catálogo — se razona contra el mapa de pasillos, no se busca.
 
+### `manual_url` — link a instructivo/ficha técnica, e imagen automática por marca
+
+`show_product_card` también expone `instructivo` (de `row["manual_url"]`) — mismo trato que `imagen`: sale del catálogo por sku, nunca lo escribe el modelo. `CANONICAL_FIELDS` trae `manual_url` desde M3.2; `HEADER_ALIASES` lo mapea si el CSV ya trae una columna (`instructivo`, `manual`, `ficha tecnica`, ...).
+
+Cuando el CSV no trae ni imagen ni instructivo, hay dos mecanismos en cascada, en `parse_catalog` (agent.py) y en `show_product_card` — en ese orden:
+
+1. **`BRAND_URL_TEMPLATES`** (agent.py) — sustitución determinística de `{sku}` en un template de URL por marca, aplicada al parsear el CSV. Nunca la arma el modelo, por la misma razón que `show_product_card` recibe `sku` y no `imagen`: un template de string no tiene el riesgo de transcripción. Solo tiene sentido si el SKU de ESA tienda es el mismo código que usa el sitio del fabricante — hay que confirmarlo a mano por marca (abrir un producto real, ver si el patrón responde), nunca adivinado. Hoy: `truper` (instructivo y, ojo, imagen con un código DISTINTO — el instructivo usa el ID numérico interno de Truper como `14481`, la imagen usa la clave corta del modelo como `BRT-1`, probados por separado, no son intercambiables) y `steren` (solo instructivo). `comex` y `urrea` quedaron fuera: Comex es una SPA que carga todo por JavaScript, no expone URL de producto por código; Urrea sí tiene URL de producto pero exige el slug completo del nombre, no solo el código (`urrea.com/x-8412` da 404 aunque 8412 sea el código real de ese producto) — sin un patrón confirmable sin adivinar, no se agregan.
+
+   Al subir el CSV (`catalog_routes.upload_catalog`), `_check_and_clean_catalog_urls` visita cada `manual_url`/`image` generado (HEAD, con fallback a GET) y **borra el campo si no carga** en vez de guardarlo roto y solo avisar — el product card no debe mostrar un botón o una imagen muerta. Solo avisa cuántos se limpiaron. `seed_store.py` corre el mismo chequeo antes de insertar, para no saltarse esta protección por ser un atajo local.
+
+2. **Búsqueda perezosa de imagen** (`agent.search_product_image`, dentro de `show_product_card`) — si después de lo anterior `image` sigue vacía, se busca la primera vez que ESE producto se muestra a un cliente, y se guarda para siempre. Busca por **marca + nombre** (texto), nunca por SKU — un SKU casi siempre es el código interno del reseller, no significa nada para un buscador externo; buscar por marca+nombre evita depender de si el SKU es "externo" o "interno" (el mismo tipo de ambigüedad que `BRAND_URL_TEMPLATES` sí tiene que resolver por marca). Usa SerpApi (Google Images) si hay `SERPAPI_KEY` en el entorno; sin key, no busca — el catálogo sigue funcionando sin imagen, como siempre. Solo cubre `image`, no `manual_url` (buscar un instructivo específico por texto es mucho menos confiable que buscar una foto de producto; ese caso sigue cayendo en `web_search`/`web_fetch` en el chat).
+
+   Como esto puede tocar la DB (guardar la imagen encontrada para no volver a pagar la búsqueda), `show_product_card` es **async** desde este cambio, igual que `_run_tools` y `tool_funcs`. El guardado no vive en agent.py directo — `persist_image` es un callback opcional (mismo patrón que `log_event`) que `server.py` cablea a `db.update_catalog_image`; el notebook no lo pasa y `show_product_card` sigue funcionando sin él (solo no persiste, busca de nuevo la próxima vez). Este mecanismo es plomería de servidor como `log_event` — no se refleja en `main.ipynb`, que mantiene su propio `show_product_card` síncrono y sin búsqueda de imagen.
+
+   Agrega ~1-3s la primera vez que un producto sin imagen se muestra (la búsqueda misma; el `UPDATE` a Postgres es despreciable) — nunca en turnos posteriores, de esa tienda o de cualquier cliente que pregunte por ese producto después.
+
 ## `web_search` — server tool
 
 La otra mitad de esa división, ahora explícita. Es un **server tool** de Anthropic: se declara y ya. Lo ejecuta el servidor, no hay función local que escribir ni bloque `tool_use` que despachar — sus bloques son `server_tool_use` y `web_search_tool_result`, y llegan ya resueltos dentro de la misma respuesta.
@@ -97,6 +113,14 @@ Sin `allowed_domains` a propósito — búsqueda abierta. Antes estaba acotada a
 `web_search_schema` va **primero** en `TOOLS`. `chat()` le pone `cache_control` a `tools[-1]`, y ese debe ser el custom tool; `test_orden_de_tools` truena si alguien reordena la lista. El `type` va atado al modelo: `web_search_20250305` con Haiku 4.5, `web_search_20260209` de Sonnet 4.6 / Opus 4.6 en adelante — hay que revisarlo cuando entre el routing.
 
 Dos detalles del server tool que el loop ya contempla: sus bloques nunca son `tool_use`, así que el filtro por `block.type == "tool_use"` los ignora solo; y `stop_reason` puede venir como `"pause_turn"` — el servidor pausa el turno al llegar a su límite interno de iteraciones y se retoma reenviando los mensajes tal cual, sin agregar turno de usuario.
+
+## `web_fetch` — server tool, hermano de `web_search`
+
+Mismo trato que `web_search` (se declara y ya, lo corre Anthropic, sus bloques nunca son `tool_use`) pero para el caso contrario: cuando ya se sabe la URL exacta en vez de tener que buscarla. Cubre el instructivo/ficha técnica: si `search_catalog`/`show_product_card` ya trajeron un `manual_url` para el producto (ver sección de arriba), el modelo llama `web_fetch` con esa URL directo — no gasta una llamada de `web_search` en algo que el catálogo ya le dio resuelto.
+
+Cuando `manual_url` viene vacío (Comex, Urrea, cualquier marca sin patrón en `BRAND_URL_TEMPLATES`), no hace falta una regla aparte que diga "entonces usa `web_search`" — el párrafo de `web_search` en `SYSTEM_GENERIC` ya cubre ese caso desde antes, sin condición ninguna. `web_fetch` no lo reemplaza, solo se salta el paso de búsqueda cuando ya no hace falta.
+
+`web_fetch_schema` va justo después de `web_search_schema` en `TOOLS` — el orden entre los dos no importa, solo que `search_catalog_schema` se quede al final (ver nota de `cache_control` arriba). Mismo versionado atado al modelo: `web_fetch_20250910` con Haiku 4.5.
 
 ## `calculate` — tool local
 

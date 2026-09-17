@@ -163,6 +163,19 @@ async def replace_catalog(store_id, rows, warnings):
             )
 
 
+async def update_catalog_image(store_id, sku, url):
+    """Búsqueda perezosa de imagen (agent.show_product_card, vía el callback
+    persist_image que server.py cablea): la primera vez que un producto sin
+    imagen se muestra, se busca por marca+nombre y se guarda aquí -- para que
+    ninguna sesión futura de ESTA tienda tenga que pagar esa búsqueda de nuevo
+    (cada tienda tiene su propia fila en catalog_items, aunque venda la misma
+    marca que otra)."""
+    await execute(
+        "UPDATE catalog_items SET image = %s WHERE store_id = %s AND sku = %s",
+        (url, store_id, sku),
+    )
+
+
 def _clean_item(it):
     # price viene como Decimal de Postgres; el catálogo del notebook/CSV usa float.
     # Igualarlo mantiene search_catalog y show_product_card idénticos entre orígenes.

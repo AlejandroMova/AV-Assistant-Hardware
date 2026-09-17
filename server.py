@@ -181,7 +181,21 @@ def _event_logger(store_id, session_id):
     return log_event
 
 
-async def procesar_turno(session_id, mensaje, store, log_event=None):
+def _image_persister(store_id):
+    """Callback async que agent.show_product_card usa (vía tool_funcs) para
+    guardar en la DB una imagen recién encontrada por búsqueda perezosa. Mismo
+    patrón que _event_logger: un fallo al guardar no debe tumbar el turno del
+    cliente -- la imagen simplemente se buscará otra vez la próxima."""
+    async def persist_image(sku, url):
+        try:
+            await db.update_catalog_image(store_id, sku, url)
+        except Exception:
+            log.exception("no se pudo guardar la imagen de %s (tienda %s)", sku, store_id)
+
+    return persist_image
+
+
+async def procesar_turno(session_id, mensaje, store, log_event=None, persist_image=None):
     """Serializa el turno contra su sesión y persiste el historial. Async
     generator de dicts listos para SSE: {"status": ...} en vivo, y
     {"reply", "cards"} al cerrar.
@@ -194,7 +208,9 @@ async def procesar_turno(session_id, mensaje, store, log_event=None):
     async with sess.lock:
         try:
             async with asyncio.timeout(TURN_DEADLINE):
-                async for paso in agent.responder_stream(sess.historial, mensaje, store, log_event):
+                async for paso in agent.responder_stream(
+                    sess.historial, mensaje, store, log_event, persist_image
+                ):
                     if isinstance(paso, str):
                         yield {"status": paso}
                         continue
@@ -222,9 +238,10 @@ async def chat_endpoint(req: ChatRequest):
     if store is None:
         raise HTTPException(404, "tienda no encontrada")
     log_event = _event_logger(store.id, req.session_id)
+    persist_image = _image_persister(store.id)
 
     async def eventos():
-        async for paso in procesar_turno(req.session_id, req.message, store, log_event):
+        async for paso in procesar_turno(req.session_id, req.message, store, log_event, persist_image):
             yield f"data: {json.dumps(paso, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(eventos(), media_type="text/event-stream")

@@ -11,6 +11,7 @@ y se verifica sobre eso. Efecto secundario útil: si una celda truena, los check
 """
 
 import asyncio
+import inspect
 import io
 import json
 import os
@@ -362,7 +363,10 @@ def test_dos_stores_responden_de_su_propio_catalogo():
                       "brand": "", "price": 99.0, "stock": 1, "image": ""}])
 
     def call(store, name, inp):
-        return agent.tool_funcs(store)[name](**inp)
+        # show_product_card es async (búsqueda perezosa de imagen); search_catalog
+        # sigue síncrono. Sin SERPAPI_KEY en el entorno de test no pega a la red.
+        output = agent.tool_funcs(store)[name](**inp)
+        return asyncio.run(output) if inspect.isawaitable(output) else output
 
     assert [r["sku"] for r in call(a, "search_catalog", {"query": "martillo"})] == ["A-1"]
     assert call(a, "search_catalog", {"query": "taladro"}) == []
@@ -455,6 +459,18 @@ def test_brand_url_templates_rellena_manual_url():
         agent.BRAND_URL_TEMPLATES = real
 
 
+def test_search_product_image_sin_key():
+    """Búsqueda perezosa de imagen (show_product_card): sin SERPAPI_KEY no debe
+    pegarle a la red -- así tests.py corre offline como siempre."""
+    real = os.environ.pop("SERPAPI_KEY", None)
+    try:
+        assert asyncio.run(agent.search_product_image("Truper", "Martillo")) is None
+        assert asyncio.run(agent.search_product_image("", "")) is None
+    finally:
+        if real is not None:
+            os.environ["SERPAPI_KEY"] = real
+
+
 def test_store_description():
     """Q0b — la descripción del negocio entra al <store_profile>, y el espejo con
     el notebook no se rompió.
@@ -544,6 +560,7 @@ if __name__ == "__main__":
     test_eventos_se_registran()
     test_parse_catalog_reporta_warnings()
     test_brand_url_templates_rellena_manual_url()
+    test_search_product_image_sin_key()
     test_store_description()
     test_quoting_no_toca_al_asistente()
     test_quoting_line_toma_precio_del_catalogo()
