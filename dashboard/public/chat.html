@@ -45,7 +45,9 @@
   html, body {
     height: 100%;
     margin: 0;
-    overflow: hidden; /* ponytail: el scroll vive solo en #messages, no en la página */
+    overflow: hidden; /* el scroll vive solo en #messages, no en la página */
+    position: fixed; /* bloquea el "scroll to focused input" nativo del navegador al abrir teclado */
+    width: 100%;
     background: var(--bg);
     color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -54,8 +56,7 @@
   #app {
     display: flex;
     flex-direction: column;
-    height: 100vh;
-    height: 100dvh; /* ponytail: 100vh en móvil cuenta el área tras la barra del navegador y desborda; dvh no */
+    height: 100vh; /* fallback; JS pisa esto con la altura real del visualViewport, teclado incluido */
     max-width: 720px;
     margin: 0 auto;
   }
@@ -261,6 +262,21 @@
   </div>
 
 <script>
+  // El teclado en móvil encoge el visualViewport, no el layout viewport (100vh se
+  // queda como estaba) — sin esto el navbar se va detrás del teclado en vez de
+  // que #messages ceda el espacio. Se aplica el alto directo a #app en px.
+  const appEl = document.getElementById("app");
+  function fitViewport() {
+    const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    appEl.style.height = h + "px";
+  }
+  fitViewport();
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", fitViewport);
+  } else {
+    window.addEventListener("resize", fitViewport);
+  }
+
   const API_URL = location.hostname === "localhost" ? "http://localhost:8000" : "https://api.altavision.ai";
 
   // M2: la sucursal se identifica por el token de su QR. next.config reescribe
