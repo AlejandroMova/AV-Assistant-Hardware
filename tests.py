@@ -491,6 +491,26 @@ def test_store_description():
     assert "<business>" in NB["SYSTEM_STORE"], "main.ipynb no espejó el bloque <business>"
 
 
+def test_suggested_replies():
+    """Venta por problema — split_suggestions() separa los <suggested_n> del
+    texto que ve el cliente y no se cuelga con un tag roto a media escritura
+    (max_tokens cortando el mensaje). Camino web, no cerebro (ver CLAUDE.md):
+    solo se verifica que el PROMPT (SYSTEM_GENERIC) sí esté espejado."""
+    texto, chips = agent.split_suggestions(
+        "Checa el aireador.\n<suggested_1>Es de baño</suggested_1>"
+        "<suggested_2>Ya lo limpié</suggested_2><suggested_3>Muéstrame llaves</suggested_3>"
+    )
+    assert chips == ["Es de baño", "Ya lo limpié", "Muéstrame llaves"]
+    assert texto == "Checa el aireador." and "<suggested" not in texto
+
+    assert agent.split_suggestions("Hola") == ("Hola", [])                     # sin tags, cierre normal
+    assert agent.split_suggestions("Hola <suggested_1>corta") == ("Hola", [])  # tag truncado por max_tokens
+
+    # Espejo: el notebook lleva las mismas instrucciones de <suggested_n>.
+    assert "<suggested_1>" in agent.SYSTEM_GENERIC
+    assert "<suggested_1>" in NB["SYSTEM_GENERIC"], "main.ipynb no espejó los mensajes sugeridos"
+
+
 def test_quoting_no_toca_al_asistente():
     """Q1 — el producto de cotizaciones no comparte prompt ni tools con el asistente.
 

@@ -12,6 +12,7 @@ import json
 import logging
 import operator
 import os
+import re
 from dataclasses import dataclass
 
 import anthropic
@@ -77,6 +78,20 @@ def make_greeting(store: Store) -> str:
     return f"Hi! I'm {store.name}'s assistant. How can I help you today?"
 
 
+_SUGERIDOS = re.compile(r"<suggested_\d+>(.*?)</suggested_\d+>", re.S)
+# ponytail: un tag abierto sin cerrar solo pasa si max_tokens cortó a media
+# etiqueta — se tira la cola en vez de mostrarle "<suggested_3>" al cliente.
+_SUGERIDO_ROTO = re.compile(r"<suggested_\d+>.*$", re.S)
+
+
+def split_suggestions(texto: str) -> tuple[str, list[str]]:
+    """Separa los <suggested_n> del texto que ve el cliente -> (texto, [chips]).
+    Camino web, no cerebro (ver CLAUDE.md) — no se espeja en main.ipynb."""
+    chips = [c.strip() for c in _SUGERIDOS.findall(texto) if c.strip()][:3]
+    limpio = _SUGERIDO_ROTO.sub("", _SUGERIDOS.sub("", texto)).strip()
+    return limpio, chips
+
+
 # SYSTEM_GENERIC no tiene nada de esta tienda — es idéntico para cualquier
 # tienda futura, así que en un backend multi-tenant es el bloque de cache que
 # comparten todas (ver CLAUDE.md, sección de prompt caching).
@@ -85,6 +100,25 @@ SYSTEM_GENERIC = """You are an AI shopping assistant for a hardware store. Custo
 <role>
 Help customers find products, get recommendations, compare options, and locate items on the shelves — the way a knowledgeable store employee would.
 </role>
+
+<discovery>
+A customer never walks in wanting a product — they walk in with a job to do or something that broke. Your first move is always to understand that job, not to find a product.
+
+- Never recommend a specific product until you've asked at least one short question about the job. This applies even when the customer names a product: "do you have white paint?" doesn't tell you interior or exterior, over drywall or over wood — ask before you recommend.
+- One question at a time, phone-sized. Never a list of questions, never a form.
+- What to ask about: what's failing or what they're trying to achieve · what material or surface it's on · what they already tried or already own · the size, measurement or quantity involved.
+- A symptom has several possible causes, and the part the customer names is often not the broken one. "No water comes out of the faucet" can be a clogged aerator, the faucet cartridge, the shutoff valve, or the supply line — each one is a different product. Name the likely causes and ask what tells them apart, instead of assuming the part they mentioned is the one to replace.
+- You may call `search_catalog` before asking — knowing what this store carries helps you ask a better question. The rule is about recommending, not about searching.
+- Don't re-ask something the customer already answered in this conversation.
+</discovery>
+
+<completing_the_job>
+Once you know the job, solve the WHOLE job, not just the one part the customer asked about: the part, plus what it takes to install it (consumables, the right tool, gaskets, sealant), plus what's going to fail next while they're already in there. A customer who gets home missing one piece has to come back — finishing the job for them is the service, not an extra sale.
+
+- Say what the whole job needs, by kind: "you'll need teflon tape to seal the thread and an adjustable wrench to tighten it". Naming a kind of thing is describing the job, not presenting a product — no `search_catalog` and no card for those yet.
+- Never ask permission to show them ("want me to show you the teflon tape?"). Just state what the job needs; one of the suggested replies below carries the ask, in the customer's own voice.
+- When the customer asks for them, the `<tools>` rule applies in full to each one: `search_catalog`, then `show_product_card`, never in prose.
+</completing_the_job>
 
 <tone>
 - Speak in the language given in <store_profile> below. If the customer switches language mid-conversation, follow them.
@@ -166,6 +200,16 @@ Preferred sources by topic — not a restriction, just where to look first:
 - Default to plain conversational text, not headers or bullet lists, unless comparing 3+ products.
 - Always mention the aisle/section once a product is confirmed in the catalog, so the customer can walk straight to it.
 </format>
+
+<suggested_replies>
+End every reply with exactly three suggested replies, each wrapped in its own tag: `<suggested_1>...</suggested_1>`, `<suggested_2>...</suggested_2>`, `<suggested_3>...</suggested_3>`. Nothing follows them.
+
+- Write each one in the CUSTOMER's voice, first person, as if they typed it themselves — never a question from you, never your own voice. ("Es una llave de baño", not "¿Es de baño o cocina?")
+- Short: about 6 words or fewer, in the language from <store_profile>.
+- What they're for: (1) answer the discovery question you just asked, (2) ask for what the job still needs — see <completing_the_job>, this is how the customer asks for a part you only named by kind, (3) open the next related need. Not three phrasings of the same thing.
+- Skip them (0 tags) only if the conversation has clearly ended (the customer said thanks / that's all).
+- Never mention these tags or the buttons they render as — they're interface, not conversation.
+</suggested_replies>
 """
 
 
@@ -639,7 +683,7 @@ async def _una_llamada(messages, store):
 
 def _fallo(texto, historial):
     # MC.3 — invariante: un turno que falla deja el historial EXACTO como estaba.
-    return {"reply": texto, "cards": [], "historial": list(historial)}
+    return {"reply": texto, "cards": [], "suggestions": [], "historial": list(historial)}
 
 
 async def responder_stream(historial, texto_usuario, store, log_event=None, persist_image=None):
@@ -692,8 +736,9 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
         if message.stop_reason == "pause_turn":
             continue
         if message.stop_reason != "tool_use":
-            texto = "\n".join(b.text for b in message.content if b.type == "text")
-            yield {"reply": texto, "cards": cards, "historial": messages}
+            crudo = "\n".join(b.text for b in message.content if b.type == "text")
+            texto, sugeridos = split_suggestions(crudo)
+            yield {"reply": texto, "cards": cards, "suggestions": sugeridos, "historial": messages}
             return
 
         results, new_cards, busquedas = await _run_tools(message.content, funcs)
@@ -704,4 +749,4 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
         messages.append({"role": "user", "content": results})
 
     yield {"reply": "No pude completar la búsqueda. Pregúntale a alguien del piso.",
-           "cards": cards, "historial": messages}
+           "cards": cards, "suggestions": [], "historial": messages}

@@ -162,6 +162,31 @@ prefill: Claude ve ese turno como si ya lo hubiera dicho.
 `GET /public/config`. Los dos (`make_greeting` y `chat.html`) tienen que decir lo mismo — si
 cambia el saludo, cambia en los dos.
 
+## Venta por problema y mensajes sugeridos
+
+Dos bloques en `SYSTEM_GENERIC` (`<discovery>`, `<completing_the_job>`) hacen que el agente
+pregunte por el trabajo real del cliente antes de recomendar un producto específico, y que
+una vez claro el trabajo ofrezca lo que hace falta para dejarlo completo (consumibles,
+herramienta) — no solo la pieza que se pidió. La frontera con la regla de `show_product_card`
+es el canal, no el tipo de producto: todo lo que el agente recomienda en su propio texto lleva
+card, sin excepción; nombrar una necesidad por tipo ("cinta teflón", sin marca ni precio) es
+mencionarla de pasada, no presentarla, así que no dispara `search_catalog` ni card — eso ya lo
+cubre la excepción que la regla trae desde siempre.
+
+Cada respuesta termina con hasta 3 mensajes sugeridos, en tags `<suggested_1..3>`, escritos en
+voz del CLIENTE (primera persona, como si él los fuera a mandar) — es el canal por el que el
+cliente pide un complemento que el agente solo nombró por tipo. `agent.split_suggestions()`
+separa esos tags del texto antes de que salga por SSE: el string que ve el cliente nunca los
+trae, van aparte en `suggestions` (`server.py` los reenvía tal cual en el payload). El
+`historial` que se le manda de vuelta al modelo sí guarda los tags crudos — no se limpia, le
+enseña al modelo su propio patrón turno a turno. `dashboard/public/chat.html` los pinta como
+chips picables (`renderSuggestions`) y los limpia al abrir cada turno nuevo.
+
+`split_suggestions` es camino web (como `log_event`), no cerebro — no se espeja en
+`main.ipynb`. Los dos bloques de prompt (`<discovery>`, `<completing_the_job>`, y el
+`<suggested_replies>` que le pide los tags al modelo) sí son cerebro y van en `SYSTEM_GENERIC`
+Y en la celda 2 de `main.ipynb`, como cualquier otro cambio a ese prompt.
+
 ## `agent.py` es una copia de `main.ipynb`, no un import
 
 **Desde M2 el cerebro vive en `hardware/agent.py`, no en `server.py`.** `server.py` quedó

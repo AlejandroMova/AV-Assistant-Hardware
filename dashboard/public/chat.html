@@ -247,6 +247,30 @@
   .card-manual:hover {
     text-decoration: underline;
   }
+
+  .suggestions {
+    flex-shrink: 0; /* mismo fix que .msg — ver arriba */
+    align-self: flex-start;
+    max-width: 90%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .chip {
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 8px 14px;
+    font-size: 14px;
+    font-family: inherit;
+    color: var(--accent);
+    background: var(--bg);
+    cursor: pointer;
+  }
+
+  .chip:hover {
+    background: var(--bg-assistant);
+  }
 </style>
 </head>
 <body>
@@ -450,7 +474,27 @@
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
+  // Chips de respuesta sugerida (voz del cliente, picar = enviarlo tal cual).
+  function renderSuggestions(list) {
+    if (!list || !list.length) return;
+    const wrap = document.createElement("div");
+    wrap.className = "suggestions";
+    list.forEach((texto) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip";
+      b.textContent = texto; // nunca innerHTML: es texto generado por el modelo
+      b.addEventListener("click", () => sendMessage(texto));
+      wrap.appendChild(b);
+    });
+    messagesEl.appendChild(wrap);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
   async function sendMessage(text) {
+    // Los chips del turno anterior ya no aplican una vez que el cliente
+    // contestó (a mano o picando uno) — se quitan al abrir el turno nuevo.
+    messagesEl.querySelectorAll(".suggestions").forEach((el) => el.remove());
     addMessage("user", text);
     const loadingEl = addLoadingBubble();
     sendEl.disabled = true;
@@ -475,7 +519,7 @@
       if (!res.ok) throw new Error("http " + res.status);
 
       // El backend manda SSE ("data: {...}\n\n"): eventos {status} mientras
-      // trabaja, y un último evento {reply, cards} que cierra el turno.
+      // trabaja, y un último evento {reply, cards, suggestions} que cierra el turno.
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
@@ -499,6 +543,7 @@
             loadingEl.remove();
             addMessage("assistant", data.reply);
             (data.cards || []).forEach(addProductCard);
+            renderSuggestions(data.suggestions);
           }
         }
       }

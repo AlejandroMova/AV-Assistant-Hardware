@@ -216,11 +216,11 @@ async def procesar_turno(session_id, mensaje, store, log_event=None, persist_ima
                         continue
                     sess.historial = _historial_inicial(store) if paso.get("reset") else paso["historial"]
                     sess.last_seen = time.monotonic()
-                    yield {"reply": paso["reply"], "cards": paso["cards"]}
+                    yield {"reply": paso["reply"], "cards": paso["cards"], "suggestions": paso.get("suggestions", [])}
         except TimeoutError:
             # Venció el deadline: no se toca sess.historial (invariante de MC.3).
             log.warning("turno excedió %ss (sesión %s)", TURN_DEADLINE, session_id)
-            yield {"reply": "Esto está tardando más de lo normal. ¿Me repites la pregunta?", "cards": []}
+            yield {"reply": "Esto está tardando más de lo normal. ¿Me repites la pregunta?", "cards": [], "suggestions": []}
 
 
 class ChatRequest(BaseModel):
