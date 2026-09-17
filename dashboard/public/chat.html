@@ -56,7 +56,11 @@
   #app {
     display: flex;
     flex-direction: column;
-    height: 100vh; /* fallback; JS pisa esto con la altura real del visualViewport, teclado incluido */
+    position: fixed; /* anclado al visualViewport real (JS mueve top/height), no al layout viewport */
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 100vh; /* fallback antes de que corra el JS */
     max-width: 720px;
     margin: 0 auto;
   }
@@ -262,17 +266,26 @@
   </div>
 
 <script>
-  // El teclado en móvil encoge el visualViewport, no el layout viewport (100vh se
-  // queda como estaba) — sin esto el navbar se va detrás del teclado en vez de
-  // que #messages ceda el espacio. Se aplica el alto directo a #app en px.
+  // El teclado en móvil encoge Y desplaza el visualViewport (offsetTop > 0),
+  // mientras el layout viewport (donde #app vive con position:fixed) no se
+  // mueve — sin trasladar #app por ese offsetTop, la navbar queda arriba de lo
+  // visible (parece "desaparecer") y el hueco entre el offset y el teclado se
+  // ve como espacio vacío debajo del composer. Se ancla top+height al
+  // visualViewport en cada resize/scroll suyo, que es cuando cambia.
   const appEl = document.getElementById("app");
   function fitViewport() {
-    const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-    appEl.style.height = h + "px";
+    const vv = window.visualViewport;
+    if (vv) {
+      appEl.style.height = vv.height + "px";
+      appEl.style.top = vv.offsetTop + "px";
+    } else {
+      appEl.style.height = window.innerHeight + "px";
+    }
   }
   fitViewport();
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", fitViewport);
+    window.visualViewport.addEventListener("scroll", fitViewport);
   } else {
     window.addEventListener("resize", fitViewport);
   }
