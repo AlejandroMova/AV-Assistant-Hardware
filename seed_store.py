@@ -11,6 +11,7 @@ reemplaza el catálogo de la sucursal, no duplica el tenant.
 La 2a forma sirve para la aceptación de M2 ("dos stores con catálogos distintos
 responden distinto en el mismo backend").
 """
+import asyncio
 import base64
 import secrets
 import sys
@@ -18,6 +19,7 @@ import sys
 import psycopg
 
 from agent import load_catalog
+from catalog_routes import _check_and_clean_catalog_urls
 from db import DATABASE_URL
 
 STORE_MAP = """
@@ -32,7 +34,7 @@ Pasillo 8: Adhesivos y selladores — pegamentos, silicón, resinas epóxicas, c
 Caja / Entrada — junto al Pasillo 1
 """.strip()
 
-CANONICAL = ["sku", "name", "description", "category", "brand", "price", "stock", "image"]
+CANONICAL = ["sku", "name", "description", "category", "brand", "price", "stock", "image", "manual_url"]
 
 
 def _qr_token():
@@ -41,6 +43,12 @@ def _qr_token():
 
 def seed(slug, name, store_name, csv_path):
     rows = load_catalog(csv_path)
+    # Mismo chequeo que la subida real por la web (M3): un manual_url/image generado
+    # por BRAND_URL_TEMPLATES que no carga se limpia antes de guardarse, no se queda
+    # roto -- seed_store.py es el atajo local, no debe saltarse esa protección.
+    for warning in asyncio.run(_check_and_clean_catalog_urls(rows)):
+        print(f"seed_store warning: {warning} ({csv_path})")
+
     with psycopg.connect(DATABASE_URL, autocommit=False) as conn:
         tenant = conn.execute(
             "INSERT INTO tenants (name, slug) VALUES (%s, %s)"
@@ -64,7 +72,8 @@ def seed(slug, name, store_name, csv_path):
         with conn.cursor() as cur:
             cur.executemany(
                 "INSERT INTO catalog_items (store_id, sku, name, description, category,"
-                " brand, price, stock, image) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                " brand, price, stock, image, manual_url)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 [(store_id, *[r[f] for f in CANONICAL]) for r in rows],
             )
         conn.execute(
