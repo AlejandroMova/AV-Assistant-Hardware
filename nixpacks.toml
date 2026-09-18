@@ -2,6 +2,15 @@
 # poster_gen.py truena en el primer cambio de marca en prod con
 # "Executable doesn't exist". --with-deps agrega también las libs de sistema
 # (fuentes, libnss, etc.) que Chromium headless necesita para renderizar.
+#
+# PLAYWRIGHT_BROWSERS_PATH fuerza el navegador a instalarse DENTRO de /app en
+# vez del default (~/.cache/ms-playwright, fuera del working dir) — Nixpacks
+# solo copia /app a la imagen final; sin esto, el build "instala" el
+# navegador pero el runtime lo ve como si nunca hubiera pasado (visto en vivo:
+# "Executable doesn't exist" en deploy logs pese a que el install corrió bien).
+[variables]
+PLAYWRIGHT_BROWSERS_PATH = "/app/.playwright-browsers"
+
 [phases.install]
 cmds = [
   "pip install -r requirements.txt",
