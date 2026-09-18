@@ -1,0 +1,9 @@
+# Railway (Nixpacks) no instala el binario de Chromium por defecto — sin esto,
+# poster_gen.py truena en el primer cambio de marca en prod con
+# "Executable doesn't exist". --with-deps agrega también las libs de sistema
+# (fuentes, libnss, etc.) que Chromium headless necesita para renderizar.
+[phases.install]
+cmds = [
+  "pip install -r requirements.txt",
+  "playwright install --with-deps chromium",
+]
