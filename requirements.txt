@@ -8,5 +8,3 @@ pyjwt[crypto]
 httpx
 fpdf2
 openpyxl
-playwright
-qrcode[pil]

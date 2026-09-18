@@ -3,10 +3,6 @@ PLAN-DASHBOARD.md: el superadmin baja el QR/logo/colores de /superadmin/qr, se l
 pasa a Claude Design, y el/los cartel(es) resultantes vuelven aquí. El admin de esa
 tienda solo los ve y los descarga para imprimir — nunca sube.
 
-El cartel default ya no depende solo de ese paso manual: poster_gen.py sube por
-este mismo camino (put_blob + insert_asset, abajo) cada vez que cambia la marca.
-El flujo manual sigue vivo para tamaños/idiomas especiales.
-
 Varios assets por tienda A PROPÓSITO: `store_assets` es 1-a-muchos (tabloide y
 carta, español e inglés, entrada y pasillo, etc.), no una columna en `stores` que
 solo aguantara uno. Subir NUNCA pisa uno existente — agrega una fila; borrar es un
@@ -39,39 +35,6 @@ EXT_BY_TYPE = {
 BLOB_TOKEN = os.getenv("BLOB_READ_WRITE_TOKEN", "").strip()
 
 
-async def put_blob(path: str, raw: bytes, content_type: str) -> str:
-    """PUT directo a la API REST de Vercel Blob, CON sufijo random: a diferencia
-    del logo de branding_routes (1 por tenant, se reemplaza), aquí puede haber
-    varios del mismo kind/path — cada uno necesita su propia URL. Compartido con
-    poster_gen.regenerate_posters_for_tenant, que sube por el mismo camino."""
-    if not BLOB_TOKEN:
-        raise HTTPException(500, "BLOB_READ_WRITE_TOKEN no configurado en el backend")
-    async with httpx.AsyncClient(timeout=15.0) as c:
-        r = await c.put(
-            f"https://blob.vercel-storage.com/{path}",
-            content=raw,
-            headers={
-                "authorization": f"Bearer {BLOB_TOKEN}",
-                "x-content-type": content_type,
-                "x-add-random-suffix": "1",
-            },
-        )
-    if r.status_code >= 400:
-        raise HTTPException(502, f"Vercel Blob rechazó la subida: {r.status_code} {r.text[:200]}")
-    url = r.json().get("url")
-    if not url:
-        raise HTTPException(502, "Vercel Blob no devolvió una url")
-    return url
-
-
-async def insert_asset(store_id: str, kind: str, label: str | None, url: str) -> dict:
-    return await db.query_one(
-        "INSERT INTO store_assets (store_id, kind, label, url) VALUES (%s, %s, %s, %s)"
-        " RETURNING id, kind, label, url, created_at",
-        (store_id, kind, label, url),
-    )
-
-
 @router.post("/{sid}/assets/{kind}", status_code=201)
 async def upload_asset(
     sid: str,
@@ -94,12 +57,37 @@ async def upload_asset(
         raise HTTPException(400, "no llegó ningún archivo")
     if len(raw) > MAX_ASSET_BYTES:
         raise HTTPException(413, "el archivo pasa de 10MB")
+    if not BLOB_TOKEN:
+        raise HTTPException(500, "BLOB_READ_WRITE_TOKEN no configurado en el backend")
     store = await db.query_one("SELECT id FROM stores WHERE id = %s", (sid,))
     if store is None:
         raise HTTPException(404, "tienda no encontrada")
 
-    url = await put_blob(f"assets/{sid}-{kind}.{ext}", raw, content_type)
-    return await insert_asset(sid, kind, label, url)
+    # Mismo PUT directo a la API REST de Vercel Blob que branding_routes.upload_logo,
+    # pero CON sufijo random: a diferencia del logo (1 por tenant, se reemplaza),
+    # aquí puede haber varios del mismo kind — cada uno necesita su propia URL.
+    path = f"assets/{sid}-{kind}.{ext}"
+    async with httpx.AsyncClient(timeout=15.0) as c:
+        r = await c.put(
+            f"https://blob.vercel-storage.com/{path}",
+            content=raw,
+            headers={
+                "authorization": f"Bearer {BLOB_TOKEN}",
+                "x-content-type": content_type,
+                "x-add-random-suffix": "1",
+            },
+        )
+    if r.status_code >= 400:
+        raise HTTPException(502, f"Vercel Blob rechazó la subida: {r.status_code} {r.text[:200]}")
+    url = r.json().get("url")
+    if not url:
+        raise HTTPException(502, "Vercel Blob no devolvió una url")
+
+    return await db.query_one(
+        "INSERT INTO store_assets (store_id, kind, label, url) VALUES (%s, %s, %s, %s)"
+        " RETURNING id, kind, label, url, created_at",
+        (sid, kind, label, url),
+    )
 
 
 @router.delete("/{sid}/assets/{asset_id}", status_code=204)

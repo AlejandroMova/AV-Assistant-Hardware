@@ -3,13 +3,6 @@
 Un solo diseño (`poster_plantilla.html`) + un JSON por tienda = un póster por sucursal,
 con su QR, su logo y sus colores.
 
-**Esto es para iterar el diseño en local.** La generación real por tenant (logo y
-color de `/admin/marca`, QR de cada tienda) corre sola desde `hardware/poster_gen.py`
-cada vez que cambia la marca, y sube el resultado a `/admin/impresos` — no toca
-`tiendas.json`. Si cambias `poster_plantilla.html` aquí, ese cambio también aplica
-al generador automático (lee el mismo archivo); si cambias `tiendas.json`, es solo
-para tus pruebas locales.
-
 ## Instalación
 
 ```bash
