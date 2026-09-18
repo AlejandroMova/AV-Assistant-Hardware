@@ -5,13 +5,19 @@
 #
 # El navegador tiene que instalarse DENTRO de /app (Nixpacks solo copia /app a
 # la imagen final) en vez del default (~/.cache/ms-playwright) — para eso hace
-# falta PLAYWRIGHT_BROWSERS_PATH=/app/.playwright-browsers. Confirmado en vivo
-# que [variables] aquí NO llega al contenedor de runtime (solo build, si acaso)
-# — hay que declararla como variable del servicio en Railway (Settings →
-# Variables), no aquí. Sin eso, el build "instala" bien pero el runtime sigue
-# buscando en ~/.cache y truena con "Executable doesn't exist".
+# falta PLAYWRIGHT_BROWSERS_PATH=/app/.playwright-browsers EN LOS DOS LADOS:
+# build (para que se instale ahí) y runtime (para que lo busque ahí).
+#
+# Confirmado en vivo, en ese orden:
+# 1. [variables] aquí no llegó al runtime -> se agregó como variable del
+#    servicio en Railway (Settings -> Variables). Eso sí llegó al runtime
+#    (el error cambió de ruta a /app/.playwright-browsers/...).
+# 2. Pero el build igual instaló en la ruta default -> las variables del
+#    servicio no se exponen (o no se expusieron esa vez) al entorno de build.
+# Por eso va explícita aquí, en el comando mismo: no depende de si Railway
+# expone o no la variable del servicio al build.
 [phases.install]
 cmds = [
   "pip install -r requirements.txt",
-  "playwright install --with-deps chromium",
+  "PLAYWRIGHT_BROWSERS_PATH=/app/.playwright-browsers playwright install --with-deps chromium",
 ]
