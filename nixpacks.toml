@@ -3,14 +3,13 @@
 # "Executable doesn't exist". --with-deps agrega también las libs de sistema
 # (fuentes, libnss, etc.) que Chromium headless necesita para renderizar.
 #
-# PLAYWRIGHT_BROWSERS_PATH fuerza el navegador a instalarse DENTRO de /app en
-# vez del default (~/.cache/ms-playwright, fuera del working dir) — Nixpacks
-# solo copia /app a la imagen final; sin esto, el build "instala" el
-# navegador pero el runtime lo ve como si nunca hubiera pasado (visto en vivo:
-# "Executable doesn't exist" en deploy logs pese a que el install corrió bien).
-[variables]
-PLAYWRIGHT_BROWSERS_PATH = "/app/.playwright-browsers"
-
+# El navegador tiene que instalarse DENTRO de /app (Nixpacks solo copia /app a
+# la imagen final) en vez del default (~/.cache/ms-playwright) — para eso hace
+# falta PLAYWRIGHT_BROWSERS_PATH=/app/.playwright-browsers. Confirmado en vivo
+# que [variables] aquí NO llega al contenedor de runtime (solo build, si acaso)
+# — hay que declararla como variable del servicio en Railway (Settings →
+# Variables), no aquí. Sin eso, el build "instala" bien pero el runtime sigue
+# buscando en ~/.cache y truena con "Executable doesn't exist".
 [phases.install]
 cmds = [
   "pip install -r requirements.txt",
