@@ -195,6 +195,9 @@ async def rotate_token(sid: str):
     # Regenera qr_token: el cartel viejo y toda copia en historiales ajenos dejan
     # de resolver. El caché de load_store_by_token expira solo (TTL 60s) — sin
     # invalidación explícita, igual que el resto del proyecto.
+    # TODO: el/los cartel(es) auto-generados (poster_gen.py) quedan con el QR
+    # viejo hasta el próximo cambio de marca — no se regeneran aquí a propósito
+    # (fuera de alcance, ver plan de posters automáticos).
     row = await db.query_one(
         "UPDATE stores SET qr_token = %s WHERE id = %s RETURNING id, name, qr_token",
         (_qr_token(), sid),

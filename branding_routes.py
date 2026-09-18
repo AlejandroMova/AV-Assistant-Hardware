@@ -19,11 +19,12 @@ import os
 import re
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, field_validator
 
 import auth
 import db
+import poster_gen
 
 router = APIRouter(prefix="/api/branding")
 
@@ -90,6 +91,7 @@ async def get_branding(
 @router.put("")
 async def update_branding(
     body: BrandingIn,
+    background_tasks: BackgroundTasks,
     tenant_id: str | None = Query(None),
     user: dict = Depends(auth.current_user),
 ):
@@ -104,12 +106,17 @@ async def update_branding(
     )
     if row is None:
         raise HTTPException(404, "tenant no encontrado")
+    # En background: no bloquear el guardado del color con el arranque de
+    # Chromium (~1-2s). Los carteles viejos se quedan como historial, nunca
+    # se pisan (ver poster_gen.regenerate_posters_for_tenant).
+    background_tasks.add_task(poster_gen.regenerate_posters_for_tenant, tid)
     return row
 
 
 @router.post("/logo")
 async def upload_logo(
     request: Request,
+    background_tasks: BackgroundTasks,
     tenant_id: str | None = Query(None),
     user: dict = Depends(auth.current_user),
 ):
@@ -157,6 +164,7 @@ async def upload_logo(
     )
     if row is None:
         raise HTTPException(404, "tenant no encontrado")
+    background_tasks.add_task(poster_gen.regenerate_posters_for_tenant, tid)
     return row
 
 

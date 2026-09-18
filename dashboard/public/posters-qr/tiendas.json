@@ -1,0 +1,42 @@
+{
+  "defaults": {
+    "ETIQUETA": "Asistente con IA",
+    "TITULAR_L1": "Pregunta antes",
+    "TITULAR_L2": "de comprar",
+    "TAM_TITULAR": 70,
+    "SUBTITULO": "Llévate lo correcto a la primera. Escanea y pregunta.",
+    "CTA": "ESCANÉAME",
+    "PIE_1": "Gratis",
+    "PIE_2": "Sin descargar apps",
+    "PIE_3": "24/7",
+    "MASCOTA": "../assets/mascota.png",
+    "COLOR_FONDO": "#16253D",
+    "COLOR_ACENTO": "#FF8A2B",
+    "COLOR_TITULAR": "#FFFFFF",
+    "COLOR_SUB": "#A9C2E0",
+    "COLOR_FONDO_PIE": "transparent",
+    "COLOR_TEXTO_PIE": "#FFFFFF",
+    "COLOR_LINEA_PIE": "rgba(255,255,255,.18)"
+  },
+  "tiendas": [
+    {
+      "nombre": "materiales-americas-centro",
+      "LOGO": "../assets/logo-americas.png",
+      "QR": "qr/centro.png",
+      "COLOR_FONDO": "#0B4B98",
+      "COLOR_ACENTO": "#E30B2E",
+      "COLOR_TITULAR": "#FFFFFF",
+      "COLOR_SUB": "#CFE0F3",
+      "COLOR_TEXTO_PIE": "#FFFFFF"
+    },
+    {
+      "nombre": "generico-oscuro",
+      "LOGO": "../assets/logo-americas.png",
+      "QR": "qr/centro.png",
+      "TITULAR_L1": "¿Dudas?",
+      "TITULAR_L2": "Aquí te ayudamos",
+      "TAM_TITULAR": 72,
+      "SUBTITULO": "Pregunta lo que sea, cuando sea. Te respondemos al instante."
+    }
+  ]
+}
