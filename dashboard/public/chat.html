@@ -834,6 +834,12 @@
       updateCartBadge();
       cartDialog.close();
       showTicket(data.number, data.total, lines);
+      // Queda en el historial del chat aunque el cliente cierre el ticket o
+      // siga comprando — no depende de que el modal (que sí desaparece) siga abierto.
+      addMessage(
+        "assistant",
+        `✅ Tu orden **#${data.number}** (${money(data.total)}) está lista. Pasa al mostrador con tu número.`,
+      );
     } catch (err) {
       cartErrorEl.textContent = "No se pudo enviar tu orden. Intenta de nuevo.";
       cartErrorEl.hidden = false;
