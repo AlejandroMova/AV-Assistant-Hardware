@@ -365,23 +365,28 @@
     text-align: center;
   }
 
+  /* El nombre va en su propia línea completa (flex-basis 100% fuerza el salto)
+     y precio/cantidad/subtotal/quitar en la línea de abajo — en un nombre largo
+     ("Pintura vinílica interior blanca 1 galón") ya no compiten por el mismo
+     renglón angosto ni el precio queda flotando a media altura del texto. */
   .cart-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
+    column-gap: 12px;
+    row-gap: 6px;
     padding: 14px 0;
     border-bottom: 1px solid var(--border);
   }
 
   .cart-row-name {
-    flex: 1;
+    flex: 1 1 100%;
     min-width: 0;
     font-size: 16px;
     font-weight: 500;
   }
 
   .cart-row-price {
-    flex-shrink: 0;
     font-size: 14px;
     color: var(--muted);
   }
@@ -391,6 +396,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    margin-left: auto; /* empuja cantidad+subtotal+quitar al extremo derecho de su línea */
   }
 
   .cart-qty button {
