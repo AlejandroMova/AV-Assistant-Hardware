@@ -58,11 +58,14 @@ function OrderCard({
           {order.store_name} ·{" "}
           {new Date(order.created_at).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" })}
         </p>
-        <ul className="space-y-0.5 text-sm">
+        <ul className="space-y-1.5 text-sm">
           {order.lines.map((l) => (
-            <li key={l.sku} className="flex justify-between gap-2">
-              <span className="min-w-0 truncate">
-                {l.qty} × {l.name}
+            <li key={l.sku} className="flex justify-between gap-3">
+              <span className="min-w-0">
+                <span className="block">
+                  {l.qty} × {l.name}
+                </span>
+                <span className="font-mono text-xs text-muted-foreground">SKU {l.sku}</span>
               </span>
               <span className="shrink-0 text-muted-foreground">{money(l.price * l.qty)}</span>
             </li>
@@ -111,7 +114,7 @@ function Section({
       {orders.length === 0 ? (
         <p className="text-sm text-muted-foreground">{empty}</p>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2">
           {orders.map((o) => (
             <OrderCard key={o.id} order={o} me={me} isAdmin={isAdmin} onChanged={onChanged} />
           ))}
@@ -170,7 +173,7 @@ export function OrdersBoard({ me, isAdmin }: { me: string; isAdmin: boolean }) {
           <summary className="cursor-pointer text-sm font-semibold uppercase tracking-wide text-muted-foreground">
             Completadas hoy ({completed.length})
           </summary>
-          <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-3 grid gap-4 sm:grid-cols-2">
             {completed.map((o) => (
               <OrderCard key={o.id} order={o} me={me} isAdmin={isAdmin} onChanged={refresh} />
             ))}
