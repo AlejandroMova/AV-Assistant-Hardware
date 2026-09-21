@@ -302,7 +302,7 @@ def test_lock_serializa():
         agent._una_llamada = real
 
     assert max(pico) == 1, f"los turnos no se serializaron (pico {max(pico)})"
-    assert any("reply" in p for p in r1) and any("reply" in p for p in r2)
+    assert any("messages" in p for p in r1) and any("messages" in p for p in r2)
     assert any(p.get("status", "").startswith("Espera") for p in r1 + r2), "el 2º turno no vio ocupado al 1º"
 
 
@@ -346,7 +346,7 @@ def test_error_no_corrompe_historial():
     finally:
         agent._una_llamada = real
 
-    assert final is not None and final["reply"]
+    assert final is not None and final["messages"]
     assert final["historial"] == original, "un turno fallido alteró el historial devuelto"
     assert entrada == original, "responder_stream mutó el historial de entrada en su lugar"
 
@@ -491,23 +491,32 @@ def test_store_description():
     assert "<business>" in NB["SYSTEM_STORE"], "main.ipynb no espejó el bloque <business>"
 
 
-def test_suggested_replies():
-    """Venta por problema — split_suggestions() separa los <suggested_n> del
-    texto que ve el cliente y no se cuelga con un tag roto a media escritura
-    (max_tokens cortando el mensaje). Camino web, no cerebro (ver CLAUDE.md):
-    solo se verifica que el PROMPT (SYSTEM_GENERIC) sí esté espejado."""
-    texto, chips = agent.split_suggestions(
-        "Checa el aireador.\n<suggested_1>Es de baño</suggested_1>"
+def test_split_reply():
+    """Venta por problema — split_reply() separa las burbujas <msg_n> y los
+    chips <suggested_n> del texto del modelo, y no se cuelga con un tag roto a
+    media escritura (max_tokens cortando el mensaje). Camino web, no cerebro
+    (ver CLAUDE.md): solo se verifica que el PROMPT (SYSTEM_GENERIC) sí esté
+    espejado en el notebook."""
+    mensajes, chips = agent.split_reply(
+        "<msg_1>Checa el aireador.</msg_1><msg_2>Puede ser la válvula.</msg_2>"
+        "<suggested_1>Es de baño</suggested_1>"
         "<suggested_2>Ya lo limpié</suggested_2><suggested_3>Muéstrame llaves</suggested_3>"
     )
+    assert mensajes == ["Checa el aireador.", "Puede ser la válvula."]
     assert chips == ["Es de baño", "Ya lo limpié", "Muéstrame llaves"]
-    assert texto == "Checa el aireador." and "<suggested" not in texto
 
-    assert agent.split_suggestions("Hola") == ("Hola", [])                     # sin tags, cierre normal
-    assert agent.split_suggestions("Hola <suggested_1>corta") == ("Hola", [])  # tag truncado por max_tokens
+    # Sin <msg_n> (no debería pasar, pero por si acaso): todo el texto se manda
+    # como un solo mensaje en vez de perderse.
+    assert agent.split_reply("Hola") == (["Hola"], [])
 
-    # Espejo: el notebook lleva las mismas instrucciones de <suggested_n>.
-    assert "<suggested_1>" in agent.SYSTEM_GENERIC
+    # Tag roto a media escritura (max_tokens cortó ahí) — se tira la cola en
+    # vez de mostrarle el tag literal al cliente.
+    assert agent.split_reply("<msg_1>Hola</msg_1><msg_2>corta") == (["Hola"], [])
+    assert agent.split_reply("<msg_1>Hola</msg_1><suggested_1>corta") == (["Hola"], [])
+
+    # Espejo: el notebook lleva las mismas instrucciones de <msg_n>/<suggested_n>.
+    assert "<msg_1>" in agent.SYSTEM_GENERIC and "<suggested_1>" in agent.SYSTEM_GENERIC
+    assert "<msg_1>" in NB["SYSTEM_GENERIC"], "main.ipynb no espejó las burbujas <msg_n>"
     assert "<suggested_1>" in NB["SYSTEM_GENERIC"], "main.ipynb no espejó los mensajes sugeridos"
 
 
@@ -605,6 +614,7 @@ if __name__ == "__main__":
     test_brand_url_templates_rellena_manual_url()
     test_search_product_image_sin_key()
     test_store_description()
+    test_split_reply()
     test_quoting_no_toca_al_asistente()
     test_quoting_line_toma_precio_del_catalogo()
     test_quoting_totales()

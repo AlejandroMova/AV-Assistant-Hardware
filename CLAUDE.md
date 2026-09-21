@@ -135,7 +135,7 @@ Va en `TOOLS` entre `show_product_card_schema` y `search_catalog_schema` — el 
 Cierra el ciclo: ejecuta los tools que Claude pide y vuelve a llamar a la API hasta que hay respuesta final. Dos versiones de la misma lógica, a propósito — la de web app se copia a un módulo del backend y no debe arrastrar el REPL.
 
 - **`run_conversation(messages, max_turns=10)`** — versión notebook. Muta `messages` (historial en vivo) y regresa el texto final. `repl()` la envuelve con `input()` para probar en Jupyter.
-- **`responder_stream(historial, texto_usuario, store, log_event=None)`** — versión web app, en `agent.py` (M2: `store` trae catálogo/mapa/nombre; `log_event` es el callback opcional que `server.py` cablea para poblar `events`). Generador: durante cada turno hace `yield` de un string de status ("Buscando en catálogo…", etc.) apenas el modelo *empieza* a llamar un tool, y termina con un solo `yield` de dict `{reply, cards, historial}` en JSON puro (`model_dump(mode="json", exclude_none=True)` — el `exclude_none` importa: sin él, `get_final_message()` deja un campo `parsed_output: null` en cada bloque que la API rechaza al reenviarlo en el próximo turno). `chat_endpoint` envuelve esto en `StreamingResponse` (SSE) para que el frontend actualice el mensaje de "escribiendo…" en vivo. Usa `client.messages.stream()` en vez de `.create()` — es la única diferencia real contra `run_conversation`: mismo `stop_reason`, mismo despacho de tools, mismo orden, solo que streameado para saber que un tool "está corriendo" mientras corre y no después de que ya contestó. Es transporte, no cerebro — no hace falta reflejarlo en el notebook, que no tiene UI a la que darle progreso.
+- **`responder_stream(historial, texto_usuario, store, log_event=None)`** — versión web app, en `agent.py` (M2: `store` trae catálogo/mapa/nombre; `log_event` es el callback opcional que `server.py` cablea para poblar `events`). Generador: durante cada turno hace `yield` de un string de status ("Buscando en catálogo…", etc.) apenas el modelo *empieza* a llamar un tool, y termina con un solo `yield` de dict `{messages, cards, suggestions, historial}` en JSON puro (`model_dump(mode="json", exclude_none=True)` — el `exclude_none` importa: sin él, `get_final_message()` deja un campo `parsed_output: null` en cada bloque que la API rechaza al reenviarlo en el próximo turno). `chat_endpoint` envuelve esto en `StreamingResponse` (SSE) para que el frontend actualice el mensaje de "escribiendo…" en vivo. Usa `client.messages.stream()` en vez de `.create()` — es la única diferencia real contra `run_conversation`: mismo `stop_reason`, mismo despacho de tools, mismo orden, solo que streameado para saber que un tool "está corriendo" mientras corre y no después de que ya contestó. Es transporte, no cerebro — no hace falta reflejarlo en el notebook, que no tiene UI a la que darle progreso.
 
 Sigue llamando tools mientras `stop_reason == "tool_use"`, y solo entonces: encadena `web_search` → `search_catalog` → `search_catalog` sin límite fijo. `max_turns` cuenta idas y vueltas, no tools. Los `tool_use` paralelos de un mismo mensaje se responden con todos los `tool_result` en **un solo** mensaje de usuario — partirlos le enseña al modelo a dejar de llamar en paralelo.
 
@@ -162,30 +162,41 @@ prefill: Claude ve ese turno como si ya lo hubiera dicho.
 `GET /public/config`. Los dos (`make_greeting` y `chat.html`) tienen que decir lo mismo — si
 cambia el saludo, cambia en los dos.
 
-## Venta por problema y mensajes sugeridos
+## Venta por problema, burbujas y mensajes sugeridos
 
-Dos bloques en `SYSTEM_GENERIC` (`<discovery>`, `<completing_the_job>`) hacen que el agente
-pregunte por el trabajo real del cliente antes de recomendar un producto específico, y que
-una vez claro el trabajo ofrezca lo que hace falta para dejarlo completo (consumibles,
-herramienta) — no solo la pieza que se pidió. La frontera con la regla de `show_product_card`
-es el canal, no el tipo de producto: todo lo que el agente recomienda en su propio texto lleva
-card, sin excepción; nombrar una necesidad por tipo ("cinta teflón", sin marca ni precio) es
-mencionarla de pasada, no presentarla, así que no dispara `search_catalog` ni card — eso ya lo
-cubre la excepción que la regla trae desde siempre.
+Cuatro bloques en `SYSTEM_GENERIC` hacen que el agente venda por problema en vez de por
+producto: `<discovery>` (pregunta por el trabajo real antes de recomendar), `<completing_the_job>`
+(una vez claro el trabajo, lo resuelve completo), `<quantities>` (calcula la cantidad a comprar
+en cuanto sabe tamaño + rendimiento, sin que se lo pidan) y `<multi_message>` (parte la
+respuesta en burbujas cortas en vez de un párrafo).
 
-Cada respuesta termina con hasta 3 mensajes sugeridos, en tags `<suggested_1..3>`, escritos en
-voz del CLIENTE (primera persona, como si él los fuera a mandar) — es el canal por el que el
-cliente pide un complemento que el agente solo nombró por tipo. `agent.split_suggestions()`
-separa esos tags del texto antes de que salga por SSE: el string que ve el cliente nunca los
-trae, van aparte en `suggestions` (`server.py` los reenvía tal cual en el payload). El
-`historial` que se le manda de vuelta al modelo sí guarda los tags crudos — no se limpia, le
-enseña al modelo su propio patrón turno a turno. `dashboard/public/chat.html` los pinta como
-chips picables (`renderSuggestions`) y los limpia al abrir cada turno nuevo.
+**Card ahora vs. mención + chip** (`<completing_the_job>`): lo que el trabajo DEFINITIVAMENTE
+necesita (la herramienta, no solo la pieza) lleva `search_catalog` + `show_product_card` en el
+MISMO turno que el producto principal — nunca esperar a que el cliente lo pida. Lo que solo
+PODRÍA hacer falta, porque depende de una condición aún sin confirmar ("si hay grietas, también
+necesitas masilla"), se queda como mención por tipo en texto, sin card — ahí es donde entra un
+chip sugerido, para que el cliente confirme la condición y lo pida.
 
-`split_suggestions` es camino web (como `log_event`), no cerebro — no se espeja en
-`main.ipynb`. Los dos bloques de prompt (`<discovery>`, `<completing_the_job>`, y el
-`<suggested_replies>` que le pide los tags al modelo) sí son cerebro y van en `SYSTEM_GENERIC`
-Y en la celda 2 de `main.ipynb`, como cualquier otro cambio a ese prompt.
+**Dos familias de tags, mismo mecanismo, un solo parser.** `<msg_1>`, `<msg_2>`... son las
+burbujas del propio agente (una idea por tag, ver `<multi_message>`); `<suggested_1..3>` son
+los chips en voz del CLIENTE (primera persona, como si él los fuera a mandar) — el canal por el
+que pide un complemento que el agente solo nombró por tipo. `agent._extraer_tags()` es el regex
+compartido entre ambas familias (mismo contrato: un tag abierto sin cerrar por `max_tokens`
+se tira, no se le muestra crudo al cliente); `agent.split_reply()` lo usa dos veces y regresa
+`(mensajes, chips)`. Si el modelo no usó `<msg_n>` (no debería, pero por si acaso), el texto
+completo se manda como un solo mensaje en vez de perderse.
+
+El payload que sale por SSE es `{messages: [...], cards: [...], suggestions: [...]}` —
+`messages` es una LISTA, no un string; `server.py` la reenvía tal cual y `chat.html` pinta cada
+elemento como su propia burbuja (`addMessage` una vez por mensaje), luego las cards, luego los
+chips (`renderSuggestions`, que se limpian al abrir cada turno nuevo). El `historial` que se le
+manda de vuelta al modelo sí guarda los tags crudos — no se limpia, le enseña al modelo su
+propio patrón turno a turno.
+
+`split_reply`/`_extraer_tags` son camino web (como `log_event`), no cerebro — no se espejan en
+`main.ipynb`. Los bloques de prompt (`<discovery>`, `<completing_the_job>`, `<quantities>`,
+`<multi_message>`, `<suggested_replies>`) sí son cerebro y van en `SYSTEM_GENERIC` Y en la
+celda 2 de `main.ipynb`, como cualquier otro cambio a ese prompt.
 
 ## `agent.py` es una copia de `main.ipynb`, no un import
 

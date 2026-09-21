@@ -203,7 +203,8 @@ def _image_persister(store_id):
 async def procesar_turno(session_id, mensaje, store, log_event=None, persist_image=None):
     """Serializa el turno contra su sesión y persiste el historial. Async
     generator de dicts listos para SSE: {"status": ...} en vivo, y
-    {"reply", "cards"} al cerrar.
+    {"messages", "cards", "suggestions"} al cerrar — "messages" es una lista de
+    burbujas (<msg_n> del modelo, ver agent.split_reply), no un solo string.
 
     El lock se toma AQUÍ, no en chat_endpoint: StreamingResponse corre el
     generador de forma perezosa (MC.2)."""
@@ -221,11 +222,11 @@ async def procesar_turno(session_id, mensaje, store, log_event=None, persist_ima
                         continue
                     sess.historial = _historial_inicial(store) if paso.get("reset") else paso["historial"]
                     sess.last_seen = time.monotonic()
-                    yield {"reply": paso["reply"], "cards": paso["cards"], "suggestions": paso.get("suggestions", [])}
+                    yield {"messages": paso["messages"], "cards": paso["cards"], "suggestions": paso.get("suggestions", [])}
         except TimeoutError:
             # Venció el deadline: no se toca sess.historial (invariante de MC.3).
             log.warning("turno excedió %ss (sesión %s)", TURN_DEADLINE, session_id)
-            yield {"reply": "Esto está tardando más de lo normal. ¿Me repites la pregunta?", "cards": [], "suggestions": []}
+            yield {"messages": ["Esto está tardando más de lo normal. ¿Me repites la pregunta?"], "cards": [], "suggestions": []}
 
 
 class ChatRequest(BaseModel):

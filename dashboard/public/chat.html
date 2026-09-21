@@ -1021,7 +1021,8 @@
       if (!res.ok) throw new Error("http " + res.status);
 
       // El backend manda SSE ("data: {...}\n\n"): eventos {status} mientras
-      // trabaja, y un último evento {reply, cards, suggestions} que cierra el turno.
+      // trabaja, y un último evento {messages, cards, suggestions} que cierra el
+      // turno — "messages" es una lista, cada una su propia burbuja.
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
@@ -1043,7 +1044,7 @@
             setLoadingStatus(loadingEl, data.status);
           } else {
             loadingEl.remove();
-            addMessage("assistant", data.reply);
+            (data.messages || []).forEach((texto) => addMessage("assistant", texto));
             (data.cards || []).forEach(addProductCard);
             renderSuggestions(data.suggestions);
           }

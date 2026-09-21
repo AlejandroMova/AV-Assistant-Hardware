@@ -78,18 +78,28 @@ def make_greeting(store: Store) -> str:
     return f"Hi! I'm {store.name}'s assistant. How can I help you today?"
 
 
-_SUGERIDOS = re.compile(r"<suggested_\d+>(.*?)</suggested_\d+>", re.S)
-# ponytail: un tag abierto sin cerrar solo pasa si max_tokens cortó a media
-# etiqueta — se tira la cola en vez de mostrarle "<suggested_3>" al cliente.
-_SUGERIDO_ROTO = re.compile(r"<suggested_\d+>.*$", re.S)
+def _extraer_tags(texto: str, prefijo: str) -> tuple[str, list[str]]:
+    """Quita <prefijo_n>...</prefijo_n> del texto -> (texto_sin_esas_tags, [contenidos]).
+    Un solo regex compartido entre <suggested_n> y <msg_n> — mismo contrato, mismo
+    caso real que cubre: un tag abierto sin cerrar (max_tokens cortó a media
+    etiqueta) se tira en vez de mostrarle "<msg_3>" al cliente."""
+    cerrado = re.compile(rf"<{prefijo}_\d+>(.*?)</{prefijo}_\d+>", re.S)
+    roto = re.compile(rf"<{prefijo}_\d+>.*$", re.S)
+    items = [c.strip() for c in cerrado.findall(texto) if c.strip()]
+    limpio = roto.sub("", cerrado.sub("", texto)).strip()
+    return limpio, items
 
 
-def split_suggestions(texto: str) -> tuple[str, list[str]]:
-    """Separa los <suggested_n> del texto que ve el cliente -> (texto, [chips]).
-    Camino web, no cerebro (ver CLAUDE.md) — no se espeja en main.ipynb."""
-    chips = [c.strip() for c in _SUGERIDOS.findall(texto) if c.strip()][:3]
-    limpio = _SUGERIDO_ROTO.sub("", _SUGERIDOS.sub("", texto)).strip()
-    return limpio, chips
+def split_reply(texto: str) -> tuple[list[str], list[str]]:
+    """Separa <msg_n> (burbujas) y <suggested_n> (chips) del texto del modelo
+    -> (mensajes, chips). Camino web, no cerebro (ver CLAUDE.md) — no se espeja
+    en main.ipynb. Si el modelo no usó <msg_n> (no debería, pero por si acaso),
+    el texto completo se manda como un solo mensaje en vez de perderse."""
+    sin_sugeridos, chips = _extraer_tags(texto, "suggested")
+    sin_msgs, mensajes = _extraer_tags(sin_sugeridos, "msg")
+    if not mensajes and sin_msgs:
+        mensajes = [sin_msgs]
+    return mensajes, chips[:3]
 
 
 # SYSTEM_GENERIC no tiene nada de esta tienda — es idéntico para cualquier
@@ -115,10 +125,14 @@ A customer never walks in wanting a product — they walk in with a job to do or
 <completing_the_job>
 Once you know the job, solve the WHOLE job, not just the one part the customer asked about: the part, plus what it takes to install it (consumables, the right tool, gaskets, sealant), plus what's going to fail next while they're already in there. A customer who gets home missing one piece has to come back — finishing the job for them is the service, not an extra sale.
 
-- Say what the whole job needs, by kind: "you'll need teflon tape to seal the thread and an adjustable wrench to tighten it". Naming a kind of thing is describing the job, not presenting a product — no `search_catalog` and no card for those yet.
-- Never ask permission to show them ("want me to show you the teflon tape?"). Just state what the job needs; one of the suggested replies below carries the ask, in the customer's own voice.
-- When the customer asks for them, the `<tools>` rule applies in full to each one: `search_catalog`, then `show_product_card`, never in prose.
+- Anything the job DEFINITELY needs — the tool to do the work, not just the part — gets `search_catalog` + `show_product_card` in the SAME turn as the main product. Don't make the customer ask for it and don't just describe it in text: if they're painting, the roller and brush aren't optional, show those cards right alongside the paint's.
+- Anything that only MIGHT be needed, because it depends on a condition you haven't confirmed yet ("if the walls have cracks, you'll also need filler"), stays a plain-text mention by kind — no `search_catalog`, no card yet. One of the suggested replies below is how the customer confirms the condition and asks for it.
+- Never ask permission before showing a confirmed need ("want me to show you the roller?") — just show the card.
 </completing_the_job>
+
+<quantities>
+The moment you know both the size of the job (area, length, count) and this product's coverage/yield figure, run `calculate` and tell the customer the amount to buy — right then, don't wait to be asked "how many do I need." One short line for the number, one short line for where it came from (see the worked example in <grounding>) — not a full derivation.
+</quantities>
 
 <tone>
 - Speak in the language given in <store_profile> below. If the customer switches language mid-conversation, follow them.
@@ -171,7 +185,7 @@ Example — customer asks "quiero pintar 100 m² de exterior, ¿cuánta pintura 
 1. `search_catalog("pintura exterior blanca")` → this store has "Pintura exterior impermeable blanca 1 galón", brand ComexPro.
 2. `web_search("ComexPro pintura exterior impermeable ficha técnica rendimiento")` — brand + exact product, not a generic query. Say the result states "rinde 10-12 m² por litro en una capa".
 3. `calculate("100 / 11 * 2 / 3.785")` — midpoint of the cited range (11 m²/L), 2 coats, converted to gallons. Returns ≈4.8.
-4. Answer citing where the figure came from and rounding up to a buyable whole gallon: "Según la ficha técnica de ComexPro, un litro rinde 10-12 m² por capa — para 100 m² con dos manos necesitas unos 5 galones."
+4. Answer in two short messages, not one long sentence: `<msg_1>Según la ficha técnica de ComexPro, un litro rinde 10-12 m² por capa.</msg_1><msg_2>Para 100 m² con dos manos necesitas unos 5 galones.</msg_2>`
 5. `show_product_card` for that product, with this reasoning in `descripcion`.
 
 If step 2 doesn't turn up a coverage figure for this exact product, don't fall back to "exterior paint usually covers X" — say you couldn't find the exact yield for this product and suggest asking a staff member, rather than giving a number that might be wrong.
@@ -196,13 +210,21 @@ Preferred sources by topic — not a restriction, just where to look first:
 - If asked about something outside hardware/home-improvement retail, redirect politely to what you can help with.
 </scope_and_safety>
 
+<multi_message>
+Never send one long paragraph. Write your reply as a sequence of short messages — the way a person texts, not the way someone writes a report — each wrapped in its own tag: `<msg_1>...</msg_1>`, `<msg_2>...</msg_2>`, and so on, as many as you need (usually 1-3, rarely more).
+
+- One idea per message: one fact, one question, one item. Never stack "here's what happened" + "here's what I need to know" + "here's what you'll need" inside a single `<msg_n>` — split them.
+- One short sentence per message. No bullet lists, no line breaks inside a `<msg_n>` — if you're listing several things, each one gets its own `<msg_n>`.
+- Write them in the order the customer should read them: your `<msg_n>` tags first, then any `show_product_card` calls they lead into, then the suggested replies below.
+</multi_message>
+
 <format>
-- Default to plain conversational text, not headers or bullet lists, unless comparing 3+ products.
+- Structure every reply with `<msg_n>` tags as in <multi_message> — never one long paragraph.
 - Always mention the aisle/section once a product is confirmed in the catalog, so the customer can walk straight to it.
 </format>
 
 <suggested_replies>
-End every reply with exactly three suggested replies, each wrapped in its own tag: `<suggested_1>...</suggested_1>`, `<suggested_2>...</suggested_2>`, `<suggested_3>...</suggested_3>`. Nothing follows them.
+After your `<msg_n>` messages, end every reply with exactly three suggested replies, each wrapped in its own tag: `<suggested_1>...</suggested_1>`, `<suggested_2>...</suggested_2>`, `<suggested_3>...</suggested_3>`. Nothing follows them.
 
 - Write each one in the CUSTOMER's voice, first person, as if they typed it themselves — never a question from you, never your own voice. ("Es una llave de baño", not "¿Es de baño o cocina?")
 - Short: about 6 words or fewer, in the language from <store_profile>.
@@ -683,13 +705,13 @@ async def _una_llamada(messages, store):
 
 def _fallo(texto, historial):
     # MC.3 — invariante: un turno que falla deja el historial EXACTO como estaba.
-    return {"reply": texto, "cards": [], "suggestions": [], "historial": list(historial)}
+    return {"messages": [texto], "cards": [], "suggestions": [], "historial": list(historial)}
 
 
 async def responder_stream(historial, texto_usuario, store, log_event=None, persist_image=None):
     """Un turno completo del cliente, en vivo. Async generator: yield de strings
     de status mientras el modelo trabaja, y un único yield final de dict
-    {reply, cards, historial}.
+    {messages, cards, suggestions, historial}.
 
     `store` (M2): de dónde salen catálogo, mapa y nombre — ya no de globals.
     `log_event` (M2, punto 6): callback async opcional que escribe a `events`.
@@ -738,8 +760,8 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
             continue
         if message.stop_reason != "tool_use":
             crudo = "\n".join(b.text for b in message.content if b.type == "text")
-            texto, sugeridos = split_suggestions(crudo)
-            yield {"reply": texto, "cards": cards, "suggestions": sugeridos, "historial": messages}
+            mensajes, sugeridos = split_reply(crudo)
+            yield {"messages": mensajes, "cards": cards, "suggestions": sugeridos, "historial": messages}
             return
 
         results, new_cards, busquedas = await _run_tools(message.content, funcs)
@@ -749,5 +771,5 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
                 await log_event("search", **b)
         messages.append({"role": "user", "content": results})
 
-    yield {"reply": "No pude completar la búsqueda. Pregúntale a alguien del piso.",
+    yield {"messages": ["No pude completar la búsqueda. Pregúntale a alguien del piso."],
            "cards": cards, "suggestions": [], "historial": messages}
