@@ -727,6 +727,7 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
             yield paso
             return
         except anthropic.APIStatusError:
+            log.exception("APIStatusError en un turno")
             yield _fallo("Algo falló de mi lado. Intenta de nuevo en un momento.", historial)
             return
 
