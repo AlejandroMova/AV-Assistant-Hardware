@@ -26,7 +26,7 @@ import agent
 import auth
 import db
 
-router = APIRouter(prefix="/api/stores")
+router = APIRouter(prefix="/api/stores", dependencies=[Depends(auth.require_admin)])  # solo admin/superadmin, nunca "user"
 
 MAX_CSV_BYTES = 10 * 1024 * 1024  # ponytail: un catálogo de ferretería no llega a 10MB
 SAMPLE_COLS = ("sku", "name", "category", "brand", "price", "stock")

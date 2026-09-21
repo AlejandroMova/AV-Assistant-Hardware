@@ -20,7 +20,7 @@ import plans
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(auth.require_superadmin)])
 
 PLANS = set(plans.PLAN_FEATURES)  # única fuente de verdad: plans.py (M6)
-ROLES = {"admin", "superadmin"}
+ROLES = {"admin", "user", "superadmin"}  # "user" = empleado, tablero de órdenes
 
 
 def _qr_token() -> str:
@@ -208,8 +208,8 @@ async def rotate_token(sid: str):
 async def create_user(body: UserIn):
     if body.role not in ROLES:
         raise HTTPException(422, f"rol inválido: {body.role}")
-    if body.role == "admin" and not body.tenant_id:
-        raise HTTPException(422, "un admin necesita tenant_id")
+    if body.role in ("admin", "user") and not body.tenant_id:
+        raise HTTPException(422, f"un {body.role} necesita tenant_id")
     email = body.email.strip().lower()
     if body.tenant_id:
         tenant = await db.query_one("SELECT plan FROM tenants WHERE id = %s", (body.tenant_id,))

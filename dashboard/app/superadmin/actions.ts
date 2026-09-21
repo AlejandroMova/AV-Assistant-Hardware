@@ -71,7 +71,9 @@ export async function deleteAsset(storeId: string, assetId: string) {
 export async function createUser(tid: string, formData: FormData) {
   const { auth0_invite } = await apiPost<{ auth0_invite: string }>("/api/admin/users", {
     email: formData.get("email"),
-    role: "admin", // esta pantalla da de alta admins de un tenant; superadmins se siembran en db.migrate()
+    // admin o user (empleado, solo tablero de órdenes) — superadmins se siembran
+    // en db.migrate(), no desde esta pantalla.
+    role: formData.get("role") || "admin",
     tenant_id: tid,
   });
   revalidatePath(`/superadmin/${tid}`);

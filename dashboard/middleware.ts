@@ -10,4 +10,6 @@ export default auth0Configured
   ? withMiddlewareAuthRequired()
   : function passthrough(_req: NextRequest) {};
 
-export const config = { matcher: ["/admin/:path*", "/superadmin/:path*"] };
+export const config = {
+  matcher: ["/admin/:path*", "/superadmin/:path*", "/ordenes/:path*", "/quotes/:path*"],
+};

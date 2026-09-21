@@ -26,8 +26,10 @@ import auth  # noqa: E402 — leen env a nivel módulo; van después de load_dot
 import branding_routes  # noqa: E402
 import catalog_routes  # noqa: E402
 import db  # noqa: E402
+import orders_routes  # noqa: E402
 import plans  # noqa: E402
 import quoting_routes  # noqa: E402
+import team_routes  # noqa: E402
 import usage_routes  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
@@ -65,6 +67,9 @@ app.include_router(branding_routes.router) # M5: logo y color por tenant bajo /a
 app.include_router(usage_routes.router)    # M6: consumo de conversaciones bajo /api/usage
 app.include_router(analytics_routes.router) # M7: agregados de events bajo /api/analytics
 app.include_router(quoting_routes.router)  # Q1: cotizaciones bajo /api/quotes
+app.include_router(orders_routes.router)        # órdenes (admin/user) bajo /api/orders
+app.include_router(orders_routes.public_router) # POST /public/orders — lo llama el cliente desde chat.html
+app.include_router(team_routes.router)          # alta/baja de empleados bajo /api/team
 
 
 @app.get("/api/me")

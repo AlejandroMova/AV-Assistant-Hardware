@@ -306,6 +306,10 @@ export default async function TenantDetail({ params }: { params: { tid: string }
         <CardContent>
           <form action={addUser} className="grid max-w-md gap-2.5">
             <Input name="email" type="email" placeholder="email@cliente.com" required />
+            <select name="role" defaultValue="admin" className={selectClass}>
+              <option value="admin">Admin</option>
+              <option value="user">Empleado (solo órdenes)</option>
+            </select>
             <Button type="submit" className="justify-self-start">Pre-autorizar</Button>
           </form>
         </CardContent>

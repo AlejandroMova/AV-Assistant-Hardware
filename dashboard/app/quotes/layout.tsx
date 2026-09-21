@@ -35,6 +35,8 @@ export default async function QuotesLayout({ children }: { children: React.React
 
   // El superadmin administra créditos desde /superadmin/[tid], no entra aquí.
   if (role === "superadmin") redirect("/superadmin");
+  // Un empleado (rol "user") no cotiza — mismo guard que admin/layout.tsx.
+  if (role === "user") redirect("/ordenes");
   // Espejo del guard en admin/layout.tsx: un tenant sin `quoting` rebota a /admin.
   // Si /api/me falló, features === [] y se deja pasar (el backend gatea cada ruta).
   if (email && !features.includes("quoting")) redirect("/admin");

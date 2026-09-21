@@ -563,6 +563,29 @@ def test_quoting_totales():
     assert t["subtotal"] == 1.01 and t["tax"] == 0.08 and t["total"] == 1.09, t
 
 
+def test_orden_toma_precio_del_catalogo():
+    """Carrito del chat: el cliente manda sku+qty; nombre y precio salen del
+    catálogo, nunca de lo que mande el cliente. Mismo bug que motivó
+    show_product_card y quoting_agent.build_lines (CLAUDE.md)."""
+    import orders_routes
+
+    st = _fake_store()
+    prod = st.catalog[0]
+    lines = orders_routes.build_lines(
+        st.catalog_by_sku, [orders_routes.OrderItemIn(sku=prod["sku"], qty=2)]
+    )
+    assert lines == [{
+        "sku": prod["sku"], "name": prod["name"], "price": float(prod["price"]), "qty": 2,
+    }], lines
+    assert orders_routes._total(lines) == round(float(prod["price"]) * 2, 2)
+
+    try:
+        orders_routes.build_lines(st.catalog_by_sku, [orders_routes.OrderItemIn(sku="NO-EXISTE", qty=1)])
+        raise AssertionError("build_lines aceptó un sku que no está en el catálogo")
+    except ValueError:
+        pass
+
+
 if __name__ == "__main__":
     test_catalogo()
     test_search_catalog()
@@ -585,4 +608,5 @@ if __name__ == "__main__":
     test_quoting_no_toca_al_asistente()
     test_quoting_line_toma_precio_del_catalogo()
     test_quoting_totales()
+    test_orden_toma_precio_del_catalogo()
     print("todo OK")

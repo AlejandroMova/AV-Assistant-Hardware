@@ -25,7 +25,7 @@ from pydantic import BaseModel, field_validator
 import auth
 import db
 
-router = APIRouter(prefix="/api/branding")
+router = APIRouter(prefix="/api/branding", dependencies=[Depends(auth.require_admin)])  # solo admin/superadmin, nunca "user"
 
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 MAX_LOGO_BYTES = 512 * 1024  # contrato del plan: "Validar content-type y tamaño (≤512KB)"

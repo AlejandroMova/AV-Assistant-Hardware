@@ -30,7 +30,7 @@ import quoting_docs
 
 log = logging.getLogger("altavision.quoting")
 
-router = APIRouter(prefix="/api/quotes")
+router = APIRouter(prefix="/api/quotes", dependencies=[Depends(auth.require_admin)])  # solo admin/superadmin, nunca "user"
 
 MAX_LINES = 100
 

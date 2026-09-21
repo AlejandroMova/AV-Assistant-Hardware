@@ -117,6 +117,16 @@ async def require_superadmin(user: dict = Depends(current_user)) -> dict:
     return user
 
 
+async def require_admin(user: dict = Depends(current_user)) -> dict:
+    """admin o superadmin — NO user. Todas las rutas de tenant que hoy solo
+    validan `tenant_id` (catalog_routes, assets_routes, branding_routes,
+    usage_routes, analytics_routes, quoting_routes) cuelgan de esta dependency:
+    sin ella, un empleado con tenant_id pasaría esos checks igual que un admin."""
+    if user["role"] not in ("admin", "superadmin"):
+        raise HTTPException(403, "requiere admin")
+    return user
+
+
 async def invite_user(email: str) -> str:
     """Crea la cuenta en Auth0 y dispara el correo de "set your password" — Auth0
     no tiene invite nativo fuera de Organizations, así que el patrón estándar es

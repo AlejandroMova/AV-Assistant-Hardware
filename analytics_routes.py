@@ -36,7 +36,7 @@ import auth
 import db
 import plans
 
-router = APIRouter(prefix="/api/analytics")
+router = APIRouter(prefix="/api/analytics", dependencies=[Depends(auth.require_admin)])  # solo admin/superadmin, nunca "user"
 
 DEFAULT_WINDOW_DAYS = 30
 

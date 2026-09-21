@@ -23,6 +23,9 @@ export async function landingPath(): Promise<string> {
   try {
     const me = await apiGet<{ role: string; features?: string[] }>("/api/me");
     if (me.role === "superadmin") return "/superadmin";
+    // Empleado (rol "user"): solo el tablero de órdenes, ni catálogo/marca ni
+    // cotizaciones — ver auth.require_admin en el backend.
+    if (me.role === "user") return "/ordenes";
     if (me.features?.includes("quoting")) return "/quotes";
     return "/admin";
   } catch {

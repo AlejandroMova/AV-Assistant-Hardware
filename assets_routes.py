@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 import auth
 import db
 
-router = APIRouter(prefix="/api/stores")
+router = APIRouter(prefix="/api/stores", dependencies=[Depends(auth.require_admin)])  # solo admin/superadmin, nunca "user"
 
 MAX_ASSET_BYTES = 10 * 1024 * 1024  # un cartel a 300dpi tamaño carta cabe holgado
 ASSET_KINDS = {"qr", "poster"}

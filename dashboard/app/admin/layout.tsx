@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { LayoutDashboard, Package, Palette, BarChart3, Printer } from "lucide-react";
+import { LayoutDashboard, Package, Palette, BarChart3, Printer, ClipboardList, Users2 } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { SupportButton } from "./support-button";
@@ -18,6 +18,8 @@ const NAV = [
   { href: "/admin/marca", label: "Marca", icon: <Palette className={ICON} /> },
   { href: "/admin/analitica", label: "Analítica", icon: <BarChart3 className={ICON} /> },
   { href: "/admin/impresos", label: "QR y cartel", icon: <Printer className={ICON} /> },
+  { href: "/admin/ordenes", label: "Órdenes", icon: <ClipboardList className={ICON} /> },
+  { href: "/admin/equipo", label: "Equipo", icon: <Users2 className={ICON} /> },
 ];
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -42,6 +44,10 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   // /superadmin/*. Cualquier entrada a /admin/* (login, bookmark, callback de
   // Auth0) lo rebota. Si /api/me falló, role === "" y se deja pasar.
   if (role === "superadmin") redirect("/superadmin");
+  // Un empleado (rol "user") solo ve el tablero de órdenes — no tiene acceso
+  // a catálogo/marca/analítica (el backend ya lo bloquea con require_admin;
+  // esto solo evita que aterrice en una pantalla que le va a dar 403).
+  if (role === "user") redirect("/ordenes");
 
   // Los dos productos son mutuamente excluyentes por plan (plans.py): un tenant
   // de `quoting` no tiene ninguna de las pantallas de este layout (Catálogo/Marca/

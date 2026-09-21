@@ -21,7 +21,7 @@ import auth
 import db
 import plans
 
-router = APIRouter(prefix="/api/usage")
+router = APIRouter(prefix="/api/usage", dependencies=[Depends(auth.require_admin)])  # solo admin/superadmin, nunca "user"
 
 
 @router.get("")

@@ -1,0 +1,182 @@
+"use client";
+
+import { useCallback, useEffect, useState, useTransition } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { completeOrder, listOrders, takeOrder, type Order } from "./orders-actions";
+
+function money(n: number) {
+  return `$${n.toFixed(2)}`;
+}
+
+const STATUS_LABEL: Record<Order["status"], string> = {
+  pending: "Nueva",
+  taken: "En proceso",
+  completed: "Completada",
+};
+
+const STATUS_VARIANT: Record<Order["status"], "warning" | "secondary" | "success"> = {
+  pending: "warning",
+  taken: "secondary",
+  completed: "success",
+};
+
+function OrderCard({
+  order,
+  me,
+  isAdmin,
+  onChanged,
+}: {
+  order: Order;
+  me: string;
+  isAdmin: boolean;
+  onChanged: () => void;
+}) {
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState("");
+
+  function run(action: (id: string) => Promise<{ ok: boolean; message?: string }>) {
+    setError("");
+    startTransition(async () => {
+      const r = await action(order.id);
+      if (r.ok) onChanged();
+      else setError(r.message ?? "No se pudo actualizar la orden");
+    });
+  }
+
+  const canComplete = order.status === "taken" && (isAdmin || order.taken_by === me);
+
+  return (
+    <Card>
+      <CardHeader className="flex-row items-center justify-between space-y-0 pb-2">
+        <CardTitle className="text-lg">#{order.number}</CardTitle>
+        <Badge variant={STATUS_VARIANT[order.status]}>{STATUS_LABEL[order.status]}</Badge>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        <p className="text-xs text-muted-foreground">
+          {order.store_name} ·{" "}
+          {new Date(order.created_at).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" })}
+        </p>
+        <ul className="space-y-0.5 text-sm">
+          {order.lines.map((l) => (
+            <li key={l.sku} className="flex justify-between gap-2">
+              <span className="min-w-0 truncate">
+                {l.qty} × {l.name}
+              </span>
+              <span className="shrink-0 text-muted-foreground">{money(l.price * l.qty)}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="text-right text-sm font-semibold text-foreground">{money(order.total)}</p>
+        {order.taken_by && (
+          <p className="text-xs text-muted-foreground">Tomada por {order.taken_by}</p>
+        )}
+        {error && <p className="text-xs text-destructive">{error}</p>}
+        {order.status === "pending" && (
+          <Button size="sm" className="w-full" disabled={pending} onClick={() => run(takeOrder)}>
+            Tomar
+          </Button>
+        )}
+        {canComplete && (
+          <Button size="sm" className="w-full" disabled={pending} onClick={() => run(completeOrder)}>
+            Completar orden
+          </Button>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function Section({
+  title,
+  orders,
+  empty,
+  me,
+  isAdmin,
+  onChanged,
+}: {
+  title: string;
+  orders: Order[];
+  empty: string;
+  me: string;
+  isAdmin: boolean;
+  onChanged: () => void;
+}) {
+  return (
+    <section>
+      <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+        {title} ({orders.length})
+      </h2>
+      {orders.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{empty}</p>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {orders.map((o) => (
+            <OrderCard key={o.id} order={o} me={me} isAdmin={isAdmin} onChanged={onChanged} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function OrdersBoard({ me, isAdmin }: { me: string; isAdmin: boolean }) {
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [error, setError] = useState("");
+
+  const refresh = useCallback(() => {
+    listOrders()
+      .then((data) => {
+        setOrders(data);
+        setError("");
+      })
+      .catch((e) => setError(String(e)));
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    // ponytail: polling 5s en vez de SSE/WebSocket — para el tablero de un solo
+    // mostrador alcanza. Subir a SSE si un tenant pasa de ~20 empleados a la vez.
+    const id = setInterval(refresh, 5000);
+    return () => clearInterval(id);
+  }, [refresh]);
+
+  const pending = orders.filter((o) => o.status === "pending");
+  const taken = orders.filter((o) => o.status === "taken");
+  const completed = orders.filter((o) => o.status === "completed");
+
+  return (
+    <div className="space-y-8">
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      <Section
+        title="Nuevas"
+        orders={pending}
+        empty="Sin órdenes nuevas."
+        me={me}
+        isAdmin={isAdmin}
+        onChanged={refresh}
+      />
+      <Section
+        title="En proceso"
+        orders={taken}
+        empty="Nadie está atendiendo una orden ahora."
+        me={me}
+        isAdmin={isAdmin}
+        onChanged={refresh}
+      />
+      {completed.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+            Completadas hoy ({completed.length})
+          </summary>
+          <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {completed.map((o) => (
+              <OrderCard key={o.id} order={o} me={me} isAdmin={isAdmin} onChanged={refresh} />
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}

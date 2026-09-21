@@ -300,6 +300,33 @@ async def charge_quote(tenant_id, quote_id) -> int:
             return row["credits"]
 
 
+async def create_order(store_id, session_id, lines, total) -> dict:
+    """Saca folio (order_seq) e inserta la orden, TODO en una transacción — mismo
+    patrón que create_quote, sin la parte de créditos: una orden no cobra nada.
+
+    El UPDATE de order_seq y el INSERT van en la misma transacción con el lock de
+    la fila de stores, así que dos clientes ordenando a la vez en la misma tienda
+    no pueden sacar el mismo #N."""
+    from psycopg.types.json import Jsonb
+
+    async with pool.connection() as conn:
+        async with conn.transaction():
+            cur = await conn.execute(
+                "UPDATE stores SET order_seq = order_seq + 1 WHERE id = %s"
+                " RETURNING order_seq",
+                (store_id,),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                raise LookupError("store not found")
+            cur = await conn.execute(
+                "INSERT INTO orders (store_id, number, session_id, lines, total)"
+                " VALUES (%s, %s, %s, %s, %s) RETURNING id, number, total, created_at",
+                (store_id, row["order_seq"], session_id, Jsonb(lines), total),
+            )
+            return await cur.fetchone()
+
+
 def migrate():
     """Idempotente. Crea _migrations, aplica los .sql nuevos en orden (cada uno en
     su transacción), y siembra el superadmin si `users` está vacía. Se llama una
@@ -351,7 +378,7 @@ if __name__ == "__main__":
             "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
         )}
         faltan = {"tenants", "stores", "users", "catalog_items", "events",
-                  "quotes", "quote_docs"} - tablas
+                  "quotes", "quote_docs", "orders"} - tablas
         assert not faltan, f"faltan tablas: {faltan}"
         n = c.execute("SELECT count(*) FROM users WHERE role = 'superadmin'").fetchone()[0]
         assert n >= 1, "no se sembró el superadmin"
@@ -430,13 +457,37 @@ if __name__ == "__main__":
             finally:
                 await execute("DELETE FROM tenants WHERE id = %s", (tid,))  # CASCADE
 
+    async def _check_orders():
+        """Dos órdenes a la vez en la misma tienda no deben repetir folio —
+        mismo argumento de concurrencia que create_quote, sin créditos de por
+        medio."""
+        if True:
+            t = await query_one(
+                "INSERT INTO tenants (name, slug, plan) VALUES"
+                " ('selfcheck3', 'selfcheck-db-py-3', 'esencial') RETURNING id"
+            )
+            s = await query_one(
+                "INSERT INTO stores (tenant_id, name, language, qr_token)"
+                " VALUES (%s, 'x', 'Spanish (México)', 'selfcheck3tok') RETURNING id",
+                (t["id"],),
+            )
+            try:
+                r = await asyncio.gather(
+                    create_order(s["id"], "sess-a", [], 0),
+                    create_order(s["id"], "sess-b", [], 0),
+                )
+                assert {r[0]["number"], r[1]["number"]} == {1, 2}, r
+            finally:
+                await execute("DELETE FROM tenants WHERE id = %s", (t["id"],))  # CASCADE
+
     async def _run_checks():
-        # Un solo pool para las dos pruebas: AsyncConnectionPool no se reabre una
-        # vez cerrado, así que abrir/cerrar por función revienta la segunda.
+        # Un solo pool para las pruebas: AsyncConnectionPool no se reabre una
+        # vez cerrado, así que abrir/cerrar por función revienta la siguiente.
         await pool.open()
         try:
             await _check_creditos()
             await _check_chat_bloqueado_para_quoting()
+            await _check_orders()
         finally:
             await pool.close()
 

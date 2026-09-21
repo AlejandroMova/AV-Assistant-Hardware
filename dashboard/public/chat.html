@@ -23,21 +23,67 @@
     flex-shrink: 0;
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 12px;
     padding: 16px 18px;
     background: var(--navbar-bg);
     color: var(--navbar-text);
   }
 
-  #navbar img {
+  #brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  #brand img {
     height: 40px;
     width: auto;
     display: block;
   }
 
-  #navbar span {
+  #brand span {
     font-weight: 600;
     font-size: 17px;
+  }
+
+  #cart-btn {
+    flex-shrink: 0;
+    position: relative;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-size: 22px;
+    line-height: 1;
+    padding: 6px 8px;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+
+  #cart-btn:hover {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .cart-count {
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .cart-count:empty {
+    display: none;
   }
 
   * { box-sizing: border-box; }
@@ -248,6 +294,215 @@
     text-decoration: underline;
   }
 
+  .card-add {
+    display: block;
+    width: 100%;
+    margin-top: 8px;
+    padding: 9px;
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--accent);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .card-add:hover {
+    background: var(--bg-assistant);
+  }
+
+  .card-add.added {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--text-user);
+  }
+
+  dialog {
+    border: none;
+    border-radius: 16px;
+    padding: 0;
+    width: min(420px, 92vw);
+    max-height: 85vh;
+    color: var(--text);
+    background: var(--bg);
+  }
+
+  dialog::backdrop {
+    background: rgba(0, 0, 0, 0.45);
+  }
+
+  .dialog-body {
+    padding: 18px 20px 20px;
+    max-height: 85vh;
+    overflow-y: auto;
+  }
+
+  .dialog-title {
+    margin: 0 0 14px;
+    font-size: 18px;
+    font-weight: 700;
+  }
+
+  .cart-empty {
+    padding: 24px 0;
+    color: var(--muted);
+    font-size: 14px;
+    text-align: center;
+  }
+
+  .cart-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .cart-row-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+  }
+
+  .cart-row-price {
+    flex-shrink: 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .cart-qty {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .cart-qty button {
+    width: 26px;
+    height: 26px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .cart-row-subtotal {
+    flex-shrink: 0;
+    min-width: 64px;
+    text-align: right;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .cart-remove {
+    flex-shrink: 0;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 17px;
+    line-height: 1;
+    padding: 0 2px;
+    cursor: pointer;
+  }
+
+  .cart-total {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding: 14px 0 2px;
+    font-size: 17px;
+    font-weight: 700;
+  }
+
+  .cart-error {
+    margin: 8px 0 0;
+    color: #dc2626;
+    font-size: 13px;
+  }
+
+  .cart-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .cart-actions button {
+    padding: 12px;
+    border-radius: 10px;
+    border: none;
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  #cart-order-btn {
+    background: var(--accent);
+    color: var(--text-user);
+  }
+
+  #cart-order-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  #cart-continue-btn {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+
+  .ticket-msg {
+    margin: 0 0 14px;
+    font-size: 15px;
+    text-align: center;
+  }
+
+  .ticket-number {
+    margin: 4px 0 18px;
+    font-size: 72px;
+    font-weight: 800;
+    text-align: center;
+    color: var(--accent);
+  }
+
+  .ticket-line {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 0;
+    font-size: 14px;
+  }
+
+  .ticket-total {
+    display: flex;
+    justify-content: space-between;
+    padding-top: 10px;
+    margin-top: 6px;
+    border-top: 1px solid var(--border);
+    font-size: 16px;
+    font-weight: 700;
+  }
+
+  #ticket-close-btn {
+    width: 100%;
+    margin-top: 18px;
+    padding: 12px;
+    border: none;
+    border-radius: 10px;
+    background: var(--accent);
+    color: var(--text-user);
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
   .suggestions {
     flex-shrink: 0; /* mismo fix que .msg — ver arriba */
     align-self: flex-start;
@@ -275,7 +530,12 @@
 </head>
 <body>
   <div id="app">
-    <div id="navbar"></div>
+    <div id="navbar">
+      <div id="brand"></div>
+      <button id="cart-btn" type="button" aria-label="Carrito">
+        🛒<span id="cart-count" class="cart-count"></span>
+      </button>
+    </div>
     <div id="messages"></div>
     <div id="composer">
       <p id="privacy-notice">
@@ -288,6 +548,29 @@
       </form>
     </div>
   </div>
+
+  <dialog id="cart-dialog">
+    <div class="dialog-body">
+      <p class="dialog-title">Tu carrito</p>
+      <div id="cart-items"></div>
+      <div class="cart-total"><span>Total</span><span id="cart-total-amount">$0.00</span></div>
+      <p id="cart-error" class="cart-error" hidden></p>
+      <div class="cart-actions">
+        <button id="cart-order-btn" type="button" disabled>Ordenar</button>
+        <button id="cart-continue-btn" type="button">Seguir comprando</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="ticket-dialog">
+    <div class="dialog-body">
+      <p class="ticket-msg">Pasa al mostrador con tu número de orden, ahí estarán tus productos.</p>
+      <div class="ticket-number" id="ticket-number">#0</div>
+      <div id="ticket-lines"></div>
+      <div class="ticket-total"><span>Total</span><span id="ticket-total-amount">$0.00</span></div>
+      <button id="ticket-close-btn" type="button">Cerrar</button>
+    </div>
+  </dialog>
 
 <script>
   // El teclado en móvil encoge Y desplaza el visualViewport (offsetTop > 0),
@@ -335,17 +618,17 @@
     document.documentElement.style.setProperty("--navbar-bg", brand.navbarBg);
     document.documentElement.style.setProperty("--navbar-text", brand.navbarText);
 
-    const navbarEl = document.getElementById("navbar");
-    navbarEl.innerHTML = "";
+    const brandEl = document.getElementById("brand");
+    brandEl.innerHTML = "";
     if (brand.logo) {
       const img = document.createElement("img");
       img.src = brand.logo;
       img.alt = brand.name;
-      navbarEl.appendChild(img);
+      brandEl.appendChild(img);
     }
     const nameEl = document.createElement("span");
     nameEl.textContent = brand.name;
-    navbarEl.appendChild(nameEl);
+    brandEl.appendChild(nameEl);
   }
 
   applyBrand(BRAND);
@@ -375,10 +658,182 @@
   // Sesión nueva en cada carga: el refresh resetea al agente, no solo la UI.
   const sessionId = crypto.randomUUID();
 
+  // Carrito: en memoria, igual que la conversación (refresh = carrito nuevo).
+  // sku -> {sku, nombre, precio, qty}.
+  const CART = new Map();
+
+  const cartDialog = document.getElementById("cart-dialog");
+  const cartItemsEl = document.getElementById("cart-items");
+  const cartTotalEl = document.getElementById("cart-total-amount");
+  const cartErrorEl = document.getElementById("cart-error");
+  const cartBtn = document.getElementById("cart-btn");
+  const cartCountEl = document.getElementById("cart-count");
+  const cartOrderBtn = document.getElementById("cart-order-btn");
+  const cartContinueBtn = document.getElementById("cart-continue-btn");
+
+  const ticketDialog = document.getElementById("ticket-dialog");
+  const ticketNumberEl = document.getElementById("ticket-number");
+  const ticketLinesEl = document.getElementById("ticket-lines");
+  const ticketTotalEl = document.getElementById("ticket-total-amount");
+  const ticketCloseBtn = document.getElementById("ticket-close-btn");
+
+  function cartTotal() {
+    let total = 0;
+    CART.forEach((item) => { total += item.precio * item.qty; });
+    return total;
+  }
+
+  function updateCartBadge() {
+    let count = 0;
+    CART.forEach((item) => { count += item.qty; });
+    cartCountEl.textContent = count > 0 ? String(count) : "";
+  }
+
+  function addToCart(item) {
+    const existing = CART.get(item.sku);
+    if (existing) {
+      existing.qty += 1;
+    } else {
+      CART.set(item.sku, { ...item, qty: 1 });
+    }
+    updateCartBadge();
+  }
+
+  function changeQty(sku, delta) {
+    const item = CART.get(sku);
+    if (!item) return;
+    item.qty += delta;
+    if (item.qty <= 0) CART.delete(sku);
+    updateCartBadge();
+    renderCart();
+  }
+
+  // Repinta todas las filas + el total, cada vez que el carrito cambia
+  // (agregar, +/-, quitar) — el total siempre visible al pie del diálogo.
+  function renderCart() {
+    cartItemsEl.innerHTML = "";
+    cartErrorEl.hidden = true;
+
+    if (CART.size === 0) {
+      const empty = document.createElement("p");
+      empty.className = "cart-empty";
+      empty.textContent = "Tu carrito está vacío";
+      cartItemsEl.appendChild(empty);
+    } else {
+      CART.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "cart-row";
+
+        const name = document.createElement("span");
+        name.className = "cart-row-name";
+        name.textContent = item.nombre;
+
+        const price = document.createElement("span");
+        price.className = "cart-row-price";
+        price.textContent = money(item.precio);
+
+        const qtyWrap = document.createElement("div");
+        qtyWrap.className = "cart-qty";
+        const minus = document.createElement("button");
+        minus.type = "button";
+        minus.textContent = "−";
+        minus.setAttribute("aria-label", "Quitar uno");
+        minus.addEventListener("click", () => changeQty(item.sku, -1));
+        const qty = document.createElement("span");
+        qty.textContent = item.qty;
+        const plus = document.createElement("button");
+        plus.type = "button";
+        plus.textContent = "+";
+        plus.setAttribute("aria-label", "Agregar uno");
+        plus.addEventListener("click", () => changeQty(item.sku, 1));
+        qtyWrap.append(minus, qty, plus);
+
+        const subtotal = document.createElement("span");
+        subtotal.className = "cart-row-subtotal";
+        subtotal.textContent = money(item.precio * item.qty);
+
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "cart-remove";
+        remove.textContent = "×";
+        remove.setAttribute("aria-label", "Quitar del carrito");
+        remove.addEventListener("click", () => {
+          CART.delete(item.sku);
+          updateCartBadge();
+          renderCart();
+        });
+
+        row.append(name, price, qtyWrap, subtotal, remove);
+        cartItemsEl.appendChild(row);
+      });
+    }
+
+    cartTotalEl.textContent = money(cartTotal());
+    cartOrderBtn.disabled = CART.size === 0;
+  }
+
+  cartBtn.addEventListener("click", () => {
+    renderCart();
+    cartDialog.showModal();
+  });
+  cartContinueBtn.addEventListener("click", () => cartDialog.close());
+
+  cartOrderBtn.addEventListener("click", async () => {
+    if (CART.size === 0) return;
+    cartOrderBtn.disabled = true;
+    cartErrorEl.hidden = true;
+    try {
+      const lines = Array.from(CART.values());
+      const res = await fetch(`${API_URL}/public/orders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          token,
+          session_id: sessionId,
+          items: lines.map((it) => ({ sku: it.sku, qty: it.qty })),
+        }),
+      });
+      if (!res.ok) throw new Error("http " + res.status);
+      const data = await res.json();
+      CART.clear();
+      updateCartBadge();
+      cartDialog.close();
+      showTicket(data.number, data.total, lines);
+    } catch (err) {
+      cartErrorEl.textContent = "No se pudo enviar tu orden. Intenta de nuevo.";
+      cartErrorEl.hidden = false;
+    } finally {
+      cartOrderBtn.disabled = CART.size === 0;
+    }
+  });
+
+  function showTicket(number, total, lines) {
+    ticketNumberEl.textContent = "#" + number;
+    ticketTotalEl.textContent = money(total);
+    ticketLinesEl.innerHTML = "";
+    lines.forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "ticket-line";
+      const name = document.createElement("span");
+      name.textContent = `${item.nombre} × ${item.qty}`;
+      const subtotal = document.createElement("span");
+      subtotal.textContent = money(item.precio * item.qty);
+      row.append(name, subtotal);
+      ticketLinesEl.appendChild(row);
+    });
+    ticketDialog.showModal();
+  }
+
+  ticketCloseBtn.addEventListener("click", () => ticketDialog.close());
+
   function escapeHtml(str) {
     const div = document.createElement("div");
     div.textContent = str;
     return div.innerHTML;
+  }
+
+  function money(n) {
+    return "$" + Number(n).toFixed(2);
   }
 
   // ponytail: solo **negritas**, no un parser de markdown completo — es lo único
@@ -444,7 +899,7 @@
       meta.className = "card-meta";
       const price = document.createElement("span");
       price.className = "card-price";
-      price.textContent = card.precio != null ? "$" + card.precio : "";
+      price.textContent = card.precio != null ? money(card.precio) : "";
       const loc = document.createElement("span");
       loc.textContent = card.ubicacion || "";
       meta.appendChild(price);
@@ -460,6 +915,26 @@
       manual.rel = "noopener noreferrer";
       manual.textContent = "Ver instructivo →";
       body.appendChild(manual);
+    }
+
+    // Sin sku o sin precio no se puede armar una orden con este producto
+    // (mismo criterio que build_lines en el backend: el precio sale del
+    // catálogo, nunca se inventa en el cliente).
+    if (card.sku && card.precio != null) {
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "card-add";
+      addBtn.textContent = "Agregar al carrito";
+      addBtn.addEventListener("click", () => {
+        addToCart({ sku: card.sku, nombre: card.nombre || card.texto, precio: card.precio });
+        addBtn.textContent = "Agregado ✓";
+        addBtn.classList.add("added");
+        setTimeout(() => {
+          addBtn.textContent = "Agregar al carrito";
+          addBtn.classList.remove("added");
+        }, 1000);
+      });
+      body.appendChild(addBtn);
     }
 
     el.appendChild(body);
