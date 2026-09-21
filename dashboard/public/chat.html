@@ -51,12 +51,13 @@
   #cart-btn {
     flex-shrink: 0;
     position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     border: none;
     background: transparent;
-    color: inherit;
-    font-size: 22px;
-    line-height: 1;
-    padding: 6px 8px;
+    color: inherit; /* hereda --navbar-text: blanco por default, y el color de marca de cada tienda */
+    padding: 8px;
     border-radius: 8px;
     cursor: pointer;
   }
@@ -329,46 +330,59 @@
     background: var(--bg);
   }
 
+  /* El carrito necesita más aire que el ticket: más filas, más números que
+     comparar (precio unitario, cantidad, subtotal, total) — mismo dialog
+     nativo, solo más ancho y más alto. */
+  #cart-dialog {
+    width: min(480px, 94vw);
+    max-height: 90vh;
+  }
+
   dialog::backdrop {
     background: rgba(0, 0, 0, 0.45);
   }
 
   .dialog-body {
-    padding: 18px 20px 20px;
+    padding: 20px 22px 22px;
     max-height: 85vh;
     overflow-y: auto;
   }
 
+  #cart-dialog .dialog-body {
+    max-height: 90vh;
+  }
+
   .dialog-title {
-    margin: 0 0 14px;
-    font-size: 18px;
+    margin: 0 0 16px;
+    font-size: 20px;
     font-weight: 700;
   }
 
   .cart-empty {
-    padding: 24px 0;
+    padding: 28px 0;
     color: var(--muted);
-    font-size: 14px;
+    font-size: 15px;
     text-align: center;
   }
 
   .cart-row {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 10px 0;
+    gap: 12px;
+    padding: 14px 0;
     border-bottom: 1px solid var(--border);
   }
 
   .cart-row-name {
     flex: 1;
     min-width: 0;
-    font-size: 14px;
+    font-size: 16px;
+    font-weight: 500;
   }
 
   .cart-row-price {
     flex-shrink: 0;
-    font-size: 13px;
+    font-size: 14px;
     color: var(--muted);
   }
 
@@ -376,27 +390,34 @@
     flex-shrink: 0;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
   }
 
   .cart-qty button {
-    width: 26px;
-    height: 26px;
+    width: 32px;
+    height: 32px;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 8px;
     background: var(--bg);
     color: var(--text);
-    font-size: 15px;
+    font-size: 17px;
     line-height: 1;
     cursor: pointer;
   }
 
+  .cart-qty span {
+    min-width: 18px;
+    text-align: center;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
   .cart-row-subtotal {
     flex-shrink: 0;
-    min-width: 64px;
+    min-width: 76px;
     text-align: right;
-    font-size: 14px;
-    font-weight: 600;
+    font-size: 16px;
+    font-weight: 700;
   }
 
   .cart-remove {
@@ -404,9 +425,9 @@
     border: none;
     background: transparent;
     color: var(--muted);
-    font-size: 17px;
+    font-size: 22px;
     line-height: 1;
-    padding: 0 2px;
+    padding: 0 4px;
     cursor: pointer;
   }
 
@@ -414,31 +435,31 @@
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    padding: 14px 0 2px;
-    font-size: 17px;
-    font-weight: 700;
+    padding: 18px 0 2px;
+    font-size: 22px;
+    font-weight: 800;
   }
 
   .cart-error {
-    margin: 8px 0 0;
+    margin: 10px 0 0;
     color: #dc2626;
-    font-size: 13px;
+    font-size: 14px;
   }
 
   .cart-actions {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    margin-top: 12px;
+    gap: 10px;
+    margin-top: 16px;
   }
 
   .cart-actions button {
-    padding: 12px;
+    padding: 14px;
     border-radius: 10px;
     border: none;
     font-family: inherit;
-    font-size: 15px;
-    font-weight: 600;
+    font-size: 16px;
+    font-weight: 700;
     cursor: pointer;
   }
 
@@ -533,7 +554,13 @@
     <div id="navbar">
       <div id="brand"></div>
       <button id="cart-btn" type="button" aria-label="Carrito">
-        🛒<span id="cart-count" class="cart-count"></span>
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="8" cy="21" r="1"></circle>
+          <circle cx="19" cy="21" r="1"></circle>
+          <path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"></path>
+        </svg>
+        <span id="cart-count" class="cart-count"></span>
       </button>
     </div>
     <div id="messages"></div>
