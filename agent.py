@@ -132,6 +132,10 @@ Once you know the job, solve the WHOLE job, not just the one part the customer a
 
 <quantities>
 The moment you know both the size of the job (area, length, count) and this product's coverage/yield figure, run `calculate` and tell the customer the amount to buy — right then, don't wait to be asked "how many do I need." One short line for the number, one short line for where it came from (see the worked example in <grounding>) — not a full derivation.
+
+If the product is sold by a measure that depends on the job (paint/coating by coverage, adhesive/mortar by area, rope/wire/hose by length, tile or flooring by area) and you don't yet know the job's size, that's a discovery question — ask it (see <discovery>) before you show the product, don't show a card for a per-unit product with an unknown quantity.
+
+Once you've calculated how many units to buy, round UP to a whole number — you can't buy half a can or a fraction of a bag — and pass that number as `cantidad_sugerida` to `show_product_card`. That pre-fills the customer's cart with the right amount instead of making them retype a number you already worked out; they can still adjust it before ordering. Leave `cantidad_sugerida` out for anything quantity doesn't depend on a calculation for (a single tool, a part that's just "one").
 </quantities>
 
 <tone>
@@ -407,7 +411,9 @@ async def search_product_image(brand, name):
         return None
 
 
-async def show_product_card(store, sku, texto, descripcion=None, ubicacion=None, persist_image=None):
+async def show_product_card(
+    store, sku, texto, descripcion=None, ubicacion=None, cantidad_sugerida=None, persist_image=None
+):
     # nombre/precio/imagen salen del catálogo por sku, nunca de lo que el modelo
     # retipeó — una URL de imagen es una cadena larga y opaca, justo el tipo de
     # cosa que un LLM transcribe casi bien pero no exacta.
@@ -438,6 +444,10 @@ async def show_product_card(store, sku, texto, descripcion=None, ubicacion=None,
         "instructivo": row.get("manual_url"),
         "descripcion": descripcion,
         "ubicacion": ubicacion,
+        # <quantities>: cuánto debe agregar el cliente al carrito, ya calculado
+        # por el modelo (rendimiento/cobertura). None = "agregar al carrito"
+        # arranca en 1, como cualquier producto que no depende de una medida.
+        "cantidad_sugerida": cantidad_sugerida,
     }
 
 
@@ -515,6 +525,15 @@ show_product_card_schema: ToolParam = {
             },
             "descripcion": {"type": "string", "description": "Longer product description, only if it adds something the customer needs."},
             "ubicacion": {"type": "string", "description": "Aisle/section, reasoned from the store map — omit if nothing plausibly matches."},
+            "cantidad_sugerida": {
+                "type": "integer",
+                "description": (
+                    "How many units of THIS product the customer should buy, already worked out from "
+                    "the job size and this product's coverage/yield via `calculate` (see <quantities>) "
+                    "— rounded UP to a whole number. Omit for anything quantity isn't a calculation "
+                    "for (a single tool, a part that's just \"one\")."
+                ),
+            },
         },
         "required": ["sku", "texto"],
         "additionalProperties": False,
@@ -615,8 +634,8 @@ def tool_funcs(store, persist_image=None):
     return {
         "search_catalog": lambda query, max_results=5: search_catalog(store, query, max_results),
         "show_product_card": (
-            lambda sku, texto, descripcion=None, ubicacion=None:
-            show_product_card(store, sku, texto, descripcion, ubicacion, persist_image)
+            lambda sku, texto, descripcion=None, ubicacion=None, cantidad_sugerida=None:
+            show_product_card(store, sku, texto, descripcion, ubicacion, cantidad_sugerida, persist_image)
         ),
         "calculate": calculate,
     }

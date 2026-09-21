@@ -106,6 +106,12 @@ def test_show_product_card():
     assert tarjeta["instructivo"] == pintura.get("manual_url")
     assert tarjeta["texto"] == "Ideal para exteriores"
     assert tarjeta["ubicacion"] is None
+    assert tarjeta["cantidad_sugerida"] is None  # default: "agregar al carrito" arranca en 1
+
+    # <quantities>: el modelo ya calculó cuántas unidades hacen falta (cobertura/
+    # rendimiento) y las pasa para que el carrito arranque ahí, no en 1.
+    tarjeta_con_cantidad = show_product_card(pintura["sku"], "Para 100 m²", cantidad_sugerida=5)
+    assert tarjeta_con_cantidad["cantidad_sugerida"] == 5
 
     try:
         show_product_card("SKU-QUE-NO-EXISTE", "algo")

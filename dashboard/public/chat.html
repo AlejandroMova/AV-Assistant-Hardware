@@ -716,12 +716,14 @@
     cartCountEl.textContent = count > 0 ? String(count) : "";
   }
 
-  function addToCart(item) {
+  // qty default 1 para el uso de siempre; el botón de la card lo pasa cuando el
+  // modelo ya calculó cuántas unidades hacen falta (cantidad_sugerida).
+  function addToCart(item, qty = 1) {
     const existing = CART.get(item.sku);
     if (existing) {
-      existing.qty += 1;
+      existing.qty += qty;
     } else {
-      CART.set(item.sku, { ...item, qty: 1 });
+      CART.set(item.sku, { ...item, qty });
     }
     updateCartBadge();
   }
@@ -948,16 +950,25 @@
     // (mismo criterio que build_lines en el backend: el precio sale del
     // catálogo, nunca se inventa en el cliente).
     if (card.sku && card.precio != null) {
+      // <quantities> del prompt: si el modelo ya calculó cuánto hace falta
+      // (rendimiento/cobertura), el botón agrega esa cantidad directo en vez
+      // de 1 — el cliente la puede seguir ajustando con +/- en el carrito.
+      const suggestedQty =
+        Number.isInteger(card.cantidad_sugerida) && card.cantidad_sugerida > 0
+          ? card.cantidad_sugerida
+          : 1;
+      const addLabel = suggestedQty > 1 ? `Agregar ${suggestedQty} al carrito` : "Agregar al carrito";
+
       const addBtn = document.createElement("button");
       addBtn.type = "button";
       addBtn.className = "card-add";
-      addBtn.textContent = "Agregar al carrito";
+      addBtn.textContent = addLabel;
       addBtn.addEventListener("click", () => {
-        addToCart({ sku: card.sku, nombre: card.nombre || card.texto, precio: card.precio });
+        addToCart({ sku: card.sku, nombre: card.nombre || card.texto, precio: card.precio }, suggestedQty);
         addBtn.textContent = "Agregado ✓";
         addBtn.classList.add("added");
         setTimeout(() => {
-          addBtn.textContent = "Agregar al carrito";
+          addBtn.textContent = addLabel;
           addBtn.classList.remove("added");
         }, 1000);
       });
