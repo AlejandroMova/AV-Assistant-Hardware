@@ -164,7 +164,11 @@ async def invite_user(email: str, locale: str = "es") -> str:
                     "email": email,
                     "connection": AUTH0_DB_CONNECTION,
                     "password": secrets.token_urlsafe(24),
-                    "email_verified": False,
+                    # true, no false: Auth0 manda el correo de verificación solo
+                    # cuando el usuario queda sin verificar — al admin lo invita
+                    # el superadmin, ya sabemos que el email es real, y a nadie
+                    # le importa el flujo de verificación aquí.
+                    "email_verified": True,
                     # user_metadata.locale es lo que los templates de email leen
                     # en Liquid ({{ user.user_metadata.locale }}) para mandar el
                     # texto en español o inglés — ver Branding > Email Templates.
