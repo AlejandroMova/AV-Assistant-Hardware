@@ -19,7 +19,7 @@ import { createStore, createUser, updatePlan, updatePayment, updateStatus, updat
 
 export const dynamic = "force-dynamic";
 
-type User = { email: string; role: string; auth0_sub: string | null };
+type User = { email: string; role: string; auth0_sub: string | null; store_names: string[] };
 type Tenant = {
   id: string;
   name: string;
@@ -284,6 +284,7 @@ export default async function TenantDetail({ params }: { params: { tid: string }
             <TableRow>
               <TableHead>Email</TableHead>
               <TableHead>Rol</TableHead>
+              <TableHead>Tiendas</TableHead>
               <TableHead>Auth0</TableHead>
             </TableRow>
           </TableHeader>
@@ -292,12 +293,13 @@ export default async function TenantDetail({ params }: { params: { tid: string }
               <TableRow key={u.email}>
                 <TableCell>{u.email}</TableCell>
                 <TableCell>{u.role}</TableCell>
+                <TableCell>{u.store_names.length ? u.store_names.join(", ") : "—"}</TableCell>
                 <TableCell>{u.auth0_sub ? "enlazado" : "pendiente"}</TableCell>
               </TableRow>
             ))}
             {tenant.users.length === 0 && (
               <TableRow>
-                <TableCell colSpan={3} className="text-muted-foreground">
+                <TableCell colSpan={4} className="text-muted-foreground">
                   Sin usuarios.
                 </TableCell>
               </TableRow>
@@ -317,6 +319,20 @@ export default async function TenantDetail({ params }: { params: { tid: string }
               <option value="admin">Admin</option>
               <option value="user">Empleado (solo órdenes)</option>
             </select>
+            {/* De aquí sale el idioma del correo de invitación (locale del
+                usuario en Auth0) — ver admin_routes.create_user. */}
+            <fieldset className="grid gap-1.5 rounded-md border border-input px-3 py-2 text-sm">
+              <legend className="px-1 text-xs text-muted-foreground">Tiendas a las que ve</legend>
+              {stores.length === 0 && (
+                <p className="text-muted-foreground">Crea una tienda primero.</p>
+              )}
+              {stores.map((s) => (
+                <label key={s.id} className="flex items-center gap-2">
+                  <input type="checkbox" name="store_ids" value={s.id} />
+                  {s.name} <span className="text-muted-foreground">({s.language})</span>
+                </label>
+              ))}
+            </fieldset>
             <Button type="submit" className="justify-self-start">Pre-autorizar</Button>
           </form>
         </CardContent>

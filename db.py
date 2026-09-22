@@ -50,6 +50,35 @@ async def execute(sql, params=None):
         return cur.rowcount
 
 
+async def set_user_stores(email, store_ids, tenant_id) -> list[dict]:
+    """Reemplaza las tiendas de un usuario por `store_ids` (DELETE + INSERT en una
+    transacción, como create_order) — llamarla de nuevo con otra lista reasigna en
+    vez de acumular. Filtra contra `tenant_id` para que un store_id de otro tenant
+    (typo, o un form viejo) se ignore en vez de colarse. Regresa las tiendas que
+    sí quedaron asignadas (id, name, language) — de ahí sale el locale del invite.
+    """
+    async with pool.connection() as conn:
+        async with conn.transaction():
+            await conn.execute("DELETE FROM user_stores WHERE user_email = %s", (email,))
+            if not store_ids:
+                return []
+            cur = await conn.execute(
+                "INSERT INTO user_stores (user_email, store_id)"
+                " SELECT %s, s.id FROM stores s"
+                " WHERE s.tenant_id = %s AND s.id = ANY(%s::uuid[])"
+                " RETURNING store_id",
+                (email, tenant_id, store_ids),
+            )
+            assigned = await cur.fetchall()
+            if not assigned:
+                return []
+            rows = await conn.execute(
+                "SELECT id, name, language FROM stores WHERE id = ANY(%s::uuid[])",
+                ([r["store_id"] for r in assigned],),
+            )
+            return await rows.fetchall()
+
+
 # --- Resolución de tienda para el chat (M2) ---
 # Caché en proceso con TTL de 60s: sin invalidación explícita a propósito, así
 # funciona igual con varias instancias de Railway (ver PLAN-DASHBOARD.md).

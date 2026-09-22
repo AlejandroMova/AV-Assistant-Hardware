@@ -50,6 +50,9 @@ class UserIn(BaseModel):
     email: str = Field(min_length=3)
     role: str
     tenant_id: str | None = None
+    # A qué tienda(s) del tenant ve este usuario — de ahí sale el idioma del
+    # invite de Auth0 (el idioma vive por tienda, ver schema/007_user_stores.sql).
+    store_ids: list[str] = []
 
 
 class PlanIn(BaseModel):
@@ -115,8 +118,14 @@ async def get_tenant(tid: str):
     if tenant is None:
         raise HTTPException(404, "tenant no encontrado")
     tenant["users"] = await db.query(
-        "SELECT email, role, auth0_sub, created_at FROM users"
-        " WHERE tenant_id = %s ORDER BY created_at",
+        "SELECT u.email, u.role, u.auth0_sub, u.created_at,"
+        " coalesce(array_agg(s.name) FILTER (WHERE s.id IS NOT NULL), '{}') AS store_names"
+        " FROM users u"
+        " LEFT JOIN user_stores us ON us.user_email = u.email"
+        " LEFT JOIN stores s ON s.id = us.store_id"
+        " WHERE u.tenant_id = %s"
+        " GROUP BY u.email, u.role, u.auth0_sub, u.created_at"
+        " ORDER BY u.created_at",
         (tid,),
     )
     # Q2: el detalle de superadmin gatea secciones enteras (QR, mapa de pasillos,
@@ -210,6 +219,8 @@ async def create_user(body: UserIn):
         raise HTTPException(422, f"rol inválido: {body.role}")
     if body.role in ("admin", "user") and not body.tenant_id:
         raise HTTPException(422, f"un {body.role} necesita tenant_id")
+    if body.role in ("admin", "user") and not body.store_ids:
+        raise HTTPException(422, f"un {body.role} necesita al menos una tienda")
     email = body.email.strip().lower()
     if body.tenant_id:
         tenant = await db.query_one("SELECT plan FROM tenants WHERE id = %s", (body.tenant_id,))
@@ -245,19 +256,17 @@ async def create_user(body: UserIn):
         if existing["role"] != body.role or existing_tid != body.tenant_id:
             raise HTTPException(409, f"el email '{email}' ya está registrado con otro rol/tenant")
         row = existing
-    # La pre-autorización (arriba) ya es lo que importa para el 403 de auth.py —
-    # si el correo de Auth0 falla no se deshace el INSERT, solo se reporta.
+    # Tiendas asignadas: de ahí sale el idioma del invite (ya no de "la primera
+    # tienda del tenant" — el usuario ahora dice explícitamente a cuáles ve).
+    # Un admin con tiendas en varios idiomas manda por mayoría; empate -> español.
     locale = "es"
     if body.tenant_id:
-        # No hay idioma a nivel tenant (ver schema/001_init.sql) — el idioma vive
-        # por tienda. Se usa la primera tienda del tenant como proxy: es la señal
-        # que hay hoy, y alcanza mientras un tenant no mezcle US/MX en serio.
-        store = await db.query_one(
-            "SELECT language FROM stores WHERE tenant_id = %s ORDER BY created_at LIMIT 1",
-            (body.tenant_id,),
-        )
-        if store and store["language"].startswith("English"):
+        assigned = await db.set_user_stores(email, body.store_ids, body.tenant_id)
+        en_count = sum(1 for s in assigned if s["language"].startswith("English"))
+        if en_count > len(assigned) - en_count:
             locale = "en"
+    # La pre-autorización (arriba) ya es lo que importa para el 403 de auth.py —
+    # si el correo de Auth0 falla no se deshace el INSERT, solo se reporta.
     row["auth0_invite"] = await auth.invite_user(email, locale)
     return row
 

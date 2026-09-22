@@ -75,6 +75,7 @@ export async function createUser(tid: string, formData: FormData) {
     // en db.migrate(), no desde esta pantalla.
     role: formData.get("role") || "admin",
     tenant_id: tid,
+    store_ids: formData.getAll("store_ids"),
   });
   revalidatePath(`/superadmin/${tid}`);
   // El usuario ya quedó pre-autorizado (eso no falló, o ya habría tronado arriba)
