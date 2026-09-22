@@ -259,7 +259,14 @@ export default async function TenantDetail({ params }: { params: { tid: string }
           <form action={addStore} className="grid max-w-md gap-2.5">
             <Input name="name" placeholder="Nombre (Sucursal Centro)" required />
             <Input name="location" placeholder="Ubicación" />
-            <Input name="language" placeholder="Idioma" defaultValue="Spanish (México)" />
+            <select
+              name="language"
+              defaultValue="Spanish (México)"
+              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:text-sm"
+            >
+              <option value="Spanish (México)">Spanish (México)</option>
+              <option value="English (United States)">English (United States)</option>
+            </select>
             {/* El mapa de pasillos solo lo usa el asistente en tienda — para
                 quoting no significa nada (ver agent.build_system_store). */}
             {hasAssistant && <Textarea name="store_map" placeholder="Mapa de pasillos" rows={6} />}
