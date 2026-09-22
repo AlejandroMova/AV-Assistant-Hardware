@@ -127,7 +127,7 @@ async def require_admin(user: dict = Depends(current_user)) -> dict:
     return user
 
 
-async def invite_user(email: str) -> str:
+async def invite_user(email: str, locale: str = "es") -> str:
     """Crea la cuenta en Auth0 y dispara el correo de "set your password" — Auth0
     no tiene invite nativo fuera de Organizations, así que el patrón estándar es
     create user (Management API, password random que nunca se usa) + POST
@@ -165,6 +165,10 @@ async def invite_user(email: str) -> str:
                     "connection": AUTH0_DB_CONNECTION,
                     "password": secrets.token_urlsafe(24),
                     "email_verified": False,
+                    # user_metadata.locale es lo que los templates de email leen
+                    # en Liquid ({{ user.user_metadata.locale }}) para mandar el
+                    # texto en español o inglés — ver Branding > Email Templates.
+                    "user_metadata": {"locale": locale},
                 },
             )
             if create_r.status_code not in (201, 409):  # 409: ya existe en Auth0, seguimos igual

@@ -247,7 +247,18 @@ async def create_user(body: UserIn):
         row = existing
     # La pre-autorización (arriba) ya es lo que importa para el 403 de auth.py —
     # si el correo de Auth0 falla no se deshace el INSERT, solo se reporta.
-    row["auth0_invite"] = await auth.invite_user(email)
+    locale = "es"
+    if body.tenant_id:
+        # No hay idioma a nivel tenant (ver schema/001_init.sql) — el idioma vive
+        # por tienda. Se usa la primera tienda del tenant como proxy: es la señal
+        # que hay hoy, y alcanza mientras un tenant no mezcle US/MX en serio.
+        store = await db.query_one(
+            "SELECT language FROM stores WHERE tenant_id = %s ORDER BY created_at LIMIT 1",
+            (body.tenant_id,),
+        )
+        if store and store["language"].startswith("English"):
+            locale = "en"
+    row["auth0_invite"] = await auth.invite_user(email, locale)
     return row
 
 
