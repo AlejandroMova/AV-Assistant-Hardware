@@ -41,7 +41,7 @@ export default async function ImpresosPage() {
         <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
           <Printer className="h-5 w-5" />
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">QR y cartel</h1>
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">QR y cartel</h1>
       </div>
       <p className="mb-6 text-sm text-muted-foreground">
         Material listo para imprimir, por sucursal. Lo sube altavision — aquí solo se descarga.

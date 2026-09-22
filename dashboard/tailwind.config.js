@@ -1,8 +1,8 @@
 /** @type {import('tailwindcss').Config} */
-// M10 (redo) — tokens de color/tipografía copiados A MANO de los VALORES de
-// av-landing/tailwind.config.cjs y del NIVEL DE PULIDO de AV-Platform/frontend
-// (ver CLAUDE.md "Diseño visual"): es referencia visual, no una dependencia de
-// build, así que no se importa ninguno de los dos archivos.
+// Rediseño Alta Vision — tokens de color/tipografía copiados A MANO de
+// handoff/tokens.css y handoff/tailwind.config.js (carpeta de rediseño
+// entregada para app.altavision.ai): es referencia visual, no una
+// dependencia de build, así que no se importa ese archivo.
 module.exports = {
   content: [
     "./app/**/*.{ts,tsx}",
@@ -11,10 +11,15 @@ module.exports = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ["var(--font-inter)", "system-ui", "sans-serif"],
-        mono: ["var(--font-jetbrains-mono)", "ui-monospace", "monospace"],
+        sans: ["var(--font-ibm-plex-sans)", "system-ui", "sans-serif"],
+        display: ["var(--font-space-grotesk)", "system-ui", "sans-serif"],
+        mono: ["var(--font-ibm-plex-mono)", "ui-monospace", "monospace"],
       },
       colors: {
+        // Navy de marca, fuera de las CSS vars: el resto del tema es claro,
+        // pero el sidebar (dashboard-shell.tsx / nav-link.tsx) es el único
+        // bloque grande en navy, per handoff/CLAUDE.md ("app").
+        navy: { 900: "#0D1148", 700: "#1A2060", 600: "#2A3070" },
         // Paleta cruda de av-landing, disponible como brand-* para casos puntuales
         // (p. ej. el color picker de /admin/marca sigue siendo libre, no de marca).
         brand: {
@@ -66,44 +71,42 @@ module.exports = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
-        // Escalas de AV-Platform/frontend/tailwind.config.js (dashboard hermano en
-        // producción) — mismo nivel de pulido: tiles de icono, badges de plan/estado
-        // y el pill activo del sidebar necesitan una rampa completa, no solo el hex
-        // suelto de av-landing. `accent` = DEFAULT/foreground de shadcn (superficie
-        // de hover, lee las CSS vars) + los pasos numéricos del azul de marca
-        // (accent-500 = #2BBFFE) para tiles de icono, badges y el pill del sidebar.
+        // `accent` = DEFAULT/foreground de shadcn (superficie de hover, lee las
+        // CSS vars) + la rampa verde-azul de marca (400 = av-teal-400 #2EDAA6,
+        // 600 = av-teal-ink #0F9C7E, el acento legible sobre blanco) para tiles
+        // de icono, badges de plan/estado y etiquetas mono sobre el sidebar navy.
         accent: {
           DEFAULT: "hsl(var(--accent))",
           foreground: "hsl(var(--accent-foreground))",
-          50: "#DAF7FF",
-          100: "#C2F1FF",
-          200: "#97E0F8",
-          300: "#6CD0F2",
-          400: "#4CC8F8",
-          500: "#2BBFFE",
-          600: "#2294D0",
-          700: "#1A68A2",
-          800: "#123C75",
-          900: "#091147",
-          950: "#050A2B",
+          50: "#EAFBF6",
+          100: "#D3F6EC",
+          200: "#A8ECDA",
+          300: "#6FDDC0",
+          400: "#2EDAA6",
+          500: "#17B48D",
+          600: "#0F9C7E",
+          700: "#0C7C65",
+          800: "#0A5F4D",
+          900: "#073F33",
+          950: "#042722",
         },
         success: {
-          50: "#ECFDF5",
-          100: "#D1FAE5",
-          200: "#A7F3D0",
-          500: "#10B981",
-          600: "#059669",
-          700: "#047857",
-          800: "#065F46",
+          50: "#EAF9F4",
+          100: "#D2F3E7",
+          200: "#A6E7D0",
+          500: "#0D8169",
+          600: "#0E7A66",
+          700: "#0F7A63",
+          800: "#0B5C4B",
         },
         warning: {
-          50: "#FFFBEB",
-          100: "#FEF3C7",
-          200: "#FDE68A",
-          500: "#F59E0B",
-          600: "#D97706",
-          700: "#B45309",
-          800: "#92400E",
+          50: "#FDF1E7",
+          100: "#FBE3CE",
+          200: "#F5C89C",
+          500: "#D1852F",
+          600: "#B96D24",
+          700: "#A05B20",
+          800: "#7A4419",
         },
       },
       borderRadius: {
@@ -112,11 +115,11 @@ module.exports = {
         sm: "calc(var(--radius) - 4px)",
       },
       boxShadow: {
-        // Sombras suaves de AV-Platform — menos duras que el `shadow` default de
-        // Tailwind, mismo criterio "Bitso-cálido" de su config.
-        soft: "0 1px 2px 0 rgba(15, 23, 42, 0.04), 0 1px 3px 0 rgba(15, 23, 42, 0.06)",
-        "soft-md": "0 2px 4px -1px rgba(15, 23, 42, 0.04), 0 4px 8px -2px rgba(15, 23, 42, 0.06)",
-        "soft-lg": "0 4px 8px -2px rgba(15, 23, 42, 0.05), 0 12px 24px -4px rgba(15, 23, 42, 0.08)",
+        // Sombras suaves con tinte navy, como av-shadow-card/float de tokens.css
+        // — menos duras que el `shadow` default de Tailwind.
+        soft: "0 1px 2px 0 rgba(13, 17, 72, 0.06), 0 1px 3px 0 rgba(13, 17, 72, 0.08)",
+        "soft-md": "0 2px 4px -1px rgba(13, 17, 72, 0.06), 0 4px 8px -2px rgba(13, 17, 72, 0.08)",
+        "soft-lg": "0 8px 20px -12px rgba(13, 17, 72, 0.25)",
       },
     },
   },

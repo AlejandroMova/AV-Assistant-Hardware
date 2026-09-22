@@ -26,13 +26,13 @@ export default async function AdminOrdenesPage() {
         <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
           <ClipboardList className="h-5 w-5" />
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Órdenes</h1>
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">Órdenes</h1>
       </div>
 
       <OrdersBoard me={email} isAdmin />
 
       <div className="mt-10">
-        <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+        <h2 className="mb-3 font-mono text-sm font-semibold uppercase tracking-wide text-muted-foreground">
           Por empleado
         </h2>
         {error && (

@@ -93,7 +93,7 @@ export default async function TenantDetail({ params }: { params: { tid: string }
       <Link href="/superadmin" className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="h-3.5 w-3.5" /> Tenants
       </Link>
-      <h1 className="text-2xl font-semibold tracking-tight text-foreground">{tenant.name}</h1>
+      <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">{tenant.name}</h1>
       <p className="mb-6 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         {hasAssistant && `${tenant.slug}.altavision.ai · `}plan {tenant.plan} ·{" "}
         {suspended ? (
@@ -191,7 +191,7 @@ export default async function TenantDetail({ params }: { params: { tid: string }
         </CardContent>
       </Card>
 
-      <h2 className="mb-2 mt-8 flex items-center gap-2 text-lg font-semibold text-foreground">
+      <h2 className="mb-2 mt-8 flex items-center gap-2 font-display text-lg font-semibold text-foreground">
         <StoreIcon className="h-4 w-4 text-muted-foreground" /> Tiendas
       </h2>
       <div className="mb-2 overflow-x-auto rounded-lg border">
@@ -275,7 +275,7 @@ export default async function TenantDetail({ params }: { params: { tid: string }
         </CardContent>
       </Card>
 
-      <h2 className="mb-2 flex items-center gap-2 text-lg font-semibold text-foreground">
+      <h2 className="mb-2 flex items-center gap-2 font-display text-lg font-semibold text-foreground">
         <Users className="h-4 w-4 text-muted-foreground" /> Usuarios
       </h2>
       <div className="mb-6 overflow-x-auto rounded-lg border">

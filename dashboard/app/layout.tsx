@@ -1,17 +1,33 @@
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { Space_Grotesk, IBM_Plex_Sans, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
 
-// M10 — Inter + JetBrains Mono son los valores reales de av-landing/tailwind.config.cjs
-// (fontFamily.serif/display/body -> Inter, fontFamily.mono -> JetBrains Mono).
+// Rediseño Alta Vision — Space Grotesk (títulos), IBM Plex Sans (texto/UI) e
+// IBM Plex Mono (etiquetas), los valores reales de handoff/tokens.css.
 // next/font los autohospeda en build, sin llamada a Google Fonts en runtime.
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
-const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains-mono" });
+const spaceGrotesk = Space_Grotesk({
+  subsets: ["latin"],
+  weight: ["500", "700"],
+  variable: "--font-space-grotesk",
+});
+const ibmPlexSans = IBM_Plex_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-ibm-plex-sans",
+});
+const ibmPlexMono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500"],
+  variable: "--font-ibm-plex-mono",
+});
 
 export const metadata = { title: "altavision — dashboard" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="es" className={`${inter.variable} ${jetbrainsMono.variable}`}>
+    <html
+      lang="es"
+      className={`${spaceGrotesk.variable} ${ibmPlexSans.variable} ${ibmPlexMono.variable}`}
+    >
       <body className="m-0 font-sans antialiased">{children}</body>
     </html>
   );

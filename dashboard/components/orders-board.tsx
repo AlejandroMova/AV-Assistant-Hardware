@@ -108,7 +108,7 @@ function Section({
 }) {
   return (
     <section>
-      <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+      <h2 className="mb-3 font-mono text-sm font-semibold uppercase tracking-wide text-muted-foreground">
         {title} ({orders.length})
       </h2>
       {orders.length === 0 ? (

@@ -148,7 +148,7 @@ export default async function SuperadminPage() {
             <Building2 className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground">Tenants</h1>
+            <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">Tenants</h1>
             <p className="text-sm text-muted-foreground">{tenants.length} {tenants.length === 1 ? "cliente" : "clientes"}</p>
           </div>
         </div>

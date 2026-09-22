@@ -2,15 +2,17 @@ import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { SidebarNav, type NavItem } from "./nav-link";
 
-// M10 — copia 1:1 del sidebar de AV-Platform (app.altavision.ai),
-// src/components/layout/SuperAdminSidebar.jsx: mismo bloque de marca (px-4 py-5,
-// logo h-8), mismo nav (px-2 py-3, GroupLabel px-3 mt-4 mb-1.5, NavItem px-3 py-2)
-// y mismo footer de usuario (px-3 py-3, avatar h-9). /admin y /superadmin
-// comparten el shell; solo cambia el label del grupo y el contenido del nav.
+// Copia 1:1 de la estructura del sidebar de AV-Platform (app.altavision.ai),
+// solo restilada al rediseño (handoff/CLAUDE.md "app"): mismo bloque de marca
+// (px-4 py-5, logo h-8), mismo nav (px-2 py-3, GroupLabel px-3 mt-4 mb-1.5,
+// NavItem px-3 py-2) y mismo footer de usuario (px-3 py-3, avatar h-9). /admin
+// y /superadmin comparten el shell; solo cambia el label del grupo y el
+// contenido del nav. El sidebar es el único bloque grande en navy — el resto
+// del dashboard es blanco (ver tokens en app/globals.css).
 function UserAvatar({ email }: { email: string }) {
   const initials = email ? email.split("@")[0].slice(0, 2).toUpperCase() : "AV";
   return (
-    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#2edaa6] to-accent-600 text-xs font-bold text-white">
+    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-600 text-xs font-bold text-white">
       {initials}
     </div>
   );
@@ -38,15 +40,15 @@ export function DashboardShell({
 }) {
   return (
     <div className="flex min-h-screen">
-      <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-background">
+      <aside className="flex w-64 shrink-0 flex-col border-r border-navy-600 bg-navy-900">
         {/* Brand — px-4 py-5, logo horizontal blanco a h-8 (idéntico a AV-Platform). */}
-        <div className="flex shrink-0 items-center border-b border-border px-4 py-5">
+        <div className="flex shrink-0 items-center border-b border-navy-600 px-4 py-5">
           <img src="/brand/logo-horizontal-white.svg" alt="altavision" className="h-8 w-auto" />
         </div>
 
         {/* Nav */}
         <nav className="flex flex-1 flex-col overflow-y-auto px-2 py-3">
-          <div className="mb-1.5 mt-4 px-3 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <div className="mb-1.5 mt-4 px-3 font-mono text-[10px] font-semibold uppercase tracking-wider text-accent-400">
             {groupLabel}
           </div>
           <SidebarNav items={items} />
@@ -62,23 +64,23 @@ export function DashboardShell({
         {process.env.AUTH0_ISSUER_BASE_URL ? (
           <a
             href="/api/auth/logout"
-            className="flex shrink-0 items-center gap-3 border-t border-border px-3 py-3 hover:bg-accent"
+            className="flex shrink-0 items-center gap-3 border-t border-navy-600 px-3 py-3 hover:bg-navy-700"
           >
             <UserAvatar email={userEmail} />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-semibold text-foreground">{userEmail || "Usuario"}</p>
-              <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <p className="truncate text-xs font-semibold text-white">{userEmail || "Usuario"}</p>
+              <p className="truncate font-mono text-[10px] font-semibold uppercase tracking-wider text-accent-400">
                 {userRole || role}
               </p>
             </div>
-            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <ChevronRight className="h-4 w-4 shrink-0 text-[#B7BFD4]" />
           </a>
         ) : (
-          <div className="flex shrink-0 items-center gap-3 border-t border-border px-3 py-3">
+          <div className="flex shrink-0 items-center gap-3 border-t border-navy-600 px-3 py-3">
             <UserAvatar email={userEmail} />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-semibold text-foreground">{userEmail || "Usuario"}</p>
-              <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <p className="truncate text-xs font-semibold text-white">{userEmail || "Usuario"}</p>
+              <p className="truncate font-mono text-[10px] font-semibold uppercase tracking-wider text-accent-400">
                 {userRole || role}
               </p>
             </div>

@@ -37,7 +37,7 @@ export default async function QuotesPage() {
             <FileText className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground">Quotes</h1>
+            <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">Quotes</h1>
             <p className="text-sm text-muted-foreground">
               {quotes.length} {quotes.length === 1 ? "quote" : "quotes"}
             </p>

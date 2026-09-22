@@ -2,45 +2,46 @@
 @tailwind components;
 @tailwind utilities;
 
-/* M10 — variables de shadcn/ui mapeadas 1:1 a los VALORES del tema oscuro de
-   AV-Platform/frontend (app.altavision.ai): canvas casi negro neutro (#0A0A0B),
-   tarjetas zinc-900 (#18181B), bordes zinc-800 (#27272A), texto zinc-50, y el
-   azul de marca accent-600 (#2294D0) para botones/links, accent-500 (#2BBFFE)
-   para el focus ring. Un solo tema oscuro — sin light mode, sin clase `dark`. */
+/* Rediseño Alta Vision — variables de shadcn/ui mapeadas 1:1 a los tokens de
+   handoff/tokens.css: canvas blanco, tarjetas planas con borde, navy #0D1148
+   como texto/botón primario/anillo de foco, superficie gris #F7F9FC para
+   hover y fondos secundarios. Un solo tema claro — sin dark mode, sin clase
+   `dark`. El navy en bloques grandes queda reservado al sidebar (ver
+   dashboard-shell.tsx / nav-link.tsx), fuera de estas variables globales. */
 @layer base {
   :root {
-    --background: 240 6% 4%;
-    --foreground: 0 0% 98%;
+    --background: 0 0% 100%;
+    --foreground: 236 69% 17%;
 
-    --card: 240 6% 10%;
-    --card-foreground: 0 0% 98%;
+    --card: 0 0% 100%;
+    --card-foreground: 236 69% 17%;
 
-    --popover: 240 6% 10%;
-    --popover-foreground: 0 0% 98%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 236 69% 17%;
 
-    /* primary = accent-600 (#2294D0), igual que Button `primary` de AV-Platform */
-    --primary: 200 72% 47%;
+    /* primary = navy-900 (#0D1148), botón primario y texto de marca */
+    --primary: 236 69% 17%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 240 4% 16%;
-    --secondary-foreground: 240 5% 90%;
+    --secondary: 216 45% 98%;
+    --secondary-foreground: 236 69% 17%;
 
-    --muted: 240 4% 16%;
-    --muted-foreground: 240 5% 65%;
+    --muted: 223 37% 96%;
+    --muted-foreground: 222 14% 41%;
 
-    /* accent = superficie de hover (zinc-800). El azul de marca vive en la
-       rampa accent-50..950 de tailwind.config.js. */
-    --accent: 240 4% 16%;
-    --accent-foreground: 240 5% 96%;
+    /* accent = superficie de hover (surface #F7F9FC). El verde-azul de marca
+       vive en la rampa accent-50..950 de tailwind.config.js. */
+    --accent: 216 45% 98%;
+    --accent-foreground: 236 69% 17%;
 
-    --destructive: 0 72% 51%;
+    --destructive: 0 48% 43%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 240 4% 16%;
-    --input: 240 4% 16%;
-    --ring: 197 99% 58%;
+    --border: 225 32% 93%;
+    --input: 225 32% 93%;
+    --ring: 236 69% 17%;
 
-    --radius: 0.5rem;
+    --radius: 0.625rem;
   }
 }
 

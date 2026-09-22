@@ -5,11 +5,12 @@ import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { landingPath } from "@/lib/api";
 
-// Pantalla de bienvenida pre-login, mismo lenguaje visual que AV-Platform
-// (frontend/src/pages/Login.jsx): split screen, logo real, copy corto,
-// botón con gradiente de marca. Adaptado a @auth0/nextjs-auth0 v3: no hay
-// loginWithRedirect() de cliente, el botón es un <Link> a /api/auth/login
-// (la ruta [auth0]/route.ts la resuelve del lado del servidor).
+// Pantalla de bienvenida pre-login: split screen, logo real, copy corto,
+// botón primario navy sólido (el gradiente verde-azul de marca es gráfico,
+// nunca de botón, ver handoff/CLAUDE.md regla 2). Adaptado a
+// @auth0/nextjs-auth0 v3: no hay loginWithRedirect() de cliente, el botón es
+// un <Link> a /api/auth/login (la ruta [auth0]/route.ts la resuelve del lado
+// del servidor).
 //
 // No reemplaza el comportamiento de middleware.ts: cuando AUTH0_ISSUER_BASE_URL
 // existe, entrar directo a /admin o /superadmin sin sesión redirige a
@@ -33,7 +34,7 @@ export default async function LoginPage() {
         </div>
 
         <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center lg:mx-0">
-          <h1 className="mb-3 text-3xl font-bold tracking-tight text-foreground lg:text-4xl">
+          <h1 className="mb-3 font-display text-3xl font-bold tracking-tight text-foreground lg:text-4xl">
             Bienvenido de vuelta
           </h1>
           <p className="mb-8 text-base text-muted-foreground">
@@ -44,7 +45,7 @@ export default async function LoginPage() {
           <Button
             asChild
             size="lg"
-            className="group h-auto justify-between bg-gradient-to-r from-[#2edaa6] to-accent-600 px-5 py-3.5 text-white hover:from-[#25c090] hover:to-accent-700"
+            className="group h-auto justify-between bg-navy-900 px-5 py-3.5 text-white hover:bg-navy-700"
           >
             <Link href="/api/auth/login">
               <span>Iniciar sesión</span>
@@ -59,10 +60,10 @@ export default async function LoginPage() {
         </div>
       </div>
 
-      {/* Panel derecho: gradiente de marca + mensaje del producto */}
-      <div className="hidden flex-col justify-between bg-gradient-to-br from-[#2edaa6] via-accent-600 to-[#091147] p-16 lg:flex">
+      {/* Panel derecho: navy sólido + mensaje del producto */}
+      <div className="hidden flex-col justify-between bg-navy-900 p-16 lg:flex">
         <div className="max-w-md">
-          <h2 className="mb-4 text-4xl font-bold leading-tight tracking-tight text-white xl:text-6xl">
+          <h2 className="mb-4 font-display text-4xl font-bold leading-tight tracking-tight text-white xl:text-6xl">
             Tu ferretería, atendida las 24 horas.
           </h2>
           <p className="text-lg leading-relaxed text-white/80">

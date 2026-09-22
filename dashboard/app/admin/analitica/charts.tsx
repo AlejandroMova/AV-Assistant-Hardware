@@ -6,16 +6,18 @@
 import { Fragment } from "react";
 import type { Bucket, CategoryBucket, DayBucket, HourBucket, ProductBucket } from "./actions";
 
-// Paleta de referencia de la skill dataviz (references/palette.md) ajustada al
-// tema oscuro: hues categóricos más brillantes para contrastar sobre el navy,
-// rampa secuencial que arranca en un navy tenue (no en crema) para el heatmap,
-// y los textos leídos de los tokens en vez de negro fijo.
-const BLUE = "#4c9be8";
-const ORANGE = "#f2884f";
-const SEQ_STEPS = ["#1b2136", "#1f3a5c", "#265889", "#3379bd", "#4c9be8", "#7cbcf2"]; // 0..5
-const TEXT_PRIMARY = "hsl(210 20% 92%)";
-const TEXT_SECONDARY = "hsl(218 14% 62%)";
-const TRACK = "rgba(255,255,255,0.08)";
+// Paleta de referencia de la skill dataviz (references/palette.md) para el
+// tema claro del rediseño: dos hues categóricos (azul de marca / ámbar de
+// warning) validados con scripts/validate_palette.js (todos los checks
+// pasan, peor par ΔE 29 normal-vision), rampa secuencial de un solo hue
+// (navy) clara→oscura para el heatmap, y textos slate-700/500 (>=4.5:1 sobre
+// blanco, también verificado con el validador).
+const BLUE = "#2294D0";
+const ORANGE = "#D97706";
+const SEQ_STEPS = ["#F2F4F9", "#DADCF1", "#ABAFE3", "#6970D3", "#2B33AB", "#0D1148"]; // 0..5
+const TEXT_PRIMARY = "#3B4557";
+const TEXT_SECONDARY = "#5A6378";
+const TRACK = "#E6E9F2";
 const DOW_LABELS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
 
 export function BarList({

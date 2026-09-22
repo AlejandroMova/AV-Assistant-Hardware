@@ -27,7 +27,7 @@ export default async function QuotesSettingsPage() {
         <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
           <Settings className="h-5 w-5" />
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Settings</h1>
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">Settings</h1>
       </div>
 
       {error && (
@@ -42,7 +42,7 @@ export default async function QuotesSettingsPage() {
 
           {stores.length > 0 && (
             <div className="flex flex-col gap-5">
-              <h2 className="text-lg font-semibold text-foreground">Store profile</h2>
+              <h2 className="font-display text-lg font-semibold text-foreground">Store profile</h2>
               <p className="-mt-3 text-sm text-muted-foreground">
                 Who this business is and who it sells to — the agent uses this to draft quotes in
                 the right tone.

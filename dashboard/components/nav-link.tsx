@@ -10,13 +10,14 @@ import { cn } from "@/lib/utils";
 // Component a través de props — sí puede pasarle un elemento React.
 export type NavItem = { href: string; label: string; icon: ReactNode };
 
-// M10 (redo) — nav lateral de /admin y /superadmin, restilado al lenguaje visual
-// de AV-Platform/frontend/src/components/layout/Sidebar.jsx (NavItem): pill con
-// gradiente verde→azul de marca cuando está activo, texto/ícono en currentColor
-// así que no hace falta reclonar el ícono por variante. Un solo componente
-// cliente que ve TODA la lista de items para decidir el activo por prefijo más
-// largo — así "/superadmin" no se queda resaltado al entrar a "/superadmin/qr",
-// y "/superadmin/<tid>" (sin item propio, es un drill-down) resalta "Tenants".
+// Nav lateral de /admin y /superadmin: pill navy-700 sólido cuando está activo
+// (el gradiente verde-azul de marca es gráfico — isotipo y botón de enviar del
+// chat, nunca interfaz — así que aquí es un color plano, ver handoff/CLAUDE.md
+// regla 2), texto/ícono en currentColor así que no hace falta reclonar el
+// ícono por variante. Un solo componente cliente que ve TODA la lista de
+// items para decidir el activo por prefijo más largo — así "/superadmin" no
+// se queda resaltado al entrar a "/superadmin/qr", y "/superadmin/<tid>" (sin
+// item propio, es un drill-down) resalta "Tenants".
 export function SidebarNav({ items }: { items: NavItem[] }) {
   const pathname = usePathname();
   const activeHref = items
@@ -34,8 +35,8 @@ export function SidebarNav({ items }: { items: NavItem[] }) {
             className={cn(
               "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150",
               active
-                ? "bg-gradient-to-br from-[#2edaa6] to-accent-600 text-white"
-                : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                ? "bg-navy-700 text-white"
+                : "text-[#B7BFD4] hover:bg-navy-700 hover:text-white",
             )}
           >
             {icon}
