@@ -613,7 +613,12 @@
   // ve como espacio vacío debajo del composer. Se ancla top+height al
   // visualViewport en cada resize/scroll suyo, que es cuando cambia.
   const appEl = document.getElementById("app");
+  // Al encogerse #messages (teclado abierto), su scrollTop no cambia y lo más
+  // reciente queda tapado abajo. Se conserva la distancia al fondo: si estaba
+  // hasta abajo, sigue hasta abajo.
+  const scrollEl = document.getElementById("messages");
   function fitViewport() {
+    const fromBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
     const vv = window.visualViewport;
     if (vv) {
       appEl.style.height = vv.height + "px";
@@ -621,6 +626,7 @@
     } else {
       appEl.style.height = window.innerHeight + "px";
     }
+    scrollEl.scrollTop = scrollEl.scrollHeight - scrollEl.clientHeight - fromBottom;
   }
   fitViewport();
   if (window.visualViewport) {
@@ -1121,6 +1127,12 @@
       e.preventDefault();
       formEl.requestSubmit();
     }
+  });
+
+  // Tocar el textbox siempre regresa a lo más reciente; fitViewport lo mantiene
+  // abajo mientras el teclado termina de abrir.
+  inputEl.addEventListener("focus", () => {
+    messagesEl.scrollTop = messagesEl.scrollHeight;
   });
 
   inputEl.addEventListener("input", () => {
