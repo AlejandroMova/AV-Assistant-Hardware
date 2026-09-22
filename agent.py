@@ -652,16 +652,16 @@ STATUS_LABELS = {
 
 
 async def _run_tools(content, funcs):
-    """Regresa (tool_results_para_claude, product_cards, busquedas).
+    """Regresa (tool_results_para_claude, product_cards, eventos).
 
-    `busquedas` es la lista de search_catalog de este paso — server.py la escribe a
-    la tabla `events` (M2, punto 6). agent.py sigue sin importar db.py directo (el
-    cerebro se mantiene espejable al notebook) — show_product_card puede tocar la
-    DB, pero solo a través del callback persist_image que server.py le pasa, igual
-    que log_event."""
+    `eventos` son los dicts que server.py escribe a la tabla `events` (M2, punto 6;
+    M11: + `card_shown`) vía log_event(**evento) — cada uno ya trae su `kind`.
+    agent.py sigue sin importar db.py directo (el cerebro se mantiene espejable al
+    notebook) — show_product_card puede tocar la DB, pero solo a través del
+    callback persist_image que server.py le pasa, igual que log_event."""
     results = []
     cards = []
-    busquedas = []
+    eventos = []
     for block in content:
         if block.type != "tool_use":
             continue  # los bloques de web_search los resolvió el servidor
@@ -671,8 +671,10 @@ async def _run_tools(content, funcs):
                 output = await output  # show_product_card: puede buscar+guardar imagen
             if block.name == "show_product_card":
                 cards.append(output)
+                eventos.append({"kind": "card_shown", "skus": [output["sku"]]})
             if block.name == "search_catalog":
-                busquedas.append({
+                eventos.append({
+                    "kind": "search",
                     "query": block.input.get("query"),
                     "results_count": len(output),
                     "skus": [row["sku"] for row in output],
@@ -686,7 +688,7 @@ async def _run_tools(content, funcs):
             "content": texto,
             "is_error": is_error,
         })
-    return results, cards, busquedas
+    return results, cards, eventos
 
 
 def _stream_kwargs(messages, store):
@@ -783,11 +785,11 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
             yield {"messages": mensajes, "cards": cards, "suggestions": sugeridos, "historial": messages}
             return
 
-        results, new_cards, busquedas = await _run_tools(message.content, funcs)
+        results, new_cards, eventos = await _run_tools(message.content, funcs)
         cards.extend(new_cards)
         if log_event:
-            for b in busquedas:
-                await log_event("search", **b)
+            for e in eventos:
+                await log_event(**e)
         messages.append({"role": "user", "content": results})
 
     yield {"messages": ["No pude completar la búsqueda. Pregúntale a alguien del piso."],

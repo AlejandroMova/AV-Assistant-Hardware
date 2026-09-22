@@ -1,17 +1,19 @@
-"""Analítica por tienda — agregados SQL sobre `events`. M7 de PLAN-DASHBOARD.md.
+"""Analítica por tienda — agregados SQL sobre `events` y `orders`. M7 de
+PLAN-DASHBOARD.md + M11 (carrito y ventas).
 Nivel: admin, con gating de M6 (`plans.py`).
 
-Todo sale de un solo endpoint, `GET /api/analytics`, con 5 secciones — sin LLM, sin
-job nocturno, sin costo por token (ver "No construir" de M7). `events` ya se puebla
-desde M2 (`server.py:_event_logger` / `agent.responder_stream`).
+Todo sale de un solo endpoint, `GET /api/analytics` — sin LLM, sin job nocturno,
+sin costo por token (ver "No construir" de M7). `events` ya se puebla desde M2
+(`server.py:_event_logger` / `agent.responder_stream`); M11 le agregó los kinds
+`card_shown` y `add_to_cart` (ver agent.py y orders_routes.py).
 
 Gating (PLAN_FEATURES de plans.py, única fuente de verdad — no se redefine aquí):
 - `analytics_basic` (top búsquedas, horas pico, categorías, volumen) — los tres
   planes lo traen, pero igual se enforcea: si algún día un plan lo apaga, este
   endpoint debe reflejarlo sin que nadie tenga que acordarse de tocar este archivo.
-- `analytics_advanced` (sin resultado, export CSV) — pro/escala. Si el plan no lo
-  trae, `zero_results` viaja como `null` (el dato NUNCA sale del backend, no es solo
-  un candado de UI) y `?format=csv` da 403.
+- `analytics_advanced` (sin resultado, export CSV, y desde M11: carrito y ventas)
+  — pro/escala. Si el plan no lo trae, esas secciones viajan como `null` (el dato
+  NUNCA sale del backend, no es solo un candado de UI) y `?format=csv` da 403.
 - El gating corre contra el plan del TENANT DUEÑO de la tienda, no del usuario que
   mira — un superadmin (sin tenant/plan propio) siempre ve todo, como en M9
   ("ver el dashboard de cualquier tenant en modo lectura").
@@ -23,7 +25,12 @@ ni mandando el id a mano.
 Privacidad (LFPDPPP, CLAUDE.md/M7): `events.query` es texto libre de un cliente.
 Aquí solo se agrega (GROUP BY / count) — nunca se devuelve una fila cruda de
 `events` con su `session_id`, y nunca se guarda ni se loggea nada además de lo que
-ya define el plan.
+ya define el plan. `card_shown`/`add_to_cart` (M11) solo guardan un sku, menos
+sensible que `query`.
+
+Ventana de retención (M11): `events` se borra a los 180 días (retention.py), pero
+`orders` no. Las 4 secciones nuevas de carrito/embudo (`top_cart_adds`,
+`shown_not_added`, `attention_time`) heredan esa ventana; `orders_summary` no.
 """
 import csv
 import io
@@ -73,7 +80,7 @@ def _parse_range(from_: str | None, to: str | None) -> tuple[date, date]:
     return from_d, to_d
 
 
-async def _sections(store_id: str, from_d: date, to_d: date, include_zero_results: bool) -> dict:
+async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool) -> dict:
     # to_d es inclusivo -> el corte real es el día siguiente a medianoche.
     lo, hi = from_d, to_d + timedelta(days=1)
 
@@ -86,7 +93,7 @@ async def _sections(store_id: str, from_d: date, to_d: date, include_zero_result
     )
 
     zero_results = None
-    if include_zero_results:
+    if advanced:
         zero_results = await db.query(
             "SELECT lower(query) AS query, count(*) AS count FROM events"
             " WHERE store_id = %s AND kind = 'search' AND query IS NOT NULL"
@@ -129,12 +136,81 @@ async def _sections(store_id: str, from_d: date, to_d: date, include_zero_result
         (store_id, lo, hi),
     )
 
+    # M11 — carrito y ventas, las 4 gateadas por `advanced` igual que zero_results.
+    top_cart_adds = None
+    shown_not_added = None
+    orders_summary = None
+    attention_time = None
+    if advanced:
+        top_cart_adds = await db.query(
+            "SELECT e.skus->>0 AS sku, coalesce(ci.name, e.skus->>0) AS name,"
+            "       count(DISTINCT e.session_id) AS count"
+            "  FROM events e"
+            "  LEFT JOIN catalog_items ci ON ci.store_id = e.store_id AND ci.sku = e.skus->>0"
+            " WHERE e.store_id = %s AND e.kind = 'add_to_cart' AND e.ts >= %s AND e.ts < %s"
+            " GROUP BY e.skus->>0, ci.name ORDER BY count DESC LIMIT 20",
+            (store_id, lo, hi),
+        )
+
+        # "Se muestra pero no se agrega": sesiones donde ese sku se pintó
+        # (card_shown) y en esa MISMA sesión nunca se agregó (add_to_cart). El
+        # count es en cuántas sesiones pasó, no cuántas veces se pintó la card.
+        shown_not_added = await db.query(
+            "WITH shown AS ("
+            "  SELECT DISTINCT session_id, skus->>0 AS sku FROM events"
+            "   WHERE store_id = %s AND kind = 'card_shown' AND ts >= %s AND ts < %s"
+            "), added AS ("
+            "  SELECT DISTINCT session_id, skus->>0 AS sku FROM events"
+            "   WHERE store_id = %s AND kind = 'add_to_cart' AND ts >= %s AND ts < %s"
+            ")"
+            "SELECT shown.sku AS sku, coalesce(ci.name, shown.sku) AS name, count(*) AS count"
+            "  FROM shown"
+            "  LEFT JOIN added ON added.session_id = shown.session_id AND added.sku = shown.sku"
+            "  LEFT JOIN catalog_items ci ON ci.store_id = %s AND ci.sku = shown.sku"
+            " WHERE added.sku IS NULL"
+            " GROUP BY shown.sku, ci.name ORDER BY count DESC LIMIT 20",
+            (store_id, lo, hi, store_id, lo, hi, store_id),
+        )
+
+        # Ordenado vs. completado lado a lado — la brecha entre ambos delata si
+        # el mostrador no está cerrando las órdenes en el tablero (orders_routes).
+        orders_summary = await db.query_one(
+            "SELECT count(*) AS orders_created,"
+            "       count(*) FILTER (WHERE status = 'completed') AS orders_completed,"
+            "       coalesce(sum(total), 0)::float8 AS sales_created,"
+            "       coalesce(sum(total) FILTER (WHERE status = 'completed'), 0)::float8 AS sales_completed,"
+            "       coalesce(avg(total), 0)::float8 AS ticket_created,"
+            "       coalesce(avg(total) FILTER (WHERE status = 'completed'), 0)::float8 AS ticket_completed"
+            "  FROM orders WHERE store_id = %s AND created_at >= %s AND created_at < %s",
+            (store_id, lo, hi),
+        )
+
+        # Tiempo de atención: primer -> último user_message de la sesión.
+        # Sesiones de un solo mensaje se excluyen (duración 0 no es medible).
+        attention_time = await db.query_one(
+            "WITH sesiones AS ("
+            "  SELECT session_id, extract(epoch FROM max(ts) - min(ts)) AS segundos"
+            "    FROM events WHERE store_id = %s AND kind = 'user_message'"
+            "      AND ts >= %s AND ts < %s"
+            "   GROUP BY session_id HAVING count(*) > 1"
+            ")"
+            "SELECT count(*) AS sessions,"
+            "       coalesce(avg(segundos), 0)::float8 AS avg_seconds,"
+            "       coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY segundos), 0)::float8 AS median_seconds"
+            "  FROM sesiones",
+            (store_id, lo, hi),
+        )
+
     return {
         "top_searches": top_searches,
         "zero_results": zero_results,
         "peak_hours": peak_hours,
         "categories": categories,
         "volume": volume,
+        "top_cart_adds": top_cart_adds,
+        "shown_not_added": shown_not_added,
+        "orders_summary": orders_summary,
+        "attention_time": attention_time,
     }
 
 
@@ -155,10 +231,10 @@ async def analytics(
     if format == "csv":
         if not advanced:
             raise HTTPException(403, "exportar CSV requiere el plan pro o escala")
-        data = await _sections(store_id, from_d, to_d, include_zero_results=True)
+        data = await _sections(store_id, from_d, to_d, advanced=True)
         return _csv_response(store["name"], from_d, to_d, data)
 
-    data = await _sections(store_id, from_d, to_d, include_zero_results=advanced)
+    data = await _sections(store_id, from_d, to_d, advanced=advanced)
     return {
         "store_id": str(store["id"]),
         "store_name": store["name"],
@@ -177,6 +253,8 @@ def _csv_response(store_name: str, from_d: date, to_d: date, data: dict) -> Resp
         ("top_searches", ("query", "count")),
         ("zero_results", ("query", "count")),
         ("categories", ("category", "count")),
+        ("top_cart_adds", ("sku", "name", "count")),
+        ("shown_not_added", ("sku", "name", "count")),
     ):
         w.writerow([])
         w.writerow([section, *cols])
@@ -190,6 +268,17 @@ def _csv_response(store_name: str, from_d: date, to_d: date, data: dict) -> Resp
     w.writerow(["volume", "day", "conversations", "messages"])
     for row in data["volume"]:
         w.writerow(["", row["day"], row["conversations"], row["messages"]])
+    w.writerow([])
+    os_ = data["orders_summary"] or {}
+    w.writerow(["orders_summary", "orders_created", "orders_completed", "sales_created",
+                "sales_completed", "ticket_created", "ticket_completed"])
+    w.writerow(["", os_.get("orders_created", 0), os_.get("orders_completed", 0),
+                os_.get("sales_created", 0), os_.get("sales_completed", 0),
+                os_.get("ticket_created", 0), os_.get("ticket_completed", 0)])
+    w.writerow([])
+    at_ = data["attention_time"] or {}
+    w.writerow(["attention_time", "sessions", "avg_seconds", "median_seconds"])
+    w.writerow(["", at_.get("sessions", 0), at_.get("avg_seconds", 0), at_.get("median_seconds", 0)])
     fname = f"analitica_{store_name.lower().replace(' ', '_')}_{from_d}_{to_d}.csv"
     return Response(
         content=buf.getvalue(),
@@ -227,8 +316,31 @@ if __name__ == "__main__":
             "categories": [{"category": "Pintura", "count": 3}],
             "peak_hours": [{"dow": 1, "hour": 10, "count": 2}],
             "volume": [{"day": date(2026, 1, 1), "conversations": 2, "messages": 5}],
+            # M11
+            "top_cart_adds": [{"sku": "PT-1", "name": "Pintura blanca", "count": 4}],
+            "shown_not_added": [{"sku": "PT-2", "name": "Pintura azul", "count": 2}],
+            "orders_summary": {"orders_created": 3, "orders_completed": 2, "sales_created": 900.0,
+                                "sales_completed": 600.0, "ticket_created": 300.0, "ticket_completed": 300.0},
+            "attention_time": {"sessions": 5, "avg_seconds": 120.0, "median_seconds": 90.0},
         },
     )
     body = resp.body.decode()
     assert "pintura" in body and "soldadora" in body and "conversations" in body
+    assert "Pintura blanca" in body and "Pintura azul" in body
+    assert "orders_summary" in body and "900.0" in body
+    assert "attention_time" in body and "median_seconds" in body
+
+    # orders_summary/attention_time como None (plan sin analytics_advanced) no
+    # debe tronar — mismo contrato que zero_results: se imprime la fila en 0.
+    resp2 = _csv_response(
+        "Tienda X", date(2026, 1, 1), date(2026, 1, 2),
+        {
+            "top_searches": [], "zero_results": None, "categories": [],
+            "peak_hours": [], "volume": [],
+            "top_cart_adds": None, "shown_not_added": None,
+            "orders_summary": None, "attention_time": None,
+        },
+    )
+    assert "orders_summary" in resp2.body.decode()
+
     print("analytics_routes offline OK")

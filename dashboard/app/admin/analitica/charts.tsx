@@ -4,7 +4,7 @@
 // dos hues categóricos fijos (azul/naranja) cuando hay 2 series, valores siempre
 // como texto (nunca solo color) y un `<title>` nativo como capa de hover mínima.
 import { Fragment } from "react";
-import type { Bucket, CategoryBucket, DayBucket, HourBucket } from "./actions";
+import type { Bucket, CategoryBucket, DayBucket, HourBucket, ProductBucket } from "./actions";
 
 // Paleta de referencia de la skill dataviz (references/palette.md) ajustada al
 // tema oscuro: hues categóricos más brillantes para contrastar sobre el navy,
@@ -85,6 +85,45 @@ export function ZeroResults({ items }: { items: Bucket[] }) {
       color={ORANGE}
       emptyText="Ninguna búsqueda se quedó sin resultado en este rango — buena señal."
     />
+  );
+}
+
+// M11 — carrito.
+export function TopCartAdds({ items }: { items: ProductBucket[] }) {
+  return (
+    <BarList
+      items={items}
+      labelKey={(i: ProductBucket) => i.name}
+      color={BLUE}
+      emptyText="Nadie agregó nada al carrito en este rango."
+    />
+  );
+}
+
+export function ShownNotAdded({ items }: { items: ProductBucket[] }) {
+  return (
+    <BarList
+      items={items}
+      labelKey={(i: ProductBucket) => i.name}
+      color={ORANGE}
+      emptyText="Todo lo que se mostró también se agregó al carrito — buena señal."
+    />
+  );
+}
+
+// M11 — ventas: número + label, mismo criterio de la sección de arriba (un
+// solo hue, valor siempre como texto). No hay componente de KPI en el
+// dashboard todavía; con 3-6 números no amerita más que un grid.
+export function StatTiles({ tiles }: { tiles: { label: string; value: string }[] }) {
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fit, minmax(140px, 1fr))`, gap: 16 }}>
+      {tiles.map((t) => (
+        <div key={t.label}>
+          <div style={{ fontSize: 22, fontWeight: 600, color: TEXT_PRIMARY }}>{t.value}</div>
+          <div style={{ fontSize: 13, color: TEXT_SECONDARY }}>{t.label}</div>
+        </div>
+      ))}
+    </div>
   );
 }
 

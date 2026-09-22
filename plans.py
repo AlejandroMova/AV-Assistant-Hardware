@@ -24,7 +24,7 @@ PLAN_FEATURES = {
         "branding": True,
         "catalog_csv": True,
         "analytics_basic": True,       # top búsquedas, horas pico
-        "analytics_advanced": False,   # sin resultado, export CSV
+        "analytics_advanced": False,   # sin resultado, export CSV, carrito y ventas (M11)
         "cross_store_compare": False,
         "catalog_api": False,
         "assistant": True,             # producto: asistente QR en tienda

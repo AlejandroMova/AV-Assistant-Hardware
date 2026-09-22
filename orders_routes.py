@@ -1,9 +1,9 @@
 """Carrito del chat + tablero de órdenes para empleados.
 
 Dos routers en este módulo:
-- `public_router` (sin prefix): `POST /public/orders` — la registra el CLIENTE
-  desde chat.html, autenticado por `token` de tienda (mismo criterio que /chat en
-  server.py), no por usuario.
+- `public_router` (sin prefix): `POST /public/orders` y `POST /public/cart` — los
+  registra el CLIENTE desde chat.html, autenticados por `token` de tienda (mismo
+  criterio que /chat en server.py), no por usuario.
 - `router` (prefix `/api/orders`): lo usan admin/user/superadmin ya logueados —
   ver, tomar, completar, estadísticas.
 
@@ -13,7 +13,9 @@ explícito por ?tenant_id=.
 
 Una orden es un registro comercial, no telemetría — NO va en `events`
 (retention.py la borraría a los 180 días; ver el mismo argumento en
-003_quoting.sql sobre por qué `quotes` es su propia tabla).
+003_quoting.sql sobre por qué `quotes` es su propia tabla). `/public/cart` es la
+excepción: un "agregar al carrito" SÍ es telemetría (M11, igual que `card_shown`
+en agent.py) — va a `events` vía `db.insert_event`, no a `orders`.
 """
 import logging
 
@@ -40,6 +42,12 @@ class OrderIn(BaseModel):
     token: str
     session_id: str | None = None
     items: list[OrderItemIn] = Field(min_length=1, max_length=MAX_ITEMS)
+
+
+class CartAddIn(BaseModel):
+    token: str
+    session_id: str = Field(min_length=1)
+    sku: str = Field(min_length=1, max_length=64)
 
 
 def build_lines(catalog_by_sku: dict, items: list[OrderItemIn]) -> list[dict]:
@@ -83,6 +91,23 @@ async def create_order(body: OrderIn):
         raise HTTPException(422, str(e))
     row = await db.create_order(store.id, body.session_id, lines, _total(lines))
     return {"number": row["number"], "total": float(row["total"])}
+
+
+@public_router.post("/public/cart", status_code=204)
+async def add_to_cart(body: CartAddIn):
+    """Único punto por el que el backend se entera de un "agregar al carrito" —
+    el carrito mismo vive en memoria del navegador (chat.html) y no toca la red
+    hasta esto o hasta /public/orders. A diferencia de una orden, este SÍ es
+    telemetría (M11): va a `events` vía kind='add_to_cart', para cruzarlo contra
+    `card_shown` (agent.py) y sacar "se muestra pero no se agrega"."""
+    store, suspended = await db.load_store_by_token(body.token)
+    if suspended:
+        raise HTTPException(403, "Servicio no disponible")
+    if store is None:
+        raise HTTPException(404, "tienda no encontrada")
+    if body.sku not in store.catalog_by_sku:
+        raise HTTPException(422, f"sku desconocido: {body.sku}")
+    await db.insert_event(store.id, body.session_id, "add_to_cart", skus=[body.sku])
 
 
 async def _tenant_id(user: dict, tenant_id: str | None) -> str:
@@ -217,5 +242,17 @@ if __name__ == "__main__":
         raise SystemExit("OrderIn aceptó un carrito vacío")
     except pydantic.ValidationError:
         pass
+
+    # M11 — CartAddIn: mismos límites de sku que OrderItemIn, más session_id
+    # obligatorio (sin él, add_to_cart no se puede cruzar con card_shown).
+    CartAddIn(token="t", session_id="s1", sku="PT-1")
+    for bad in ({"token": "t", "session_id": "s1", "sku": ""},
+                {"token": "t", "session_id": "s1", "sku": "x" * 65},
+                {"token": "t", "session_id": "", "sku": "PT-1"}):
+        try:
+            CartAddIn(**bad)
+            raise SystemExit(f"CartAddIn aceptó algo inválido: {bad}")
+        except pydantic.ValidationError:
+            pass
 
     print("orders_routes offline OK")

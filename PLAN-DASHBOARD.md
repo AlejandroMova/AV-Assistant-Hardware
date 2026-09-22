@@ -1164,6 +1164,12 @@ Todo es SQL sobre `events` — sin LLM, sin job nocturno, sin costo por token.
 *ponytail: si los agregados se quedan cortos, el upgrade es un job nocturno con Haiku etiquetando
 conversaciones — decidido explícitamente como fuera de alcance hoy.*
 
+> **Revertido en M11 (2026-09-22):** "funnels de conversión, ¿compró o no?" se decidió fuera de
+> alcance aquí porque en ese momento no existía carrito ni `orders` — no había nada que "convertir".
+> Con el carrito construido después de M7, ese dato ya es barato de sacar (dos `kind` nuevos en
+> `events` + agregados sobre `orders`, sin LLM ni job nocturno, mismo criterio de este módulo). Ver
+> M11 abajo.
+
 #### Estado de la implementación (2026-08-30)
 
 Construido y verificado contra Postgres local (eventos de prueba insertados a mano —
@@ -1569,6 +1575,39 @@ dark mode a propósito (mismo "No construir" de arriba), así que el sidebar/hea
 clases `dark:*` que sí existen en `Sidebar.jsx`/`Header.jsx`; se tradujo solo la versión clara. Tampoco
 se replicó el sidebar colapsable en móvil (`open`/`onClose` + overlay) de `Sidebar.jsx` — es interacción
 nueva, no estaba en el alcance ("cero comportamiento nuevo") y las 8 pantallas ya no tenían ese patrón.
+
+---
+
+### M11 — Analítica de carrito y ventas
+**Depende de:** M7 (extiende `/api/analytics`) y del carrito (`orders_routes.py`, construido después
+de M7 — ver la nota de reversión arriba). **Nivel:** admin, mismo gating de M6 (`analytics_advanced`).
+
+5 secciones nuevas, mismo criterio que M7 (SQL puro sobre `events`/`orders`, sin LLM, sin job
+nocturno):
+
+| Tarjeta | Query | Responde |
+|---|---|---|
+| Más agregados al carrito | `kind='add_to_cart'` agrupado por sku | "qué se agrega más" |
+| Se muestran pero no se agregan | `card_shown` ⟕ `add_to_cart` por `(session_id, sku)`, sin match | "se lo enseñé y no lo quiso" |
+| Ticket promedio | `avg(orders.total)`, creado vs. completado lado a lado | "cuánto deja cada venta" |
+| Total de ventas | `sum(orders.total)`, creado vs. completado lado a lado | "cuánto se vendió" |
+| Tiempo de atención | `max(ts) - min(ts)` de `user_message` por sesión, promedio + mediana | "cuánto dura una conversación" |
+
+- Dos `kind` nuevos en `events` (sin tabla ni migración): `card_shown` (server-side, `agent._run_tools`
+  al pintar una card) y `add_to_cart` (el navegador, `POST /public/cart` al pulsar "Agregar" —
+  `orders_routes.py`, mismo patrón de auth por token que `/public/orders`). Ninguno de los dos
+  necesita más que `skus=[sku]`.
+- Ticket/ventas se muestran **creado y completado lado a lado**, no solo completado — la brecha
+  delata si el mostrador no está cerrando órdenes en `/ordenes`.
+- Gating: las 5 bajo `analytics_advanced` (igual que "sin resultado"/CSV) — sin flag nuevo en
+  `plans.py`. Sin el plan, viajan como `null`, mismo contrato que `zero_results`.
+- Retención: el embudo (agregados/mostrados/tiempo de atención) hereda la ventana de 180 días de
+  `events`; ticket y ventas no, porque salen de `orders`, que no se borra.
+
+**No construir:** atribución de ingresos por canal, cohortes, carrito persistente entre sesiones,
+loggear el stepper `+/−` del diálogo (solo el botón "Agregar al carrito" cuenta como "agregado").
+*ponytail: si hace falta abandono de carrito con cantidades (no solo sku), el upgrade es loggear el
+`+/−` también — hoy es ruido, cuenta clicks de ajuste, no intención de compra.*
 
 ---
 

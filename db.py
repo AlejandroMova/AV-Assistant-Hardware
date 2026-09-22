@@ -356,6 +356,19 @@ async def create_order(store_id, session_id, lines, total) -> dict:
             return await cur.fetchone()
 
 
+async def insert_event(store_id, session_id, kind, query=None, results_count=None, skus=None):
+    """Único writer de `events` — server.py._event_logger y el endpoint de
+    /public/cart (orders_routes.py) pasan por aquí en vez de repetir el INSERT."""
+    from psycopg.types.json import Jsonb
+
+    await execute(
+        "INSERT INTO events (store_id, session_id, kind, query, results_count, skus)"
+        " VALUES (%s, %s, %s, %s, %s, %s)",
+        (store_id, session_id, kind, query, results_count,
+         Jsonb(skus) if skus is not None else None),
+    )
+
+
 def migrate():
     """Idempotente. Crea _migrations, aplica los .sql nuevos en orden (cada uno en
     su transacción), y siembra el superadmin si `users` está vacía. Se llama una

@@ -168,18 +168,11 @@ def get_session(session_id, store):
 
 def _event_logger(store_id, session_id):
     """Callback async que agent.responder_stream usa para poblar `events` (M2,
-    punto 6). El pool de db.py ya es async — no hace falta to_thread. Un fallo de
-    logging no debe tumbar el turno del cliente."""
-    from psycopg.types.json import Jsonb
+    punto 6). Un fallo de logging no debe tumbar el turno del cliente."""
 
     async def log_event(kind, query=None, results_count=None, skus=None):
         try:
-            await db.execute(
-                "INSERT INTO events (store_id, session_id, kind, query, results_count, skus)"
-                " VALUES (%s, %s, %s, %s, %s, %s)",
-                (store_id, session_id, kind, query, results_count,
-                 Jsonb(skus) if skus is not None else None),
-            )
+            await db.insert_event(store_id, session_id, kind, query, results_count, skus)
         except Exception:
             log.exception("no se pudo registrar evento %s (sesión %s)", kind, session_id)
 

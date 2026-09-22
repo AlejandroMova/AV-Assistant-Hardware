@@ -9,6 +9,17 @@ export type Bucket = { query: string; count: number };
 export type CategoryBucket = { category: string; count: number };
 export type HourBucket = { dow: number; hour: number; count: number };
 export type DayBucket = { day: string; conversations: number; messages: number };
+// M11 — carrito y ventas.
+export type ProductBucket = { sku: string; name: string; count: number };
+export type OrdersSummary = {
+  orders_created: number;
+  orders_completed: number;
+  sales_created: number;
+  sales_completed: number;
+  ticket_created: number;
+  ticket_completed: number;
+};
+export type AttentionTime = { sessions: number; avg_seconds: number; median_seconds: number };
 
 export type AnalyticsData = {
   store_id: string;
@@ -21,6 +32,10 @@ export type AnalyticsData = {
   peak_hours: HourBucket[];
   categories: CategoryBucket[];
   volume: DayBucket[];
+  top_cart_adds: ProductBucket[] | null;
+  shown_not_added: ProductBucket[] | null;
+  orders_summary: OrdersSummary | null;
+  attention_time: AttentionTime | null;
 };
 
 function qs(storeId: string, from: string, to: string, extra?: Record<string, string>) {

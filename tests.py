@@ -387,8 +387,9 @@ def test_dos_stores_responden_de_su_propio_catalogo():
 
 
 def test_eventos_se_registran():
-    """M2 punto 6 — responder_stream llama log_event: un 'user_message' al entrar
-    y un 'search' por cada search_catalog, con results_count y skus."""
+    """M2 punto 6 — responder_stream llama log_event: un 'user_message' al entrar,
+    un 'search' por cada search_catalog (con results_count y skus), y (M11) un
+    'card_shown' por cada show_product_card, con el sku que se le mostró al cliente."""
     st = _fake_store()
     vistos = []
 
@@ -404,6 +405,16 @@ def test_eventos_se_registran():
                 model_dump=lambda **kw: {"content": [
                     {"type": "tool_use", "id": "t1", "name": "search_catalog",
                      "input": {"query": "pintura impermeable"}}]},
+            )
+            return
+        if len(messages) < 5:  # 2o paso: muestra la card de un producto
+            yield SimpleNamespace(
+                stop_reason="tool_use",
+                content=[SimpleNamespace(type="tool_use", id="t2", name="show_product_card",
+                                         input={"sku": "PT-2001", "texto": "Aquí está."})],
+                model_dump=lambda **kw: {"content": [
+                    {"type": "tool_use", "id": "t2", "name": "show_product_card",
+                     "input": {"sku": "PT-2001", "texto": "Aquí está."}}]},
             )
             return
         yield SimpleNamespace(
@@ -422,10 +433,16 @@ def test_eventos_se_registran():
     finally:
         agent._una_llamada = real
 
+    # El conteo/skus esperados salen del tool real, no de un literal fijo — así
+    # el test no depende del contenido exacto de catalog.csv (ver test_search_catalog
+    # para el equivalente que sí lo fija, y por qué puede desfasarse con el CSV).
+    esperado = agent.search_catalog(st, "pintura impermeable")
+
     assert vistos[0] == ("user_message", "¿tienen pintura?", None, None)
     kind, query, count, skus = vistos[1]
     assert kind == "search" and query == "pintura impermeable"
-    assert count == 2 and skus == ["PT-2001", "PT-2002"]
+    assert count == len(esperado) and skus == [r["sku"] for r in esperado]
+    assert vistos[2] == ("card_shown", None, None, ["PT-2001"])
 
 
 # --- M3: subir CSV ---

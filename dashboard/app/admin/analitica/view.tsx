@@ -7,7 +7,16 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { fetchAnalytics, exportCsv, type AnalyticsData } from "./actions";
-import { TopSearches, ZeroResults, PeakHoursHeatmap, CategoriesChart, VolumeChart } from "./charts";
+import {
+  TopSearches,
+  ZeroResults,
+  PeakHoursHeatmap,
+  CategoriesChart,
+  VolumeChart,
+  TopCartAdds,
+  ShownNotAdded,
+  StatTiles,
+} from "./charts";
 
 type Store = { id: string; name: string; tenant: string };
 
@@ -15,6 +24,30 @@ function isoDaysAgo(n: number): string {
   const d = new Date();
   d.setDate(d.getDate() - n);
   return d.toISOString().slice(0, 10);
+}
+
+// M11 — mismo bloque de upsell que ya se repetía 2 veces (sin resultado, CSV);
+// con 3 secciones más de carrito/ventas, extraerlo es lo que evita la 5a copia.
+function ProOnly({ message }: { message: string }) {
+  return (
+    <p className="text-sm italic text-muted-foreground">
+      {message}{" "}
+      <a className="text-primary underline-offset-4 hover:underline" href="mailto:ventas@altavision.ai?subject=Subir de plan">
+        Contactar ventas
+      </a>
+      .
+    </p>
+  );
+}
+
+function money(n: number): string {
+  return `$${n.toFixed(2)}`;
+}
+
+function duration(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = Math.round(seconds % 60);
+  return `${m}m ${s}s`;
 }
 
 // M10 — mismo look de control que Input de shadcn, pero sobre <select>/<input
@@ -141,13 +174,7 @@ export function AnalyticsView({ stores }: { stores: Store[] }) {
               {data.analytics_advanced ? (
                 <ZeroResults items={data.zero_results ?? []} />
               ) : (
-                <p className="text-sm italic text-muted-foreground">
-                  Disponible en el plan Pro o Escala.{" "}
-                  <a className="text-primary underline-offset-4 hover:underline" href="mailto:ventas@altavision.ai?subject=Subir de plan">
-                    Contactar ventas
-                  </a>
-                  .
-                </p>
+                <ProOnly message="Disponible en el plan Pro o Escala." />
               )}
             </CardContent>
           </Card>
@@ -182,13 +209,68 @@ export function AnalyticsView({ stores }: { stores: Store[] }) {
             </CardContent>
           </Card>
 
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">Más agregados al carrito</CardTitle>
+              <p className="text-sm text-muted-foreground">Qué producto termina en el carrito más seguido.</p>
+            </CardHeader>
+            <CardContent>
+              {data.analytics_advanced ? (
+                <TopCartAdds items={data.top_cart_adds ?? []} />
+              ) : (
+                <ProOnly message="Disponible en el plan Pro o Escala." />
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">Se muestran pero no se agregan</CardTitle>
+              <p className="text-sm text-muted-foreground">Se lo enseñaste al cliente y no lo quiso — candidato a revisar precio o presentación.</p>
+            </CardHeader>
+            <CardContent>
+              {data.analytics_advanced ? (
+                <ShownNotAdded items={data.shown_not_added ?? []} />
+              ) : (
+                <ProOnly message="Disponible en el plan Pro o Escala." />
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">Ventas y atención</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Ordenado vs. completado lado a lado — la brecha delata si el mostrador no está cerrando órdenes en el tablero.
+              </p>
+            </CardHeader>
+            <CardContent>
+              {data.analytics_advanced && data.orders_summary && data.attention_time ? (
+                <StatTiles
+                  tiles={[
+                    { label: "Órdenes (creadas / completadas)",
+                      value: `${data.orders_summary.orders_created} / ${data.orders_summary.orders_completed}` },
+                    { label: "Ventas (creadas / completadas)",
+                      value: `${money(data.orders_summary.sales_created)} / ${money(data.orders_summary.sales_completed)}` },
+                    { label: "Ticket promedio (creado / completado)",
+                      value: `${money(data.orders_summary.ticket_created)} / ${money(data.orders_summary.ticket_completed)}` },
+                    { label: "Tiempo de atención (promedio)", value: duration(data.attention_time.avg_seconds) },
+                    { label: "Tiempo de atención (mediana)", value: duration(data.attention_time.median_seconds) },
+                  ]}
+                />
+              ) : (
+                <ProOnly message="Disponible en el plan Pro o Escala." />
+              )}
+            </CardContent>
+          </Card>
+
           <div>
             {data.analytics_advanced ? (
               <Button onClick={() => void download()} disabled={exporting}>
                 <Download className="h-4 w-4" /> {exporting ? "Exportando…" : "Exportar CSV"}
               </Button>
             ) : (
-              <p className="text-sm italic text-muted-foreground">Exportar a CSV requiere el plan Pro o Escala.</p>
+              <ProOnly message="Exportar a CSV requiere el plan Pro o Escala." />
             )}
           </div>
         </div>

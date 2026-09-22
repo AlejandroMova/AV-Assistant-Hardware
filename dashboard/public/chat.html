@@ -732,6 +732,15 @@
       CART.set(item.sku, { ...item, qty });
     }
     updateCartBadge();
+    // M11: telemetría fire-and-forget para "más agregados al carrito" /
+    // "se muestra pero no se agrega" en /admin/analitica — nunca bloquea ni
+    // rompe el carrito si falla (sin conexión, tienda suspendida, etc).
+    fetch(`${API_URL}/public/cart`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      keepalive: true,
+      body: JSON.stringify({ token, session_id: sessionId, sku: item.sku }),
+    }).catch(() => {});
   }
 
   function changeQty(sku, delta) {
