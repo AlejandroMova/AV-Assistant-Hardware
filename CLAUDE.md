@@ -170,12 +170,22 @@ producto: `<discovery>` (pregunta por el trabajo real antes de recomendar), `<co
 en cuanto sabe tamaño + rendimiento, sin que se lo pidan) y `<multi_message>` (parte la
 respuesta en burbujas cortas en vez de un párrafo).
 
-**Card ahora vs. mención + chip** (`<completing_the_job>`): lo que el trabajo DEFINITIVAMENTE
-necesita (la herramienta, no solo la pieza) lleva `search_catalog` + `show_product_card` en el
-MISMO turno que el producto principal — nunca esperar a que el cliente lo pida. Lo que solo
-PODRÍA hacer falta, porque depende de una condición aún sin confirmar ("si hay grietas, también
-necesitas masilla"), se queda como mención por tipo en texto, sin card — ahí es donde entra un
-chip sugerido, para que el cliente confirme la condición y lo pida.
+**Siempre card, nunca "¿te la muestro?"** (`<completing_the_job>`): lo que el trabajo
+DEFINITIVAMENTE necesita (la herramienta, no solo la pieza) lleva `search_catalog` +
+`show_product_card` en el MISMO turno que el producto principal — nunca esperar a que el
+cliente lo pida. Lo que depende de una condición aún sin confirmar ("si es solo el cartucho,
+esto; si es toda la llave, esto otro") TAMBIÉN se muestra con card — las dos opciones a la
+vez, con el `<msg_n>` explicando cuál conviene según el caso, en vez de quedarse en texto
+plano esperando a que el cliente confirme la condición. Lo mismo aplica a alternativas: si no
+hay match exacto, o hay más de una opción razonable, cada una lleva su card con una línea
+de por qué esa. Nunca se pide permiso para mostrar un producto ya encontrado en el catálogo
+— ni una necesidad confirmada, ni una condicional, ni una alternativa, ni el resultado de una
+comparación de precio.
+
+Los chips sugeridos dejaron de nombrar el producto: son genéricos ("quiero otra marca",
+"quiero ver otro modelo"), porque las cards ya traen el nombre — el chip es lo que el cliente
+dice después, no cómo pide ver algo por primera vez. Tampoco sugieren "algo más barato" salvo
+que el cliente ya haya mencionado precio o presupuesto.
 
 **Dos familias de tags, mismo mecanismo, un solo parser.** `<msg_1>`, `<msg_2>`... son las
 burbujas del propio agente (una idea por tag, ver `<multi_message>`); `<suggested_1..3>` son
