@@ -93,6 +93,7 @@
     height: 100%;
     margin: 0;
     overflow: hidden; /* el scroll vive solo en #messages, no en la página */
+    overscroll-behavior: none;
     position: fixed; /* bloquea el "scroll to focused input" nativo del navegador al abrir teclado */
     width: 100%;
     background: var(--bg);
@@ -116,6 +117,7 @@
     flex: 1;
     min-height: 0; /* ponytail: sin esto el flex item no se encoge y el overflow no dispara scroll, empuja/comprime el contenido en vez */
     overflow-y: auto;
+    overscroll-behavior: contain; /* al llegar al tope, el gesto no se encadena a mover toda la pantalla (iOS con teclado abierto) */
     padding: 24px 16px 8px;
     display: flex;
     flex-direction: column;
