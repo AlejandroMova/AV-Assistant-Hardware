@@ -15,7 +15,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { createStore, createUser, updatePlan, updatePayment, updateStatus, updateCredits } from "../actions";
+import { createStore, createUser, updatePlan, updateStatus, updateCredits } from "../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -76,7 +76,6 @@ export default async function TenantDetail({ params }: { params: { tid: string }
   const addStore = createStore.bind(null, tid);
   const addUser = createUser.bind(null, tid);
   const changePlan = updatePlan.bind(null, tid);
-  const changePayment = updatePayment.bind(null, tid); // M9
   const changeStatus = updateStatus.bind(null, tid); // M9
   const changeCredits = updateCredits.bind(null, tid); // Q2
 
@@ -171,23 +170,8 @@ export default async function TenantDetail({ params }: { params: { tid: string }
         </Card>
       )}
 
-      {/* M9: registro manual de pagos (sin Stripe) */}
-      <Card className="mb-6">
-        <CardHeader className="pb-3">
-          <CardTitle className="text-sm text-muted-foreground">Pagos</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form action={changePayment} className="flex flex-wrap items-end gap-4">
-            {/* ponytail: "Último pago" ocultado por confuso, se sigue mandando el valor existente para no perderlo */}
-            <input type="hidden" name="last_payment_at" value={tenant.last_payment_at ?? ""} />
-            <label className="flex flex-col gap-1 text-sm">
-              Próximo vencimiento
-              <input type="date" name="next_due_at" defaultValue={tenant.next_due_at ?? ""} className={dateClass} />
-            </label>
-            <Button type="submit" size="sm">Guardar fechas</Button>
-          </form>
-        </CardContent>
-      </Card>
+      {/* ponytail: tarjeta "Pagos" ocultada por confusa (M9 registro manual sin Stripe).
+          changePayment/updatePayment se quedan intactos para reactivarla si hace falta. */}
 
       <h2 className="mb-2 mt-8 flex items-center gap-2 font-display text-lg font-semibold text-foreground">
         <StoreIcon className="h-4 w-4 text-muted-foreground" /> Tiendas
