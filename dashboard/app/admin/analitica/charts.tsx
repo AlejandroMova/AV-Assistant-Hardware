@@ -118,11 +118,21 @@ export function ShownNotAdded({ items }: { items: ProductBucket[] }) {
 // dashboard todavía; con 3-6 números no amerita más que un grid.
 export function StatTiles({ tiles }: { tiles: { label: string; value: string }[] }) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fit, minmax(140px, 1fr))`, gap: 16 }}>
-      {tiles.map((t) => (
-        <div key={t.label}>
-          <div style={{ fontSize: 22, fontWeight: 600, color: TEXT_PRIMARY }}>{t.value}</div>
-          <div style={{ fontSize: 13, color: TEXT_SECONDARY }}>{t.label}</div>
+    <div style={{ display: "flex", flexDirection: "column" }}>
+      {tiles.map((t, i) => (
+        <div
+          key={t.label}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 16,
+            padding: "12px 0",
+            borderTop: i === 0 ? "none" : `1px solid ${TRACK}`,
+          }}
+        >
+          <span style={{ fontSize: 14, color: TEXT_PRIMARY }}>{t.label}</span>
+          <span style={{ fontSize: 18, fontWeight: 600, color: TEXT_PRIMARY, whiteSpace: "nowrap" }}>{t.value}</span>
         </div>
       ))}
     </div>
@@ -191,20 +201,30 @@ export function VolumeChart({ items }: { items: DayBucket[] }) {
           Mensajes
         </span>
       </div>
-      <div style={{ display: "flex", alignItems: "flex-end", gap: 6, height: 120, overflowX: "auto" }}>
+      <div style={{ display: "flex", alignItems: "flex-end", gap: 16, height: 140, overflowX: "auto", borderBottom: `1px solid ${TRACK}` }}>
         {items.map((d) => (
-          <div key={d.day} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
-            <div style={{ display: "flex", alignItems: "flex-end", gap: 2, height: 100 }}>
+          <div key={d.day} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, flexShrink: 0 }}>
+            <div style={{ display: "flex", alignItems: "flex-end", gap: 3, height: 110 }}>
               <div
                 title={`${d.day} — ${d.conversations} conversaciones`}
-                style={{ width: 8, height: `${(d.conversations / max) * 100}%`, background: BLUE, borderRadius: "2px 2px 0 0" }}
+                style={{
+                  width: 14,
+                  height: `${Math.max((d.conversations / max) * 100, d.conversations > 0 ? 2 : 0)}%`,
+                  background: BLUE,
+                  borderRadius: "4px 4px 0 0",
+                }}
               />
               <div
                 title={`${d.day} — ${d.messages} mensajes`}
-                style={{ width: 8, height: `${(d.messages / max) * 100}%`, background: ORANGE, borderRadius: "2px 2px 0 0" }}
+                style={{
+                  width: 14,
+                  height: `${Math.max((d.messages / max) * 100, d.messages > 0 ? 2 : 0)}%`,
+                  background: ORANGE,
+                  borderRadius: "4px 4px 0 0",
+                }}
               />
             </div>
-            <span style={{ fontSize: 9, color: TEXT_SECONDARY, writingMode: "vertical-rl" }}>
+            <span style={{ fontSize: 11, color: TEXT_SECONDARY, whiteSpace: "nowrap" }}>
               {d.day.slice(5)}
             </span>
           </div>
