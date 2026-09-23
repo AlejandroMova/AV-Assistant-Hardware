@@ -29,7 +29,7 @@ import db
 router = APIRouter(prefix="/api/stores", dependencies=[Depends(auth.require_admin)])  # solo admin/superadmin, nunca "user"
 
 MAX_CSV_BYTES = 10 * 1024 * 1024  # ponytail: un catálogo de ferretería no llega a 10MB
-SAMPLE_COLS = ("sku", "name", "category", "brand", "price", "stock")
+SAMPLE_COLS = ("sku", "name", "category", "brand", "price", "stock", "unit")
 
 MANUAL_URL_CHECK_CONCURRENCY = 10
 MANUAL_URL_CHECK_TIMEOUT = 3.0

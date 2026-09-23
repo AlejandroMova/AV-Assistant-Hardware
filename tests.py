@@ -66,7 +66,7 @@ def test_catalogo():
     pintura = CATALOG[0]
     assert pintura["sku"] == "PT-2001"
     assert isinstance(pintura["price"], float) and pintura["price"] == 28.50
-    assert isinstance(pintura["stock"], int) and pintura["stock"] == 34
+    assert isinstance(pintura["stock"], float) and pintura["stock"] == 34
 
 
 def test_search_catalog():

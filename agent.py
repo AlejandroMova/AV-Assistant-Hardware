@@ -313,13 +313,13 @@ After your `<msg_n>` messages, end every reply with exactly three suggested repl
 """
 
 
-CANONICAL_FIELDS = ["sku", "name", "description", "category", "brand", "price", "stock", "image", "manual_url"]
-OPTIONAL_FIELDS = {"description", "image", "manual_url"}
+CANONICAL_FIELDS = ["sku", "name", "description", "category", "brand", "price", "stock", "unit", "image", "manual_url"]
+OPTIONAL_FIELDS = {"description", "unit", "image", "manual_url"}
 # Etiqueta en español para los warnings que ve el retailer en /admin/catalogo (M3).
 FIELD_LABELS = {
     "sku": "SKU / Código", "name": "nombre", "description": "descripción",
     "category": "categoría", "brand": "marca", "price": "precio",
-    "stock": "existencia", "image": "imagen", "manual_url": "instructivo",
+    "stock": "existencia", "unit": "unidad", "image": "imagen", "manual_url": "instructivo",
 }
 
 # ponytail: covers the POS formats we've actually onboarded (EN + MX-ES).
@@ -334,6 +334,10 @@ HEADER_ALIASES = {
     "price": "price", "precio": "price",
     "stock": "stock", "existencia": "stock", "existencias": "stock",
     "qty": "stock", "quantity": "stock", "cantidad": "stock",
+    # existencia sin unidad es ambigua (¿21.4 QUÉ?) -- PZ, KG, MTS, M3, PU... el
+    # export de un POS de material a granel casi siempre la trae aparte.
+    "unit": "unit", "unidad": "unit", "u. med.": "unit", "u.med.": "unit",
+    "um": "unit", "medida": "unit", "unidad de medida": "unit",
     "image": "image", "imagen": "image", "image url": "image", "foto": "image",
     "photo": "image", "picture": "image", "img": "image",
     "manual_url": "manual_url", "instructivo": "manual_url", "manual": "manual_url",
@@ -419,7 +423,9 @@ def parse_catalog(fileobj):
                 if not row.get(field):
                     row[field] = template.format(sku=row["sku"])
 
-        for field, cast in (("price", float), ("stock", int)):
+        # stock es float, no int -- material a granel (KG/M3/MTS) trae existencia
+        # fraccionaria (p. ej. "21.4 KG"), y int() de eso tronaba y vaciaba la fila.
+        for field, cast in (("price", float), ("stock", float)):
             try:
                 row[field] = cast(row[field].replace("$", "").replace(",", ""))
             except (AttributeError, ValueError):
@@ -522,6 +528,17 @@ async def show_product_card(
         # por el modelo (rendimiento/cobertura). None = "agregar al carrito"
         # arranca en 1, como cualquier producto que no depende de una medida.
         "cantidad_sugerida": cantidad_sugerida,
+        # PZ/KG/MTS/M3/... -- sin esto un "21.4" de existencia es ambiguo. None
+        # si el CSV no la trae (la mayoría de exports no la separan del stock).
+        "unidad": row.get("unit"),
+        # No bloqueamos la venta por un número de inventario que no es confiable
+        # (export sucio, conteo desfasado, material a granel) -- se deja agregar
+        # al carrito siempre, y esto solo avisa que hay que confirmar en caja.
+        "aviso_stock": (
+            "Sin existencia confirmada en sistema — disponible sujeto a confirmación en mostrador."
+            if not isinstance(row["stock"], (int, float)) or row["stock"] <= 0
+            else None
+        ),
     }
 
 

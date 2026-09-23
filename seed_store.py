@@ -34,7 +34,7 @@ Pasillo 8: Adhesivos y selladores — pegamentos, silicón, resinas epóxicas, c
 Caja / Entrada — junto al Pasillo 1
 """.strip()
 
-CANONICAL = ["sku", "name", "description", "category", "brand", "price", "stock", "image", "manual_url"]
+CANONICAL = ["sku", "name", "description", "category", "brand", "price", "stock", "unit", "image", "manual_url"]
 
 
 def _qr_token():
@@ -72,8 +72,8 @@ def seed(slug, name, store_name, csv_path):
         with conn.cursor() as cur:
             cur.executemany(
                 "INSERT INTO catalog_items (store_id, sku, name, description, category,"
-                " brand, price, stock, image, manual_url)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                " brand, price, stock, unit, image, manual_url)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 [(store_id, *[r[f] for f in CANONICAL]) for r in rows],
             )
         conn.execute(

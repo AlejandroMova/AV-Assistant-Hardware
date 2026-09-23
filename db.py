@@ -131,7 +131,7 @@ _STORE_COLS = (
 async def _build_store(row) -> Store:
     """Fila de stores+tenants -> Store con su catálogo cargado."""
     items = await query(
-        "SELECT sku, name, description, category, brand, price, stock, image, manual_url"
+        "SELECT sku, name, description, category, brand, price, stock, unit, image, manual_url"
         "  FROM catalog_items WHERE store_id = %s",
         (row["id"],),
     )
@@ -182,8 +182,8 @@ async def replace_catalog(store_id, rows, warnings):
             async with conn.cursor() as cur:
                 await cur.executemany(
                     "INSERT INTO catalog_items (store_id, sku, name, description,"
-                    " category, brand, price, stock, image, manual_url)"
-                    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    " category, brand, price, stock, unit, image, manual_url)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                     payload,
                 )
             await conn.execute(
@@ -207,11 +207,13 @@ async def update_catalog_image(store_id, sku, url):
 
 
 def _clean_item(it):
-    # price viene como Decimal de Postgres; el catálogo del notebook/CSV usa float.
-    # Igualarlo mantiene search_catalog y show_product_card idénticos entre orígenes.
+    # price/stock vienen como Decimal de Postgres (numeric); el catálogo del
+    # notebook/CSV usa float. Igualarlo mantiene search_catalog y
+    # show_product_card idénticos entre orígenes.
     it = dict(it)
-    if it["price"] is not None:
-        it["price"] = float(it["price"])
+    for field in ("price", "stock"):
+        if it[field] is not None:
+            it[field] = float(it[field])
     return it
 
 

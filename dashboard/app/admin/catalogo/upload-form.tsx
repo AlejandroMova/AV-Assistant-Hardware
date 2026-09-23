@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/table";
 import { commitCatalog, previewCatalog, type UploadResult } from "./actions";
 
-const SAMPLE_COLS = ["sku", "name", "category", "brand", "price", "stock"] as const;
+const SAMPLE_COLS = ["sku", "name", "category", "brand", "price", "stock", "unit"] as const;
 
 // Los textos de esta capa (botón, dropzone, preview) tienen prop de idioma —
 // los WARNINGS/ERRORS que vienen del backend (agent.parse_catalog,
