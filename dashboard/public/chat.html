@@ -236,21 +236,29 @@
   }
 
   /* M12: botón de foto — oculto hasta que loadBrand() confirme que el plan la
-     trae (BRAND.photos), por defecto no existe en el DOM visible. */
+     trae (BRAND.photos). Color de marca (--accent), no emoji: mismo trato que
+     .card-manual/.card-add, que ya usan --accent para "esto es una acción". */
   #photo-btn {
     flex-shrink: 0;
-    border: 1px solid var(--border);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--accent);
     background: var(--bg);
-    color: var(--text);
+    color: var(--accent);
     border-radius: 50%;
     width: 40px;
     height: 40px;
-    font-size: 18px;
+    padding: 0;
     cursor: pointer;
-    display: none;
   }
 
-  #photo-btn.enabled { display: block; }
+  #photo-btn.enabled { display: flex; }
+
+  #photo-btn svg {
+    width: 19px;
+    height: 19px;
+  }
 
   #photo-btn:disabled {
     opacity: 0.4;
@@ -637,18 +645,17 @@
         Tu mensaje se usa solo para responder tu pregunta. No escribas tu teléfono, correo
         ni nombre completo — no los necesitamos. <a href="/privacidad.html" target="_blank" rel="noopener">Aviso de Privacidad</a>
       </p>
-      <!-- M12: solo se muestra (loadBrand() le quita `hidden`) en tiendas con BRAND.photos — la
-           foto no se guarda, pero sí puede traer una cara u otro dato personal sin querer. -->
-      <p id="photo-notice" hidden>
-        Puedes mandar una foto del producto o del problema. No mandes fotos con caras,
-        placas ni documentos — la foto no se guarda, solo se usa para responder este mensaje.
-      </p>
       <div id="photo-preview">
         <img id="photo-preview-img" alt="">
         <button id="photo-remove" type="button" aria-label="Quitar foto">✕</button>
       </div>
       <form id="form">
-        <button id="photo-btn" type="button" aria-label="Adjuntar foto">📷</button>
+        <button id="photo-btn" type="button" aria-label="Adjuntar foto">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+            <circle cx="12" cy="13" r="4"></circle>
+          </svg>
+        </button>
         <input id="photo-input" type="file" accept="image/*" hidden>
         <textarea id="input" rows="1" placeholder="Escribe tu mensaje..."></textarea>
         <button id="send" type="submit">Enviar</button>
@@ -747,9 +754,8 @@
     nameEl.textContent = brand.name;
     brandEl.appendChild(nameEl);
 
-    // M12: el botón de foto y su aviso solo existen para planes con `chat_photos`.
+    // M12: el botón de foto solo existe para planes con `chat_photos`.
     document.getElementById("photo-btn").classList.toggle("enabled", !!brand.photos);
-    document.getElementById("photo-notice").hidden = !brand.photos;
   }
 
   applyBrand(BRAND);
