@@ -11,7 +11,6 @@ import {
   TopSearches,
   ZeroResults,
   PeakHoursHeatmap,
-  CategoriesChart,
   VolumeChart,
   TopCartAdds,
   ShownNotAdded,
@@ -189,15 +188,9 @@ export function AnalyticsView({ stores }: { stores: Store[] }) {
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Categorías</CardTitle>
-              <p className="text-sm text-muted-foreground">De qué departamento son los productos que buscan.</p>
-            </CardHeader>
-            <CardContent>
-              <CategoriesChart items={data.categories} />
-            </CardContent>
-          </Card>
+          {/* ponytail: "Categorías" escondida a pedido — cuenta SKUs devueltos por
+              categoría, no intención real del cliente, poco útil. Datos y query
+              siguen vivos en analytics_routes.py por si se retoma con otra forma. */}
 
           <Card>
             <CardHeader>
