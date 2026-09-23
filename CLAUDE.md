@@ -187,6 +187,18 @@ Los chips sugeridos dejaron de nombrar el producto: son genéricos ("quiero otra
 dice después, no cómo pide ver algo por primera vez. Tampoco sugieren "algo más barato" salvo
 que el cliente ya haya mencionado precio o presupuesto.
 
+**Una pregunta de discovery = un solo atributo.** `<discovery>` prohíbe unir dos atributos
+("¿qué tan profundo es el daño, y es toda la puerta o solo esa zona?" son severidad + extensión,
+dos preguntas) — se pregunta el más urgente y el otro se deja para el siguiente turno. Es la
+causa raíz: si la pregunta mezcla dos atributos, los 3 chips de `<suggested_replies>` solo
+pueden cubrir uno de los dos, y una respuesta real que combine ambos ("podrida y en dos zonas")
+no tiene chip que le quede.
+
+**Los chips se sueltan, no se fuerzan.** Antes de escribirlos, `<suggested_replies>` exige que
+sean mutuamente excluyentes y cubran la mayoría de respuestas reales para ESE atributo. Si la
+respuesta real podría necesitar dos chips a la vez, o no calza en ninguno, la señal es no poner
+chips esa vez — pregunta abierta sin chips, no forzar 3 opciones que no calzan.
+
 **Dos familias de tags, mismo mecanismo, un solo parser.** `<msg_1>`, `<msg_2>`... son las
 burbujas del propio agente (una idea por tag, ver `<multi_message>`); `<suggested_1..3>` son
 los chips en voz del CLIENTE (primera persona, como si él los fuera a mandar) — el canal por el
