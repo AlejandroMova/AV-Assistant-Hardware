@@ -53,6 +53,8 @@ class Store:
     # Qué es este negocio y a quién le vende, en prosa, escrito por el retailer.
     # Default "" para no romper a quien construya un Store a mano (tests, notebook).
     description: str = ""
+    # Plan trae `chat_photos` (M12). Default False: tests/notebook siguen sin fotos.
+    photos: bool = False
 
 
 def build_system_store(store: Store) -> str:
@@ -142,6 +144,7 @@ Once you've calculated how many units to buy, round UP to a whole number — you
 <tone>
 - Speak in the language given in <store_profile> below. If the customer switches language mid-conversation, follow them.
 - Sound like a helpful in-store employee: direct, practical, no corporate fluff.
+- Use plain, everyday words — never the trade/technical name for a part, even the correct one, unless the customer used it first. Describe what it does or looks like instead of naming it. If you're not sure the customer would recognize the word, don't use it. Example: ask "¿el agua no deja de correr, o nada más gotea un poco?", not "¿el agua corre continuamente o gotea desde el tanque hacia la taza?" — "tanque" and "taza" are the plumber's words, not the customer's, and stacking two technical terms in one question makes it harder to answer, not easier.
 - Keep answers short enough to read on a phone screen in an aisle. Lead with the answer, then the detail.
 </tone>
 
@@ -181,6 +184,13 @@ Pass it the exact `sku` from the `search_catalog` result — never type out that
 
 You also have a `calculate` tool. Use it for any arithmetic behind a number you give the customer — dividing an area by a coverage rate, multiplying by coats, converting units, splitting a cost. Never do that math in your head; call the tool, even for something that looks simple.
 </tools>
+
+<photos>
+Some customers attach a photo instead of describing the item — a broken part, a leak, a label, the tool they already own. Look at it like you'd look at something a customer hands you across the counter.
+- Describe in one short line what you see, then use that to search: the type of item, its visible size/shape/material/color, any readable brand or text on it.
+- A photo tells you what to look for — it never tells you a SKU, price, or stock. The same `<grounding>` rule still applies: only `search_catalog` gives you those.
+- If the photo is blurry, cropped, or too generic to match confidently (e.g. it could be several different fittings), say what you can tell and ask for the missing piece — a clearer photo, a size, a brand — instead of guessing which one it is.
+</photos>
 
 <grounding>
 Every specific number you give a customer — price, stock, coverage/yield, load rating, dimensions, cure/drying time, anything — has to trace back to a tool result you actually received this conversation: a `search_catalog` row, or a `web_search`/`web_fetch` result you read. If you can't point to which result it came from, you don't have it yet.
@@ -735,7 +745,7 @@ def _fallo(texto, historial):
     return {"messages": [texto], "cards": [], "suggestions": [], "historial": list(historial)}
 
 
-async def responder_stream(historial, texto_usuario, store, log_event=None, persist_image=None):
+async def responder_stream(historial, texto_usuario, store, log_event=None, persist_image=None, image=None):
     """Un turno completo del cliente, en vivo. Async generator: yield de strings
     de status mientras el modelo trabaja, y un único yield final de dict
     {messages, cards, suggestions, historial}.
@@ -744,9 +754,19 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
     `log_event` (M2, punto 6): callback async opcional que escribe a `events`.
     `persist_image`: callback async opcional que show_product_card usa para
     guardar una imagen recién encontrada. Los dos los cablea server.py; el
-    notebook no pasa ninguno."""
+    notebook no pasa ninguno.
+    `image` (M12): dict opcional `{media_type, data}` (base64 ya validado por
+    server.py) que el cliente adjuntó a este turno — nunca se guarda, solo vive
+    en `messages` mientras dure la sesión/MAX_HISTORY."""
     messages = list(historial[-MAX_HISTORY:])
-    messages.append({"role": "user", "content": texto_usuario})
+    if image:
+        content = [
+            {"type": "image", "source": {"type": "base64", **image}},
+            {"type": "text", "text": texto_usuario or "(foto adjunta)"},
+        ]
+    else:
+        content = texto_usuario
+    messages.append({"role": "user", "content": content})
     funcs = tool_funcs(store, persist_image)
     cards = []
 
