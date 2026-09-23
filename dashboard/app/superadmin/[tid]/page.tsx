@@ -178,10 +178,8 @@ export default async function TenantDetail({ params }: { params: { tid: string }
         </CardHeader>
         <CardContent>
           <form action={changePayment} className="flex flex-wrap items-end gap-4">
-            <label className="flex flex-col gap-1 text-sm">
-              Último pago
-              <input type="date" name="last_payment_at" defaultValue={tenant.last_payment_at ?? ""} className={dateClass} />
-            </label>
+            {/* ponytail: "Último pago" ocultado por confuso, se sigue mandando el valor existente para no perderlo */}
+            <input type="hidden" name="last_payment_at" value={tenant.last_payment_at ?? ""} />
             <label className="flex flex-col gap-1 text-sm">
               Próximo vencimiento
               <input type="date" name="next_due_at" defaultValue={tenant.next_due_at ?? ""} className={dateClass} />
