@@ -29,6 +29,7 @@ PLAN_FEATURES = {
         "catalog_api": False,
         "assistant": True,             # producto: asistente QR en tienda
         "quoting": False,              # producto: cotizaciones
+        "chat_photos": False,          # cliente puede mandar foto en el chat
     },
     "pro": {
         "max_stores": 5,
@@ -41,6 +42,7 @@ PLAN_FEATURES = {
         "catalog_api": False,
         "assistant": True,
         "quoting": False,
+        "chat_photos": True,
     },
     "escala": {
         "max_stores": None,        # ilimitadas
@@ -53,6 +55,7 @@ PLAN_FEATURES = {
         "catalog_api": True,
         "assistant": True,
         "quoting": False,
+        "chat_photos": True,
     },
     # Producto aparte, vendido por créditos (1 crédito = 1 cotización), no por
     # conversaciones. Trae catálogo porque cotiza CONTRA él, y branding porque el
@@ -69,6 +72,7 @@ PLAN_FEATURES = {
         "catalog_api": False,
         "assistant": False,
         "quoting": True,
+        "chat_photos": False,
     },
 }
 

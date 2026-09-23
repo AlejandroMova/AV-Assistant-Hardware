@@ -151,6 +151,7 @@ async def _build_store(row) -> Store:
             "navbar_bg": row["brand_navbar_bg"],
             "navbar_text": row["brand_navbar_text"],
         },
+        photos=plans.has(row["plan"], "chat_photos"),
     )
 
 

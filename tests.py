@@ -357,6 +357,40 @@ def test_error_no_corrompe_historial():
     assert entrada == original, "responder_stream mutó el historial de entrada en su lugar"
 
 
+def test_responder_stream_arma_content_con_imagen():
+    """M12 — con `image`, el turno user va como lista [image, text] al modelo;
+    sin `image`, sigue siendo el string de siempre. Foto nunca se persiste."""
+    st = _fake_store()
+
+    async def fake_una_llamada(messages, store):
+        yield SimpleNamespace(
+            stop_reason="end_turn",
+            content=[SimpleNamespace(type="text", text="<msg_1>Ok.</msg_1>")],
+            model_dump=lambda **kw: {"content": [{"type": "text", "text": "<msg_1>Ok.</msg_1>"}]},
+        )
+
+    async def run(image):
+        final = None
+        async for paso in agent.responder_stream([], "¿tienen esta pieza?", st, image=image):
+            if not isinstance(paso, str):
+                final = paso
+        return final
+
+    real = agent._una_llamada
+    agent._una_llamada = fake_una_llamada
+    try:
+        con_foto = asyncio.run(run({"media_type": "image/jpeg", "data": "YWJj"}))
+        sin_foto = asyncio.run(run(None))
+    finally:
+        agent._una_llamada = real
+
+    assert con_foto["historial"][0]["content"] == [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "YWJj"}},
+        {"type": "text", "text": "¿tienen esta pieza?"},
+    ], con_foto["historial"][0]["content"]
+    assert sin_foto["historial"][0]["content"] == "¿tienen esta pieza?"
+
+
 # --- M2: chat multi-tenant ---
 
 
@@ -631,6 +665,7 @@ if __name__ == "__main__":
     test_barrido_respeta_sesion_activa()
     test_lock_serializa()
     test_error_no_corrompe_historial()
+    test_responder_stream_arma_content_con_imagen()
     test_dos_stores_responden_de_su_propio_catalogo()
     test_eventos_se_registran()
     test_parse_catalog_reporta_warnings()

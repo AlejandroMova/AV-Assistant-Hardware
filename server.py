@@ -123,6 +123,7 @@ async def public_config(t: str):
         "accent": b["accent"],
         "navbarBg": b["navbar_bg"],
         "navbarText": b["navbar_text"],
+        "photos": store.photos,  # M12: el plan trae `chat_photos` -> chat.html muestra el botón
     }
 
 
@@ -193,11 +194,14 @@ def _image_persister(store_id):
     return persist_image
 
 
-async def procesar_turno(session_id, mensaje, store, log_event=None, persist_image=None):
+async def procesar_turno(session_id, mensaje, store, log_event=None, persist_image=None, image=None):
     """Serializa el turno contra su sesión y persiste el historial. Async
     generator de dicts listos para SSE: {"status": ...} en vivo, y
     {"messages", "cards", "suggestions"} al cerrar — "messages" es una lista de
     burbujas (<msg_n> del modelo, ver agent.split_reply), no un solo string.
+
+    `image` (M12): dict `{media_type, data}` ya validado por chat_endpoint, o
+    None. Se le pasa tal cual a agent.responder_stream — no se persiste aquí.
 
     El lock se toma AQUÍ, no en chat_endpoint: StreamingResponse corre el
     generador de forma perezosa (MC.2)."""
@@ -208,7 +212,7 @@ async def procesar_turno(session_id, mensaje, store, log_event=None, persist_ima
         try:
             async with asyncio.timeout(TURN_DEADLINE):
                 async for paso in agent.responder_stream(
-                    sess.historial, mensaje, store, log_event, persist_image
+                    sess.historial, mensaje, store, log_event, persist_image, image
                 ):
                     if isinstance(paso, str):
                         yield {"status": paso}
@@ -222,10 +226,23 @@ async def procesar_turno(session_id, mensaje, store, log_event=None, persist_ima
             yield {"messages": ["Esto está tardando más de lo normal. ¿Me repites la pregunta?"], "cards": [], "suggestions": []}
 
 
+# M12: fotos del cliente en el chat — solo planes con `chat_photos` (plans.py).
+# No se guardan (ver CLAUDE.md): viven en la sesión en memoria y se descartan
+# con el TTL como el resto del historial.
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+MAX_IMAGE_B64 = 2_000_000  # bytes de la base64 tal cual llega; chat.html ya la reduce a ~1024px
+
+
+class ChatImage(BaseModel):
+    media_type: str
+    data: str  # base64, sin el prefijo data:...;base64,
+
+
 class ChatRequest(BaseModel):
     session_id: str
-    message: str
+    message: str = ""  # puede venir vacío si el turno es solo una foto
     token: str        # M2: identifica la sucursal (stores.qr_token)
+    image: ChatImage | None = None
 
 
 @app.post("/chat")
@@ -236,11 +253,20 @@ async def chat_endpoint(req: ChatRequest):
         raise HTTPException(403, "Servicio no disponible")
     if store is None:
         raise HTTPException(404, "tienda no encontrada")
+    image = None
+    if req.image:
+        if not store.photos:
+            raise HTTPException(403, "Este plan no incluye fotos en el chat")
+        if req.image.media_type not in ALLOWED_IMAGE_TYPES:
+            raise HTTPException(400, "Formato de imagen no soportado")
+        if len(req.image.data) > MAX_IMAGE_B64:
+            raise HTTPException(400, "Imagen demasiado grande")
+        image = {"media_type": req.image.media_type, "data": req.image.data}
     log_event = _event_logger(store.id, req.session_id)
     persist_image = _image_persister(store.id)
 
     async def eventos():
-        async for paso in procesar_turno(req.session_id, req.message, store, log_event, persist_image):
+        async for paso in procesar_turno(req.session_id, req.message, store, log_event, persist_image, image):
             yield f"data: {json.dumps(paso, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(eventos(), media_type="text/event-stream")
