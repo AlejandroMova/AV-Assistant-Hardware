@@ -616,16 +616,19 @@
   // Al encogerse #messages (teclado abierto), su scrollTop no cambia y lo más
   // reciente queda tapado abajo. Se conserva la distancia al fondo: si estaba
   // hasta abajo, sigue hasta abajo.
+  // Solo se toca scrollTop si la altura cambió de verdad: el evento "scroll" del
+  // visualViewport se dispara mientras el usuario scrollea, y escribir scrollTop
+  // ahí mata el momentum de iOS (se "traba").
   const scrollEl = document.getElementById("messages");
+  let lastHeight = 0;
   function fitViewport() {
-    const fromBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
     const vv = window.visualViewport;
-    if (vv) {
-      appEl.style.height = vv.height + "px";
-      appEl.style.top = vv.offsetTop + "px";
-    } else {
-      appEl.style.height = window.innerHeight + "px";
-    }
+    const h = vv ? vv.height : window.innerHeight;
+    if (vv) appEl.style.top = vv.offsetTop + "px";
+    if (h === lastHeight) return;
+    lastHeight = h;
+    const fromBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
+    appEl.style.height = h + "px";
     scrollEl.scrollTop = scrollEl.scrollHeight - scrollEl.clientHeight - fromBottom;
   }
   fitViewport();
