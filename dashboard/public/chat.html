@@ -2,89 +2,34 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Asistente de ferretería</title>
 <style>
   :root {
-    --bg: #ffffff;
-    --bg-assistant: #f4f4f5;
-    --bg-user: #18181b;
-    --text-user: #ffffff;
-    --text: #18181b;
-    --muted: #8a8a90;
-    --border: #e4e4e7;
+    /* Neutros: fijos para todos los clientes (ver handoff de diseño). */
+    --ink: #111114;
+    --ink-2: #3A3A40;
+    --muted: #6B6B73;
+    --placeholder: #9A9AA2;
+    --chevron: #B0B0B8;
+    --surface: #F5F5F7;
+    --surface-2: #F2F2F4;
+    --border: #E7E7EA;
+    --divider: #EFEFF1;
+    --send-disabled: #E2E2E6;
+    --warn-bg: #FEF3C7;
+    --warn-text: #92400E;
+    --ok-bg: #DCFCE7;
+    --ok: #16A34A;
+    --online-dot: #22C55E;
+
+    /* De marca (runtime, applyBrand() los pisa con GET /public/config). */
     --accent: #18181b;
-    /* ponytail: valores default neutros — BRAND en el <script> los pisa en runtime, es lo único que cambia por cliente */
     --navbar-bg: #18181b;
     --navbar-text: #ffffff;
-  }
-
-  #navbar {
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 16px 18px;
-    background: var(--navbar-bg);
-    color: var(--navbar-text);
-  }
-
-  #brand {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-width: 0;
-  }
-
-  #brand img {
-    height: 40px;
-    width: auto;
-    display: block;
-  }
-
-  #brand span {
-    font-weight: 600;
-    font-size: 17px;
-  }
-
-  #cart-btn {
-    flex-shrink: 0;
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border: none;
-    background: transparent;
-    color: inherit; /* hereda --navbar-text: blanco por default, y el color de marca de cada tienda */
-    padding: 8px;
-    border-radius: 8px;
-    cursor: pointer;
-  }
-
-  #cart-btn:hover {
-    background: rgba(255, 255, 255, 0.14);
-  }
-
-  .cart-count {
-    position: absolute;
-    top: -2px;
-    right: -2px;
-    min-width: 16px;
-    height: 16px;
-    padding: 0 4px;
-    border-radius: 8px;
-    background: var(--accent);
-    color: #fff;
-    font-size: 11px;
-    font-weight: 700;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .cart-count:empty {
-    display: none;
+    --on-accent: #ffffff;
+    --accent-outline: var(--accent);
+    --bg-user: var(--accent);
   }
 
   * { box-sizing: border-box; }
@@ -96,9 +41,10 @@
     overscroll-behavior: none;
     position: fixed; /* bloquea el "scroll to focused input" nativo del navegador al abrir teclado */
     width: 100%;
-    background: var(--bg);
-    color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: #fff;
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
 
   #app {
@@ -111,24 +57,210 @@
     height: 100vh; /* fallback antes de que corra el JS */
     max-width: 720px;
     margin: 0 auto;
+    background: #fff;
   }
+
+  /* ---------- Header ---------- */
+
+  #navbar {
+    flex-shrink: 0;
+    height: 60px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 8px 0 16px;
+    background: var(--navbar-bg);
+    color: var(--navbar-text);
+  }
+
+  #brand-logo {
+    flex-shrink: 0;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.14);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  #brand-logo img {
+    max-height: 36px;
+    max-width: 120px;
+    object-fit: contain;
+    display: block;
+  }
+
+  #brand-logo span {
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  #brand-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+  }
+
+  #brand-name {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #brand-status {
+    font-size: 12px;
+    color: var(--navbar-text);
+    opacity: 0.72;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  #brand-status::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--online-dot);
+    flex-shrink: 0;
+  }
+
+  #cart-btn {
+    flex-shrink: 0;
+    position: relative;
+    width: 44px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    background: transparent;
+    color: inherit;
+    border-radius: 12px;
+    cursor: pointer;
+  }
+
+  #cart-btn svg { width: 22px; height: 22px; }
+
+  .cart-count {
+    position: absolute;
+    top: 6px;
+    right: 5px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 9px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: 11px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 0 0 2px var(--navbar-bg);
+  }
+
+  .cart-count:empty { display: none; }
+
+  /* ---------- Mensajes ---------- */
 
   #messages {
     flex: 1;
-    min-height: 0; /* ponytail: sin esto el flex item no se encoge y el overflow no dispara scroll, empuja/comprime el contenido en vez */
+    min-height: 0; /* ponytail: sin esto el flex item no se encoge y el overflow no dispara scroll */
     overflow-y: auto;
     overscroll-behavior: contain; /* al llegar al tope, el gesto no se encadena a mover toda la pantalla (iOS con teclado abierto) */
-    padding: 24px 16px 8px;
+    padding: 24px 0 8px;
     display: flex;
     flex-direction: column;
     gap: 14px;
   }
 
+  #app.has-cart-bar #messages { padding-bottom: 72px; }
+
+  /* Bienvenida: solo mientras #messages no tiene mensajes. flex:1 + justify-content
+     flex-end la alinea abajo dentro del espacio disponible, sin tocar el layout de
+     #messages una vez que empieza la conversación de verdad. */
+  .welcome {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    padding: 24px 20px 16px;
+    gap: 28px;
+  }
+
+  .welcome-hero {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .welcome-logo {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    background: var(--surface-2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  .welcome-logo img { width: 100%; height: 100%; object-fit: contain; }
+  .welcome-logo span { font-size: 16px; font-weight: 700; color: var(--muted); }
+
+  .welcome-title {
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    text-wrap: pretty;
+  }
+
+  .welcome-subtitle {
+    font-size: 15px;
+    line-height: 1.45;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+
+  .welcome-shortcuts {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .shortcut {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: #fff;
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--ink);
+    cursor: pointer;
+  }
+
+  .shortcut svg { width: 20px; height: 20px; color: var(--accent-outline); flex-shrink: 0; }
+  .shortcut span.label { flex: 1; text-align: left; }
+  .shortcut span.chevron { color: var(--chevron); font-size: 16px; }
+  .shortcut.photo { display: none; }
+  .shortcut.photo.enabled { display: flex; }
+
   .msg {
     flex-shrink: 0; /* ponytail: sin esto el flex item se apachurra antes de que #messages scrollee */
-    max-width: 80%;
-    padding: 10px 14px;
-    border-radius: 16px;
     line-height: 1.45;
     white-space: pre-wrap;
     word-wrap: break-word;
@@ -137,17 +269,45 @@
 
   .msg.user {
     align-self: flex-end;
+    max-width: 78%;
+    margin: 0 16px;
+    padding: 10px 14px;
+    border-radius: 20px 20px 6px 20px;
     background: var(--bg-user);
-    color: var(--text-user);
-    border-bottom-right-radius: 4px;
+    color: var(--on-accent);
   }
 
   .msg.assistant {
-    align-self: flex-start;
-    background: var(--bg-assistant);
-    color: var(--text);
-    border-bottom-left-radius: 4px;
+    align-self: stretch;
+    padding: 0 20px;
+    line-height: 1.5;
+    text-wrap: pretty;
   }
+
+  .assistant-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 20px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .assistant-label-logo {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .assistant-label-logo img { width: 100%; height: 100%; object-fit: contain; }
+  .assistant-label-logo span { font-size: 8px; font-weight: 700; color: var(--muted); }
 
   .dots {
     display: inline-flex;
@@ -178,10 +338,212 @@
     40% { opacity: 1; }
   }
 
+  .msg img.msg-photo {
+    display: block;
+    max-width: 200px;
+    max-height: 200px;
+    border-radius: 12px;
+    margin-bottom: 4px;
+  }
+
+  /* ---------- Productos: lista vertical agrupada ---------- */
+
+  .product-group {
+    flex-shrink: 0;
+    margin: 0 16px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+
+  .product-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .product-divider {
+    height: 1px;
+    background: var(--divider);
+    margin-left: 84px;
+  }
+
+  .product-thumb {
+    flex-shrink: 0;
+    width: 60px;
+    height: 60px;
+    border-radius: 10px;
+    background: var(--surface);
+    object-fit: cover;
+    overflow: hidden;
+  }
+
+  .product-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .product-name {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  .product-text {
+    font-size: 13px;
+    color: var(--muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .product-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .product-price {
+    font-size: 15px;
+    font-weight: 700;
+  }
+
+  .product-location {
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .product-warning {
+    font-size: 11px;
+    color: var(--warn-text);
+  }
+
+  .product-manual {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent-outline);
+    text-decoration: none;
+    width: fit-content;
+  }
+
+  .product-manual:hover { text-decoration: underline; }
+
+  .product-action { flex-shrink: 0; }
+
+  .product-add {
+    height: 36px;
+    padding: 0 14px;
+    border: 1.5px solid var(--accent-outline);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--accent-outline);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .product-stepper {
+    display: flex;
+    align-items: center;
+    height: 36px;
+    border-radius: 10px;
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
+  .product-stepper button {
+    width: 30px;
+    height: 100%;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-size: 17px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .product-stepper span {
+    min-width: 14px;
+    text-align: center;
+    font-size: 14px;
+    font-weight: 700;
+  }
+
+  .suggestions {
+    flex-shrink: 0; /* mismo fix que .msg — ver arriba */
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 0 16px;
+  }
+
+  .chip {
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 8px 14px;
+    font-size: 14px;
+    font-weight: 500;
+    font-family: inherit;
+    color: var(--ink);
+    background: #fff;
+    cursor: pointer;
+  }
+
+  .chip:hover { background: var(--surface); }
+
+  /* ---------- Barra flotante del carrito ---------- */
+
+  #cart-bar {
+    display: none;
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    height: 52px;
+    border-radius: 14px;
+    background: var(--ink);
+    color: #fff;
+    align-items: center;
+    gap: 10px;
+    padding: 0 8px 0 16px;
+    box-shadow: 0 10px 24px -8px rgba(17, 17, 20, 0.45);
+    border: none;
+    font-family: inherit;
+    cursor: pointer;
+    transition: transform 250ms ease-out;
+  }
+
+  #cart-bar.showing { display: flex; }
+  #cart-bar.pulse { transform: scale(1.03); }
+
+  #cart-bar-count { font-size: 14px; font-weight: 600; }
+  #cart-bar-dot { color: #8A8A92; }
+  #cart-bar-total { flex: 1; text-align: left; font-size: 14px; font-weight: 700; }
+
+  #cart-bar-btn {
+    height: 36px;
+    padding: 0 14px;
+    border-radius: 10px;
+    background: var(--accent);
+    color: var(--on-accent);
+    display: flex;
+    align-items: center;
+    font-size: 14px;
+    font-weight: 700;
+  }
+
+  /* ---------- Composer ---------- */
+
   #composer {
     flex-shrink: 0;
-    border-top: 1px solid var(--border);
-    background: var(--bg);
+    background: #fff;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
   }
 
   /* M7 (LFPDPPP): aviso de privacidad siempre visible arriba del input, antes de
@@ -191,7 +553,7 @@
     font-size: 11px;
     color: var(--muted);
     text-align: center;
-    padding: 4px 16px 0;
+    padding: 0 4px 8px;
   }
 
   #privacy-notice a {
@@ -199,77 +561,11 @@
     text-decoration: underline;
   }
 
-  form {
-    display: flex;
-    gap: 8px;
-    padding: 12px 16px;
-    background: var(--bg);
-  }
-
-  #input {
-    flex: 1;
-    resize: none;
-    border: 1px solid var(--border);
-    border-radius: 20px;
-    padding: 10px 16px;
-    font-size: 16px; /* ponytail: <16px dispara el auto-zoom de iOS Safari al hacer focus */
-    font-family: inherit;
-    outline: none;
-    max-height: 120px;
-  }
-
-  #input:focus { border-color: var(--accent); }
-
-  #send {
-    border: none;
-    background: var(--accent);
-    color: #fff;
-    border-radius: 20px;
-    padding: 0 18px;
-    font-size: 15px;
-    cursor: pointer;
-  }
-
-  #send:disabled {
-    opacity: 0.4;
-    cursor: default;
-  }
-
-  /* M12: botón de foto — oculto hasta que loadBrand() confirme que el plan la
-     trae (BRAND.photos). Color de marca (--accent), no emoji: mismo trato que
-     .card-manual/.card-add, que ya usan --accent para "esto es una acción". */
-  #photo-btn {
-    flex-shrink: 0;
-    display: none;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid var(--accent);
-    background: var(--bg);
-    color: var(--accent);
-    border-radius: 50%;
-    width: 40px;
-    height: 40px;
-    padding: 0;
-    cursor: pointer;
-  }
-
-  #photo-btn.enabled { display: flex; }
-
-  #photo-btn svg {
-    width: 19px;
-    height: 19px;
-  }
-
-  #photo-btn:disabled {
-    opacity: 0.4;
-    cursor: default;
-  }
-
   #photo-preview {
     display: none;
     align-items: center;
     gap: 8px;
-    padding: 8px 16px 0;
+    padding: 0 4px 8px;
   }
 
   #photo-preview.showing { display: flex; }
@@ -284,8 +580,8 @@
 
   #photo-preview button {
     border: none;
-    background: var(--bg-assistant);
-    color: var(--text);
+    background: var(--surface);
+    color: var(--ink);
     border-radius: 50%;
     width: 22px;
     height: 22px;
@@ -294,146 +590,145 @@
     cursor: pointer;
   }
 
-  .msg img.msg-photo {
-    display: block;
-    max-width: 200px;
-    max-height: 200px;
-    border-radius: 12px;
-    margin-bottom: 4px;
-  }
-
-  .card {
-    flex-shrink: 0;
-    align-self: flex-start;
-    max-width: 80%;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    overflow: hidden;
-    background: var(--bg);
-  }
-
-  .card img {
-    width: 100%;
-    max-height: 280px;
-    object-fit: contain;
-    background: var(--bg-assistant);
-    display: block;
-  }
-
-  .msg strong {
-    font-weight: 700;
-  }
-
-  .card-body {
-    padding: 10px 14px;
-  }
-
-  .card-name {
-    font-size: 15px;
-    margin: 0 0 2px;
-  }
-
-  .card-text {
-    font-size: 15px;
-    margin: 0 0 6px;
-  }
-
-  .card-meta {
+  #capsule {
     display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    font-size: 13px;
+    align-items: flex-end;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 24px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  #capsule.active {
+    background: #fff;
+    border: 1.5px solid var(--accent);
+  }
+
+  #photo-btn {
+    flex-shrink: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
     color: var(--muted);
-  }
-
-  .card-price {
-    font-weight: 600;
-    color: var(--text);
-  }
-
-  .card-stock-warning {
-    font-size: 12px;
-    color: #b45309;
-    background: #fef3c7;
-    border-radius: 6px;
-    padding: 4px 8px;
-    margin: 0 0 6px;
-  }
-
-  .card-manual {
-    display: inline-block;
-    margin-top: 8px;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--accent);
-    text-decoration: none;
-  }
-
-  .card-manual:hover {
-    text-decoration: underline;
-  }
-
-  .card-add {
-    display: block;
-    width: 100%;
-    margin-top: 8px;
-    padding: 9px;
-    border: 1px solid var(--accent);
-    border-radius: 8px;
-    background: var(--bg);
-    color: var(--accent);
-    font-family: inherit;
-    font-size: 14px;
-    font-weight: 600;
+    padding: 0;
     cursor: pointer;
   }
 
-  .card-add:hover {
-    background: var(--bg-assistant);
+  #photo-btn.enabled { display: flex; }
+
+  #photo-btn svg { width: 21px; height: 21px; }
+
+  #input {
+    flex: 1;
+    resize: none;
+    border: none;
+    background: transparent;
+    padding: 10px 4px;
+    font-size: 16px; /* ponytail: <16px dispara el auto-zoom de iOS Safari al hacer focus */
+    font-family: inherit;
+    color: var(--ink);
+    outline: none;
+    max-height: 120px;
   }
 
-  .card-add.added {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--text-user);
+  #input::placeholder { color: var(--placeholder); }
+
+  #send {
+    flex-shrink: 0;
+    width: 40px;
+    height: 40px;
+    border: none;
+    border-radius: 50%;
+    background: var(--send-disabled);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    cursor: pointer;
   }
+
+  #send svg { width: 18px; height: 18px; }
+
+  #send:not(:disabled) {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
+  #send:disabled { cursor: default; }
+
+  /* ---------- Dialogs ---------- */
 
   dialog {
     border: none;
-    border-radius: 16px;
     padding: 0;
-    width: min(420px, 92vw);
-    max-height: 85vh;
-    color: var(--text);
-    background: var(--bg);
-  }
-
-  /* El carrito necesita más aire que el ticket: más filas, más números que
-     comparar (precio unitario, cantidad, subtotal, total) — mismo dialog
-     nativo, solo más ancho y más alto. */
-  #cart-dialog {
-    width: min(480px, 94vw);
-    max-height: 90vh;
+    color: var(--ink);
+    background: #fff;
   }
 
   dialog::backdrop {
-    background: rgba(0, 0, 0, 0.45);
+    background: rgba(17, 17, 20, 0.45);
   }
 
-  .dialog-body {
-    padding: 20px 22px 22px;
-    max-height: 85vh;
-    overflow-y: auto;
+  /* Carrito: hoja inferior. */
+  #cart-dialog {
+    margin: auto 0 0;
+    width: 100%;
+    max-width: 720px;
+    max-height: 76vh;
+    border-radius: 24px 24px 0 0;
+    transform: translateY(100%);
+    transition: transform 280ms cubic-bezier(.2, .8, .2, 1);
   }
 
-  #cart-dialog .dialog-body {
-    max-height: 90vh;
+  #cart-dialog[open] { display: flex; flex-direction: column; }
+  #cart-dialog.open { transform: translateY(0); }
+
+  .sheet-handle {
+    flex-shrink: 0;
+    display: flex;
+    justify-content: center;
+    padding: 10px 0 4px;
   }
 
-  .dialog-title {
-    margin: 0 0 16px;
-    font-size: 20px;
+  .sheet-handle span {
+    width: 36px;
+    height: 5px;
+    border-radius: 3px;
+    background: #D4D4D8;
+  }
+
+  .sheet-header {
+    flex-shrink: 0;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 10px 20px 14px;
+  }
+
+  .sheet-title {
+    font-size: 22px;
     font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .sheet-count {
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  .sheet-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 20px;
   }
 
   .cart-empty {
@@ -443,29 +738,57 @@
     text-align: center;
   }
 
-  /* El nombre va en su propia línea completa (flex-basis 100% fuerza el salto)
-     y precio/cantidad/subtotal/quitar en la línea de abajo — en un nombre largo
-     ("Pintura vinílica interior blanca 1 galón") ya no compiten por el mismo
-     renglón angosto ni el precio queda flotando a media altura del texto. */
   .cart-row {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    column-gap: 12px;
-    row-gap: 6px;
+    gap: 12px;
     padding: 14px 0;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--divider);
+  }
+
+  .cart-row-thumb {
+    flex-shrink: 0;
+    width: 56px;
+    height: 56px;
+    border-radius: 12px;
+    background: var(--surface);
+    object-fit: cover;
+    overflow: hidden;
+  }
+
+  .cart-row-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .cart-row-line1 {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
   }
 
   .cart-row-name {
-    flex: 1 1 100%;
-    min-width: 0;
-    font-size: 16px;
-    font-weight: 500;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  .cart-row-subtotal {
+    font-size: 15px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .cart-row-line2 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
   }
 
   .cart-row-price {
-    font-size: 14px;
+    font-size: 13px;
     color: var(--muted);
   }
 
@@ -473,172 +796,248 @@
     flex-shrink: 0;
     display: flex;
     align-items: center;
-    gap: 8px;
-    margin-left: auto; /* empuja cantidad+subtotal+quitar al extremo derecho de su línea */
+    height: 34px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
   }
 
   .cart-qty button {
-    width: 32px;
-    height: 32px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg);
-    color: var(--text);
-    font-size: 17px;
-    line-height: 1;
-    cursor: pointer;
-  }
-
-  .cart-qty span {
-    min-width: 18px;
-    text-align: center;
-    font-size: 15px;
-    font-weight: 600;
-  }
-
-  .cart-row-subtotal {
-    flex-shrink: 0;
-    min-width: 76px;
-    text-align: right;
-    font-size: 16px;
-    font-weight: 700;
-  }
-
-  .cart-remove {
-    flex-shrink: 0;
+    width: 34px;
+    height: 100%;
     border: none;
     background: transparent;
     color: var(--muted);
-    font-size: 22px;
+    font-size: 17px;
     line-height: 1;
-    padding: 0 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
+  }
+
+  .cart-qty button svg { width: 15px; height: 15px; }
+
+  .cart-qty span {
+    min-width: 22px;
+    text-align: center;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  .cart-warning {
+    margin: 14px 0 0;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--warn-text);
+    background: var(--warn-bg);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+
+  .sheet-footer {
+    flex-shrink: 0;
+    padding: 16px 20px calc(16px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--divider);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
   }
 
   .cart-total {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    padding: 18px 0 2px;
-    font-size: 22px;
-    font-weight: 800;
   }
 
+  .cart-total span:first-child { font-size: 15px; color: var(--muted); }
+  .cart-total span:last-child { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
+
   .cart-error {
-    margin: 10px 0 0;
-    color: #dc2626;
+    margin: 0;
+    color: #DC2626;
     font-size: 14px;
   }
 
-  .cart-actions {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin-top: 16px;
-  }
-
-  .cart-actions button {
-    padding: 14px;
-    border-radius: 10px;
+  #cart-order-btn {
+    height: 54px;
     border: none;
+    border-radius: 14px;
+    background: var(--accent);
+    color: var(--on-accent);
     font-family: inherit;
     font-size: 16px;
     font-weight: 700;
     cursor: pointer;
   }
 
-  #cart-order-btn {
-    background: var(--accent);
-    color: var(--text-user);
-  }
-
-  #cart-order-btn:disabled {
-    opacity: 0.4;
-    cursor: default;
-  }
+  #cart-order-btn:disabled { opacity: 0.4; cursor: default; }
 
   #cart-continue-btn {
-    background: transparent;
-    border: 1px solid var(--border);
-    color: var(--text);
-  }
-
-  .ticket-msg {
-    margin: 0 0 14px;
-    font-size: 15px;
-    text-align: center;
-  }
-
-  .ticket-number {
-    margin: 4px 0 18px;
-    font-size: 72px;
-    font-weight: 800;
-    text-align: center;
-    color: var(--accent);
-  }
-
-  .ticket-line {
-    display: flex;
-    justify-content: space-between;
-    padding: 4px 0;
-    font-size: 14px;
-  }
-
-  .ticket-total {
-    display: flex;
-    justify-content: space-between;
-    padding-top: 10px;
-    margin-top: 6px;
-    border-top: 1px solid var(--border);
-    font-size: 16px;
-    font-weight: 700;
-  }
-
-  #ticket-close-btn {
-    width: 100%;
-    margin-top: 18px;
-    padding: 12px;
+    height: 40px;
     border: none;
-    border-radius: 10px;
-    background: var(--accent);
-    color: var(--text-user);
+    background: transparent;
+    color: var(--ink-2);
     font-family: inherit;
     font-size: 15px;
     font-weight: 600;
     cursor: pointer;
   }
 
-  .suggestions {
-    flex-shrink: 0; /* mismo fix que .msg — ver arriba */
-    align-self: flex-start;
-    max-width: 90%;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
+  /* Orden lista: pantalla completa. */
+  #ticket-dialog {
+    width: 100%;
+    height: 100%;
+    max-width: 720px;
+    max-height: none;
+    margin: 0 auto;
+    border-radius: 0;
   }
 
-  .chip {
-    border: 1px solid var(--border);
-    border-radius: 16px;
-    padding: 8px 14px;
-    font-size: 14px;
-    font-family: inherit;
-    color: var(--accent);
-    background: var(--bg);
+  #ticket-dialog[open] { display: flex; flex-direction: column; }
+
+  .ticket-header {
+    flex-shrink: 0;
+    display: flex;
+    justify-content: flex-end;
+    padding: calc(6px + env(safe-area-inset-top)) 12px 6px;
+  }
+
+  #ticket-close-btn {
+    width: 40px;
+    height: 40px;
+    border: none;
+    border-radius: 50%;
+    background: var(--surface-2);
+    color: var(--ink-2);
+    font-size: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
   }
 
-  .chip:hover {
-    background: var(--bg-assistant);
+  .ticket-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 24px 0;
+    gap: 6px;
+    text-align: center;
+  }
+
+  .ticket-check {
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: var(--ok-bg);
+    color: var(--ok);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .ticket-check svg { width: 28px; height: 28px; }
+
+  .ticket-title { font-size: 22px; font-weight: 700; margin-top: 12px; }
+
+  .ticket-subtitle {
+    font-size: 15px;
+    color: var(--muted);
+    line-height: 1.45;
+    max-width: 280px;
+  }
+
+  .ticket-card {
+    margin-top: 24px;
+    width: 100%;
+    border: 1.5px dashed #D4D4D8;
+    border-radius: 20px;
+    padding: 20px 0 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .ticket-label {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .ticket-number {
+    font-size: 80px;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    line-height: 1;
+    color: var(--accent);
+  }
+
+  .ticket-store { font-size: 13px; color: var(--muted); margin-top: 6px; }
+
+  #ticket-lines {
+    width: 100%;
+    margin-top: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    text-align: left;
+    font-size: 14px;
+  }
+
+  .ticket-line {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .ticket-line span:last-child { font-weight: 600; }
+
+  .ticket-total {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    padding-top: 12px;
+    margin-top: 2px;
+    border-top: 1px solid var(--divider);
+    font-size: 17px;
+    font-weight: 700;
+  }
+
+  .ticket-footer {
+    flex-shrink: 0;
+    padding: 16px 20px calc(16px + env(safe-area-inset-bottom));
+  }
+
+  #ticket-back-btn {
+    width: 100%;
+    height: 54px;
+    border: none;
+    border-radius: 14px;
+    background: var(--ink);
+    color: #fff;
+    font-family: inherit;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
   }
 </style>
 </head>
 <body>
   <div id="app">
     <div id="navbar">
-      <div id="brand"></div>
+      <div id="brand-logo"></div>
+      <div id="brand-text">
+        <span id="brand-name"></span>
+        <span id="brand-status">Asistente en línea</span>
+      </div>
       <button id="cart-btn" type="button" aria-label="Carrito">
-        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor"
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="8" cy="21" r="1"></circle>
           <circle cx="19" cy="21" r="1"></circle>
@@ -648,6 +1047,10 @@
       </button>
     </div>
     <div id="messages"></div>
+    <button id="cart-bar" type="button">
+      <span id="cart-bar-count"></span><span id="cart-bar-dot">·</span><span id="cart-bar-total"></span>
+      <span id="cart-bar-btn">Ver carrito</span>
+    </button>
     <div id="composer">
       <!-- ponytail: oculto mientras no guardemos PII; quitar `hidden` cuando se capture algún dato personal (M7/LFPDPPP) -->
       <p id="privacy-notice" hidden>
@@ -659,39 +1062,62 @@
         <button id="photo-remove" type="button" aria-label="Quitar foto">✕</button>
       </div>
       <form id="form">
-        <button id="photo-btn" type="button" aria-label="Adjuntar foto">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
-            <circle cx="12" cy="13" r="4"></circle>
-          </svg>
-        </button>
-        <input id="photo-input" type="file" accept="image/*" hidden>
-        <textarea id="input" rows="1" placeholder="Escribe tu mensaje..."></textarea>
-        <button id="send" type="submit">Enviar</button>
+        <div id="capsule">
+          <button id="photo-btn" type="button" aria-label="Adjuntar foto">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+              <circle cx="12" cy="13" r="4"></circle>
+            </svg>
+          </button>
+          <input id="photo-input" type="file" accept="image/*" hidden>
+          <textarea id="input" rows="1" placeholder="Cuéntame qué quieres resolver…"></textarea>
+          <button id="send" type="submit" disabled aria-label="Enviar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 19V5M5 12l7-7 7 7"></path>
+            </svg>
+          </button>
+        </div>
       </form>
     </div>
   </div>
 
   <dialog id="cart-dialog">
-    <div class="dialog-body">
-      <p class="dialog-title">Tu carrito</p>
-      <div id="cart-items"></div>
+    <div class="sheet-handle"><span></span></div>
+    <div class="sheet-header">
+      <span class="sheet-title">Tu carrito</span>
+      <span id="cart-count-label" class="sheet-count"></span>
+    </div>
+    <div id="cart-items" class="sheet-list"></div>
+    <div class="sheet-footer">
       <div class="cart-total"><span>Total</span><span id="cart-total-amount">$0.00</span></div>
       <p id="cart-error" class="cart-error" hidden></p>
-      <div class="cart-actions">
-        <button id="cart-order-btn" type="button" disabled>Ordenar</button>
-        <button id="cart-continue-btn" type="button">Seguir comprando</button>
-      </div>
+      <button id="cart-order-btn" type="button" disabled>Ordenar y recoger en mostrador</button>
+      <button id="cart-continue-btn" type="button">Seguir comprando</button>
     </div>
   </dialog>
 
   <dialog id="ticket-dialog">
-    <div class="dialog-body">
-      <p class="ticket-msg">Pasa al mostrador con tu número de orden, ahí estarán tus productos.</p>
-      <div class="ticket-number" id="ticket-number">#0</div>
+    <div class="ticket-header">
+      <button id="ticket-close-btn" type="button" aria-label="Cerrar">✕</button>
+    </div>
+    <div class="ticket-body">
+      <div class="ticket-check">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12l5 5L20 7"></path>
+        </svg>
+      </div>
+      <p class="ticket-title">Tu orden está lista</p>
+      <p class="ticket-subtitle">Muestra este número en el mostrador para recoger tus productos.</p>
+      <div class="ticket-card">
+        <span class="ticket-label">Número de orden</span>
+        <span class="ticket-number" id="ticket-number">#0</span>
+        <span class="ticket-store" id="ticket-store"></span>
+      </div>
       <div id="ticket-lines"></div>
       <div class="ticket-total"><span>Total</span><span id="ticket-total-amount">$0.00</span></div>
-      <button id="ticket-close-btn" type="button">Cerrar</button>
+    </div>
+    <div class="ticket-footer">
+      <button id="ticket-back-btn" type="button">Volver al chat</button>
     </div>
   </dialog>
 
@@ -741,29 +1167,53 @@
     || (/^[a-z2-7]{8}$/.test(_seg) ? _seg : "");
 
   // M2: BRAND ya no es constante — sale de GET /public/config?t=<token>.
-  // applyBrand() no cambió: sigue recibiendo {name, logo, accent, navbarBg, navbarText}.
+  // applyBrand() no cambió de contrato: sigue recibiendo {name, logo, accent, navbarBg, navbarText}.
   // M12: `photos` se suma sin tocar el resto — default false hasta que loadBrand() resuelva.
   let BRAND = { name: "", logo: "", accent: "#18181b", navbarBg: "#18181b", navbarText: "#ffffff", photos: false };
 
-  function applyBrand(brand) {
-    document.documentElement.style.setProperty("--accent", brand.accent);
-    document.documentElement.style.setProperty("--bg-user", brand.accent);
-    document.documentElement.style.setProperty("--navbar-bg", brand.navbarBg);
-    document.documentElement.style.setProperty("--navbar-text", brand.navbarText);
+  // Contraste del acento: si un cliente tiene un acento claro (amarillo, verde
+  // lima) blanco fijo encima no se lee. Luminancia relativa (WCAG) decide si el
+  // texto/ícono sobre --accent va blanco u oscuro, y si los elementos en
+  // contorno (Agregar, íconos de atajos, instructivo) usan el acento o --ink.
+  function relativeLuminance(hex) {
+    let h = hex.replace("#", "");
+    if (h.length === 3) h = h.split("").map((c) => c + c).join("");
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.substr(i, 2), 16) / 255);
+    const lin = (c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  }
 
-    const brandEl = document.getElementById("brand");
-    brandEl.innerHTML = "";
-    if (brand.logo) {
+  function renderLogoBox(container, logoUrl, name) {
+    container.innerHTML = "";
+    if (logoUrl) {
       const img = document.createElement("img");
-      img.src = brand.logo;
-      img.alt = brand.name;
-      brandEl.appendChild(img);
+      img.src = logoUrl;
+      img.alt = name || "";
+      container.appendChild(img);
+    } else {
+      const span = document.createElement("span");
+      span.textContent = (name || "?").charAt(0).toUpperCase();
+      container.appendChild(span);
     }
-    const nameEl = document.createElement("span");
-    nameEl.textContent = brand.name;
-    brandEl.appendChild(nameEl);
+  }
 
-    // M12: el botón de foto solo existe para planes con `chat_photos`.
+  function applyBrand(brand) {
+    const root = document.documentElement.style;
+    root.setProperty("--accent", brand.accent);
+    root.setProperty("--bg-user", brand.accent);
+    root.setProperty("--navbar-bg", brand.navbarBg);
+    root.setProperty("--navbar-text", brand.navbarText);
+
+    const lum = relativeLuminance(brand.accent);
+    root.setProperty("--on-accent", lum <= 0.5 ? "#FFFFFF" : "#111114");
+    root.setProperty("--accent-outline", lum > 0.7 ? "var(--ink)" : "var(--accent)");
+
+    renderLogoBox(document.getElementById("brand-logo"), brand.logo, brand.name);
+    document.getElementById("brand-name").textContent = brand.name;
+
+    // M12: el botón de foto solo existe para planes con `chat_photos`. El atajo
+    // "Te mando una foto" de la bienvenida se marca al construirse (renderWelcome),
+    // porque el bloque de bienvenida todavía no existe en el DOM en este punto.
     document.getElementById("photo-btn").classList.toggle("enabled", !!brand.photos);
   }
 
@@ -788,6 +1238,7 @@
 
   const messagesEl = document.getElementById("messages");
   const formEl = document.getElementById("form");
+  const capsuleEl = document.getElementById("capsule");
   const inputEl = document.getElementById("input");
   const sendEl = document.getElementById("send");
   const photoBtnEl = document.getElementById("photo-btn");
@@ -800,11 +1251,12 @@
   const sessionId = crypto.randomUUID();
 
   // Carrito: en memoria, igual que la conversación (refresh = carrito nuevo).
-  // sku -> {sku, nombre, precio, qty}.
+  // sku -> {sku, nombre, precio, qty, imagen, aviso_stock}.
   const CART = new Map();
 
   const cartDialog = document.getElementById("cart-dialog");
   const cartItemsEl = document.getElementById("cart-items");
+  const cartCountLabelEl = document.getElementById("cart-count-label");
   const cartTotalEl = document.getElementById("cart-total-amount");
   const cartErrorEl = document.getElementById("cart-error");
   const cartBtn = document.getElementById("cart-btn");
@@ -812,11 +1264,17 @@
   const cartOrderBtn = document.getElementById("cart-order-btn");
   const cartContinueBtn = document.getElementById("cart-continue-btn");
 
+  const cartBarEl = document.getElementById("cart-bar");
+  const cartBarCountEl = document.getElementById("cart-bar-count");
+  const cartBarTotalEl = document.getElementById("cart-bar-total");
+
   const ticketDialog = document.getElementById("ticket-dialog");
   const ticketNumberEl = document.getElementById("ticket-number");
+  const ticketStoreEl = document.getElementById("ticket-store");
   const ticketLinesEl = document.getElementById("ticket-lines");
   const ticketTotalEl = document.getElementById("ticket-total-amount");
   const ticketCloseBtn = document.getElementById("ticket-close-btn");
+  const ticketBackBtn = document.getElementById("ticket-back-btn");
 
   function cartTotal() {
     let total = 0;
@@ -824,13 +1282,101 @@
     return total;
   }
 
-  function updateCartBadge() {
+  function cartCount() {
     let count = 0;
     CART.forEach((item) => { count += item.qty; });
+    return count;
+  }
+
+  function updateCartBadge() {
+    const count = cartCount();
     cartCountEl.textContent = count > 0 ? String(count) : "";
   }
 
-  // qty default 1 para el uso de siempre; el botón de la card lo pasa cuando el
+  // Barra flotante: visible solo si hay algo en el carrito, y oculta mientras el
+  // teclado está abierto (clase .typing en #app, ver el listener de focus/blur).
+  function updateCartBar(pulse) {
+    const count = cartCount();
+    const visible = count > 0 && !appEl.classList.contains("typing");
+    cartBarEl.classList.toggle("showing", visible);
+    appEl.classList.toggle("has-cart-bar", visible);
+    if (!visible) return;
+    cartBarCountEl.textContent = `${count} producto${count === 1 ? "" : "s"}`;
+    cartBarTotalEl.textContent = money(cartTotal());
+    if (pulse) {
+      cartBarEl.classList.add("pulse");
+      setTimeout(() => cartBarEl.classList.remove("pulse"), 250);
+    }
+  }
+
+  // Repinta la acción (Agregar / stepper) de cada fila de producto visible en el
+  // historial según el estado actual de CART — se llama después de cualquier
+  // cambio al carrito para que las filas que siguen en pantalla queden sincronizadas.
+  function syncProductRows() {
+    messagesEl.querySelectorAll(".product-row[data-sku]").forEach((row) => {
+      const sku = row.dataset.sku;
+      const actionEl = row.querySelector(".product-action");
+      actionEl.innerHTML = "";
+      const item = CART.get(sku);
+      if (item) {
+        actionEl.appendChild(buildStepper(sku));
+      } else {
+        actionEl.appendChild(buildAddButton(row));
+      }
+    });
+  }
+
+  function buildAddButton(row) {
+    const suggestedQty = Number(row.dataset.suggestedQty) || 1;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "product-add";
+    btn.textContent = suggestedQty > 1 ? `Agregar ${suggestedQty}` : "Agregar";
+    btn.addEventListener("click", () => {
+      addToCart(
+        {
+          sku: row.dataset.sku,
+          nombre: row.dataset.nombre,
+          precio: Number(row.dataset.precio),
+          imagen: row.dataset.imagen || "",
+          aviso_stock: row.dataset.avisoStock || "",
+        },
+        suggestedQty,
+      );
+      syncProductRows();
+      updateCartBar(true);
+    });
+    return btn;
+  }
+
+  function buildStepper(sku) {
+    const wrap = document.createElement("div");
+    wrap.className = "product-stepper";
+    const minus = document.createElement("button");
+    minus.type = "button";
+    minus.textContent = "−";
+    minus.setAttribute("aria-label", "Quitar uno");
+    minus.addEventListener("click", () => {
+      changeQty(sku, -1);
+      syncProductRows();
+      updateCartBar();
+    });
+    const qty = document.createElement("span");
+    qty.textContent = CART.get(sku).qty;
+    const plus = document.createElement("button");
+    plus.type = "button";
+    plus.textContent = "+";
+    plus.setAttribute("aria-label", "Agregar uno");
+    plus.addEventListener("click", () => {
+      changeQty(sku, 1);
+      syncProductRows();
+      updateCartBar(true);
+    });
+    wrap.append(minus, qty, plus);
+    return wrap;
+  }
+
+  // qty default 1 para el uso de siempre; el botón de la fila lo pasa cuando el
   // modelo ya calculó cuántas unidades hacen falta (cantidad_sugerida).
   function addToCart(item, qty = 1) {
     const existing = CART.get(item.sku);
@@ -865,6 +1411,9 @@
   function renderCart() {
     cartItemsEl.innerHTML = "";
     cartErrorEl.hidden = true;
+    cartCountLabelEl.textContent = `${cartCount()} producto${cartCount() === 1 ? "" : "s"}`;
+
+    let hasWarning = false;
 
     if (CART.size === 0) {
       const empty = document.createElement("p");
@@ -873,23 +1422,47 @@
       cartItemsEl.appendChild(empty);
     } else {
       CART.forEach((item) => {
+        if (item.aviso_stock) hasWarning = true;
         const row = document.createElement("div");
         row.className = "cart-row";
 
+        const thumb = document.createElement("img");
+        thumb.className = "cart-row-thumb";
+        thumb.src = item.imagen || "";
+        thumb.alt = "";
+        thumb.onerror = () => { thumb.style.visibility = "hidden"; };
+        if (!item.imagen) thumb.style.visibility = "hidden";
+
+        const body = document.createElement("div");
+        body.className = "cart-row-body";
+
+        const line1 = document.createElement("div");
+        line1.className = "cart-row-line1";
         const name = document.createElement("span");
         name.className = "cart-row-name";
         name.textContent = item.nombre;
+        const subtotal = document.createElement("span");
+        subtotal.className = "cart-row-subtotal";
+        subtotal.textContent = money(item.precio * item.qty);
+        line1.append(name, subtotal);
 
+        const line2 = document.createElement("div");
+        line2.className = "cart-row-line2";
         const price = document.createElement("span");
         price.className = "cart-row-price";
-        price.textContent = money(item.precio);
+        price.textContent = `${money(item.precio)} c/u`;
 
         const qtyWrap = document.createElement("div");
         qtyWrap.className = "cart-qty";
         const minus = document.createElement("button");
         minus.type = "button";
-        minus.textContent = "−";
-        minus.setAttribute("aria-label", "Quitar uno");
+        minus.setAttribute("aria-label", item.qty === 1 ? "Quitar del carrito" : "Quitar uno");
+        if (item.qty === 1) {
+          minus.innerHTML =
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"></path></svg>';
+        } else {
+          minus.textContent = "−";
+        }
         minus.addEventListener("click", () => changeQty(item.sku, -1));
         const qty = document.createElement("span");
         qty.textContent = item.qty;
@@ -900,34 +1473,38 @@
         plus.addEventListener("click", () => changeQty(item.sku, 1));
         qtyWrap.append(minus, qty, plus);
 
-        const subtotal = document.createElement("span");
-        subtotal.className = "cart-row-subtotal";
-        subtotal.textContent = money(item.precio * item.qty);
-
-        const remove = document.createElement("button");
-        remove.type = "button";
-        remove.className = "cart-remove";
-        remove.textContent = "×";
-        remove.setAttribute("aria-label", "Quitar del carrito");
-        remove.addEventListener("click", () => {
-          CART.delete(item.sku);
-          updateCartBadge();
-          renderCart();
-        });
-
-        row.append(name, price, qtyWrap, subtotal, remove);
+        line2.append(price, qtyWrap);
+        body.append(line1, line2);
+        row.append(thumb, body);
         cartItemsEl.appendChild(row);
       });
+    }
+
+    if (hasWarning) {
+      const warn = document.createElement("p");
+      warn.className = "cart-warning";
+      const texts = Array.from(CART.values()).filter((i) => i.aviso_stock).map((i) => i.aviso_stock);
+      warn.textContent = texts[0];
+      cartItemsEl.appendChild(warn);
     }
 
     cartTotalEl.textContent = money(cartTotal());
     cartOrderBtn.disabled = CART.size === 0;
   }
 
-  cartBtn.addEventListener("click", () => {
+  cartBtn.addEventListener("click", openCartDialog);
+  cartBarEl.addEventListener("click", openCartDialog);
+
+  function openCartDialog() {
     renderCart();
     cartDialog.showModal();
+    requestAnimationFrame(() => cartDialog.classList.add("open"));
+  }
+
+  cartDialog.addEventListener("click", (e) => {
+    if (e.target === cartDialog) cartDialog.close();
   });
+  cartDialog.addEventListener("close", () => cartDialog.classList.remove("open"));
   cartContinueBtn.addEventListener("click", () => cartDialog.close());
 
   cartOrderBtn.addEventListener("click", async () => {
@@ -949,6 +1526,8 @@
       const data = await res.json();
       CART.clear();
       updateCartBadge();
+      syncProductRows();
+      updateCartBar();
       cartDialog.close();
       showTicket(data.number, data.total, lines);
       // Queda en el historial del chat aunque el cliente cierre el ticket o
@@ -968,6 +1547,8 @@
   function showTicket(number, total, lines) {
     ticketNumberEl.textContent = "#" + number;
     ticketTotalEl.textContent = money(total);
+    const time = new Date().toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", hour12: false });
+    ticketStoreEl.textContent = `${BRAND.name} · hoy ${time}`;
     ticketLinesEl.innerHTML = "";
     lines.forEach((item) => {
       const row = document.createElement("div");
@@ -983,6 +1564,7 @@
   }
 
   ticketCloseBtn.addEventListener("click", () => ticketDialog.close());
+  ticketBackBtn.addEventListener("click", () => ticketDialog.close());
 
   function escapeHtml(str) {
     const div = document.createElement("div");
@@ -991,7 +1573,7 @@
   }
 
   function money(n) {
-    return "$" + Number(n).toFixed(2);
+    return "$" + Number(n).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
   // ponytail: solo **negritas**, no un parser de markdown completo — es lo único
@@ -1000,9 +1582,90 @@
     return escapeHtml(str).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
   }
 
+  // Bienvenida (estado vacío): reemplaza la burbuja de saludo mientras no hay
+  // mensajes. El texto de la propia bienvenida ya saluda con el nombre de la
+  // tienda, así que aquí se omite el mensaje-burbuja de saludo (README de diseño
+  // deja esa opción abierta) — el historial que el modelo ve sigue arrancando
+  // con agent.make_greeting() del lado del servidor, esto es solo la UI.
+  function renderWelcome() {
+    const wrap = document.createElement("div");
+    wrap.className = "welcome";
+
+    const hero = document.createElement("div");
+    hero.className = "welcome-hero";
+    const logo = document.createElement("div");
+    logo.className = "welcome-logo";
+    renderLogoBox(logo, BRAND.logo, BRAND.name);
+    const title = document.createElement("div");
+    title.className = "welcome-title";
+    title.textContent = `¡Hola! Soy el asistente de ${BRAND.name}`;
+    const subtitle = document.createElement("div");
+    subtitle.className = "welcome-subtitle";
+    subtitle.textContent = "Cuéntame qué quieres arreglar o construir: te digo cómo hacerlo, qué necesitas y en qué pasillo está.";
+    hero.append(logo, title, subtitle);
+
+    const shortcuts = document.createElement("div");
+    shortcuts.className = "welcome-shortcuts";
+    shortcuts.appendChild(buildShortcut(
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>',
+      "Estoy buscando un producto",
+      () => sendMessage("Estoy buscando un producto"),
+    ));
+    shortcuts.appendChild(buildShortcut(
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="3" width="16" height="18" rx="2"></rect><path d="M8 7h8M8 12h2M14 12h2M8 16h2M14 16h2"></path></svg>',
+      "¿Cuánto debería comprar?",
+      () => sendMessage("¿Cuánto debería comprar?"),
+    ));
+    const photoShortcut = buildShortcut(
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>',
+      "Te mando una foto",
+      () => photoInputEl.click(),
+    );
+    photoShortcut.classList.add("photo");
+    if (BRAND.photos) photoShortcut.classList.add("enabled");
+    shortcuts.appendChild(photoShortcut);
+
+    wrap.append(hero, shortcuts);
+    messagesEl.appendChild(wrap);
+  }
+
+  function buildShortcut(iconSvg, label, onClick) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "shortcut";
+    btn.innerHTML = iconSvg;
+    const span = document.createElement("span");
+    span.className = "label";
+    span.textContent = label;
+    const chevron = document.createElement("span");
+    chevron.className = "chevron";
+    chevron.textContent = "›";
+    btn.append(span, chevron);
+    btn.addEventListener("click", onClick);
+    return btn;
+  }
+
   // M12: `photoDataUrl` (opcional) es la miniatura que el cliente adjuntó a SU
   // propio mensaje — nunca se manda al servidor de vuelta, solo se pinta local.
   function addMessage(role, text, photoDataUrl) {
+    // Etiqueta "Asistente": solo si el hijo anterior de #messages no es ya del
+    // asistente — así los mensajes consecutivos de un mismo turno no la repiten.
+    if (role === "assistant") {
+      const last = messagesEl.lastElementChild;
+      const lastIsAssistant = last && last.classList.contains("msg") && last.classList.contains("assistant");
+      if (!lastIsAssistant) {
+        const label = document.createElement("div");
+        label.className = "assistant-label";
+        const logo = document.createElement("div");
+        logo.className = "assistant-label-logo";
+        renderLogoBox(logo, BRAND.logo, BRAND.name);
+        const text2 = document.createElement("span");
+        text2.textContent = "Asistente";
+        label.append(logo, text2);
+        messagesEl.appendChild(label);
+      }
+    }
+
     const el = document.createElement("div");
     el.className = "msg " + role;
     if (photoDataUrl) {
@@ -1025,108 +1688,134 @@
   }
 
   function addLoadingBubble() {
+    const label = document.createElement("div");
+    label.className = "assistant-label";
+    const logo = document.createElement("div");
+    logo.className = "assistant-label-logo";
+    renderLogoBox(logo, BRAND.logo, BRAND.name);
+    const text = document.createElement("span");
+    text.textContent = "Asistente";
+    label.append(logo, text);
+    messagesEl.appendChild(label);
+
     const el = document.createElement("div");
     el.className = "msg assistant";
     el.innerHTML = '<span class="dots"><span></span><span></span><span></span></span>';
     messagesEl.appendChild(el);
+    el._label = label; // se quitan juntos al llegar la respuesta
     messagesEl.scrollTop = messagesEl.scrollHeight;
     return el;
   }
 
-  function addProductCard(card) {
-    const el = document.createElement("div");
-    el.className = "card";
+  // Todas las cards de un mismo turno van en un solo contenedor (lista vertical
+  // agrupada), con las filas separadas por un divisor — no una card por caja.
+  function renderProductCards(cards) {
+    if (!cards || !cards.length) return;
+    const group = document.createElement("div");
+    group.className = "product-group";
+    cards.forEach((card, i) => {
+      if (i > 0) {
+        const divider = document.createElement("div");
+        divider.className = "product-divider";
+        group.appendChild(divider);
+      }
+      group.appendChild(buildProductRow(card));
+    });
+    messagesEl.appendChild(group);
+    syncProductRows();
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
 
-    if (card.imagen) {
-      const img = document.createElement("img");
-      img.src = card.imagen;
-      img.alt = card.nombre || card.texto || "";
-      img.loading = "lazy";
-      // La imagen es opcional para el cliente — si la URL no carga (link roto,
-      // catálogo desactualizado), se quita en vez de dejar el ícono de "rota".
-      img.onerror = () => img.remove();
-      el.appendChild(img);
-    }
+  function buildProductRow(card) {
+    const row = document.createElement("div");
+    row.className = "product-row";
 
-    const body = document.createElement("div");
-    body.className = "card-body";
+    const thumb = document.createElement("img");
+    thumb.className = "product-thumb";
+    thumb.loading = "lazy";
+    thumb.alt = ""; // decorativa: el nombre ya está al lado como texto
+    if (card.imagen) thumb.src = card.imagen;
+    // La imagen es opcional para el cliente — si la URL no carga (link roto,
+    // catálogo desactualizado) queda el fondo gris, no un ícono de "rota", y la
+    // fila no pierde su alineación.
+    thumb.onerror = () => { thumb.removeAttribute("src"); };
+    row.appendChild(thumb);
+
+    const info = document.createElement("div");
+    info.className = "product-info";
 
     if (card.nombre) {
-      const nombre = document.createElement("p");
-      nombre.className = "card-name";
-      nombre.innerHTML = "<strong>" + escapeHtml(card.nombre) + "</strong>";
-      body.appendChild(nombre);
+      const name = document.createElement("p");
+      name.className = "product-name";
+      name.textContent = card.nombre;
+      info.appendChild(name);
     }
 
-    const text = document.createElement("p");
-    text.className = "card-text";
-    text.innerHTML = formatText(card.texto);
-    body.appendChild(text);
-
-    // No bloquea agregar al carrito -- solo avisa que hay que confirmar en
-    // mostrador, por si el POS no traía existencia confiable para este producto.
-    if (card.aviso_stock) {
-      const warning = document.createElement("p");
-      warning.className = "card-stock-warning";
-      warning.textContent = card.aviso_stock;
-      body.appendChild(warning);
+    if (card.texto) {
+      const text = document.createElement("p");
+      text.className = "product-text";
+      text.textContent = card.texto;
+      info.appendChild(text);
     }
 
     if (card.precio != null || card.ubicacion) {
       const meta = document.createElement("div");
-      meta.className = "card-meta";
-      const price = document.createElement("span");
-      price.className = "card-price";
-      price.textContent = card.precio != null ? money(card.precio) : "";
-      const loc = document.createElement("span");
-      loc.textContent = card.ubicacion || "";
-      meta.appendChild(price);
-      meta.appendChild(loc);
-      body.appendChild(meta);
+      meta.className = "product-meta";
+      if (card.precio != null) {
+        const price = document.createElement("span");
+        price.className = "product-price";
+        price.textContent = money(card.precio);
+        meta.appendChild(price);
+      }
+      if (card.ubicacion) {
+        const loc = document.createElement("span");
+        loc.className = "product-location";
+        loc.textContent = card.ubicacion;
+        meta.appendChild(loc);
+      }
+      info.appendChild(meta);
+    }
+
+    if (card.aviso_stock) {
+      const warning = document.createElement("p");
+      warning.className = "product-warning";
+      warning.textContent = card.aviso_stock;
+      info.appendChild(warning);
     }
 
     if (card.instructivo) {
       const manual = document.createElement("a");
-      manual.className = "card-manual";
+      manual.className = "product-manual";
       manual.href = card.instructivo;
       manual.target = "_blank";
       manual.rel = "noopener noreferrer";
       manual.textContent = "Ver instructivo →";
-      body.appendChild(manual);
+      info.appendChild(manual);
     }
+
+    row.appendChild(info);
+
+    const action = document.createElement("div");
+    action.className = "product-action";
+    row.appendChild(action);
 
     // Sin sku o sin precio no se puede armar una orden con este producto
     // (mismo criterio que build_lines en el backend: el precio sale del
     // catálogo, nunca se inventa en el cliente).
     if (card.sku && card.precio != null) {
+      row.dataset.sku = card.sku;
+      row.dataset.nombre = card.nombre || card.texto || "";
+      row.dataset.precio = card.precio;
+      row.dataset.imagen = card.imagen || "";
+      row.dataset.avisoStock = card.aviso_stock || "";
       // <quantities> del prompt: si el modelo ya calculó cuánto hace falta
-      // (rendimiento/cobertura), el botón agrega esa cantidad directo en vez
-      // de 1 — el cliente la puede seguir ajustando con +/- en el carrito.
-      const suggestedQty =
-        Number.isInteger(card.cantidad_sugerida) && card.cantidad_sugerida > 0
-          ? card.cantidad_sugerida
-          : 1;
-      const addLabel = suggestedQty > 1 ? `Agregar ${suggestedQty} al carrito` : "Agregar al carrito";
-
-      const addBtn = document.createElement("button");
-      addBtn.type = "button";
-      addBtn.className = "card-add";
-      addBtn.textContent = addLabel;
-      addBtn.addEventListener("click", () => {
-        addToCart({ sku: card.sku, nombre: card.nombre || card.texto, precio: card.precio }, suggestedQty);
-        addBtn.textContent = "Agregado ✓";
-        addBtn.classList.add("added");
-        setTimeout(() => {
-          addBtn.textContent = addLabel;
-          addBtn.classList.remove("added");
-        }, 1000);
-      });
-      body.appendChild(addBtn);
+      // (rendimiento/cobertura), la acción arranca en esa cantidad en vez de 1
+      // — el cliente la puede seguir ajustando con +/- en el carrito.
+      row.dataset.suggestedQty =
+        Number.isInteger(card.cantidad_sugerida) && card.cantidad_sugerida > 0 ? card.cantidad_sugerida : 1;
     }
 
-    el.appendChild(body);
-    messagesEl.appendChild(el);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    return row;
   }
 
   function setLoadingStatus(el, text) {
@@ -1156,8 +1845,9 @@
   // `image` (M12, opcional): {mediaType, data, previewUrl} de resizeImage() — los
   // chips lo llaman sin segundo argumento, así que sigue sin foto como siempre.
   async function sendMessage(text, image) {
-    // Los chips del turno anterior ya no aplican una vez que el cliente
-    // contestó (a mano o picando uno) — se quitan al abrir el turno nuevo.
+    // La bienvenida y los chips del turno anterior ya no aplican una vez que el
+    // cliente contestó (a mano, picando un chip, o un atajo de la bienvenida).
+    messagesEl.querySelector(".welcome")?.remove();
     messagesEl.querySelectorAll(".suggestions").forEach((el) => el.remove());
     addMessage("user", text, image && image.previewUrl);
     const loadingEl = addLoadingBubble();
@@ -1178,6 +1868,7 @@
       // conexión, y se bloquea el input igual que si el link nunca hubiera abierto.
       if (res.status === 403) {
         suspended = true;
+        loadingEl._label.remove();
         loadingEl.remove();
         addMessage("assistant", "Este negocio tiene el servicio suspendido temporalmente.");
         return;
@@ -1207,24 +1898,24 @@
           if (data.status) {
             setLoadingStatus(loadingEl, data.status);
           } else {
+            loadingEl._label.remove();
             loadingEl.remove();
             (data.messages || []).forEach((texto) => addMessage("assistant", texto));
-            (data.cards || []).forEach(addProductCard);
+            renderProductCards(data.cards);
             renderSuggestions(data.suggestions);
           }
         }
       }
     } catch (err) {
+      loadingEl._label.remove();
       loadingEl.remove();
       addMessage("assistant", "No pude conectarme al servidor. Intenta de nuevo.");
     } finally {
-      inputEl.disabled = sendEl.disabled = suspended;
+      inputEl.disabled = suspended;
+      updateSendState();
     }
   }
 
-  // ponytail: mismo patrón que agent.make_greeting() — debe decir lo mismo. Si
-  // cambia el saludo, cambia en los dos lados. Se pinta después de loadBrand()
-  // para que lleve el nombre real de la sucursal.
   loadBrand().then((result) => {
     if (!result.ok) {
       addMessage(
@@ -1236,7 +1927,7 @@
       inputEl.disabled = sendEl.disabled = true;
       return;
     }
-    addMessage("assistant", `¡Hola! Soy el asistente de ${BRAND.name}. ¿En qué puedo ayudarte hoy?`);
+    renderWelcome();
   });
 
   formEl.addEventListener("submit", (e) => {
@@ -1248,6 +1939,7 @@
     const photo = currentPhoto;
     currentPhoto = null;
     photoPreviewEl.classList.remove("showing");
+    updateSendState();
     sendMessage(text, photo);
   });
 
@@ -1291,6 +1983,7 @@
       currentPhoto = await resizeImage(file);
       photoPreviewImgEl.src = currentPhoto.previewUrl;
       photoPreviewEl.classList.add("showing");
+      updateSendState();
     } catch (err) {
       currentPhoto = null;
     }
@@ -1299,6 +1992,7 @@
   photoRemoveEl.addEventListener("click", () => {
     currentPhoto = null;
     photoPreviewEl.classList.remove("showing");
+    updateSendState();
   });
 
   inputEl.addEventListener("keydown", (e) => {
@@ -1312,12 +2006,38 @@
   // abajo mientras el teclado termina de abrir.
   inputEl.addEventListener("focus", () => {
     messagesEl.scrollTop = messagesEl.scrollHeight;
+    appEl.classList.add("typing");
+    updateCartBar();
+    capsuleEl.classList.add("active");
   });
+
+  inputEl.addEventListener("blur", () => {
+    appEl.classList.remove("typing");
+    updateCartBar();
+    if (!inputEl.value.trim()) capsuleEl.classList.remove("active");
+  });
+
+  function updateSendState() {
+    const hasContent = !!(inputEl.value.trim() || currentPhoto);
+    sendEl.disabled = inputEl.disabled || !hasContent;
+    capsuleEl.classList.toggle("active", hasContent || document.activeElement === inputEl);
+  }
 
   inputEl.addEventListener("input", () => {
     inputEl.style.height = "auto";
     inputEl.style.height = inputEl.scrollHeight + "px";
+    updateSendState();
   });
+
+  // La barra flotante del carrito vive dentro de #app con position:absolute, así
+  // que su offset inferior tiene que seguir la altura real del composer (varía
+  // con el autogrow del textarea y con la vista previa de foto) — un
+  // ResizeObserver lo mantiene sincronizado sin cablear un evento por cada causa
+  // de cambio de tamaño.
+  const composerEl = document.getElementById("composer");
+  new ResizeObserver(() => {
+    cartBarEl.style.bottom = composerEl.offsetHeight + 12 + "px";
+  }).observe(composerEl);
 </script>
 </body>
 </html>
