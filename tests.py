@@ -588,6 +588,75 @@ def test_split_reply():
     assert "<suggested_1>" in NB["SYSTEM_GENERIC"], "main.ipynb no espejó los mensajes sugeridos"
 
 
+def test_texto_de_todas_las_vueltas():
+    """Bug real: el modelo escribió los pasos y pidió show_product_card en el
+    MISMO mensaje, y el loop solo tomaba el texto de la última vuelta — llegaban
+    las cards sin nada arriba. Ahora cuentan los <msg_n> de todas las vueltas."""
+    st = _fake_store()
+    sku = st.catalog[0]["sku"]
+    vuelta1 = [
+        {"type": "text", "text": "déjame buscar<msg_1>Necesitas estas 2 cosas:</msg_1>"
+                                 "<msg_2>1. Raspa.\n2. Pinta.</msg_2>"},
+        {"type": "tool_use", "id": "t1", "name": "show_product_card",
+         "input": {"sku": sku, "texto": "Paso 2 — para pintar", "kit": True}},
+    ]
+    vuelta2 = [{"type": "text", "text": "<suggested_1>Quiero otra marca</suggested_1>"}]
+    guion = [("tool_use", vuelta1), ("end_turn", vuelta2)]
+
+    def _ns(bloque):
+        return SimpleNamespace(**bloque)
+
+    async def fake_una_llamada(messages, store):
+        stop, bloques = guion.pop(0)
+        yield SimpleNamespace(stop_reason=stop, content=[_ns(b) for b in bloques],
+                              model_dump=lambda **kw: {"content": bloques})
+
+    async def run():
+        final = None
+        async for paso in agent.responder_stream([], "techo dañado", st):
+            if not isinstance(paso, str):
+                final = paso
+        return final
+
+    real = agent._una_llamada
+    agent._una_llamada = fake_una_llamada
+    try:
+        final = asyncio.run(run())
+    finally:
+        agent._una_llamada = real
+
+    # el texto de la vuelta 1 llega; el texto suelto ("déjame buscar") no
+    assert final["messages"] == ["Necesitas estas 2 cosas:", "1. Raspa.\n2. Pinta."], final["messages"]
+    assert final["suggestions"] == ["Quiero otra marca"]
+    assert [c["sku"] for c in final["cards"]] == [sku] and final["cards"][0]["kit"] is True
+
+    # Bug real: con persist_image cableado (como en server.py), tool_funcs pasaba
+    # el callback por posición y caía en `kit` -> TODA card salía como kit.
+    async def guardar(sku, url):
+        pass
+    funcs = agent.tool_funcs(st, persist_image=guardar)
+    assert asyncio.run(funcs["show_product_card"](sku=sku, texto="alternativa"))["kit"] is False
+    assert asyncio.run(funcs["show_product_card"](sku=sku, texto="del kit", kit=True))["kit"] is True
+
+    # fallback de siempre: sin <msg_n> en ninguna vuelta, el texto de la última va entero
+    assert agent.juntar_vueltas(["", "Hola"]) == (["Hola"], [])
+
+    # notebook: run_conversation también junta el texto de todas las vueltas
+    guion_nb = [
+        SimpleNamespace(stop_reason="tool_use", content=[
+            SimpleNamespace(type="text", text="Primero esto."),
+            SimpleNamespace(type="tool_use", id="t1", name="search_catalog", input={"query": "pintura"})]),
+        SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text="Y esto.")]),
+    ]
+
+    def correr(vistos):
+        messages = []
+        NB["add_user_message"](messages, "¿tienen pintura?")
+        return NB["run_conversation"](messages)
+
+    assert _con_chat_falso(guion_nb, correr) == "Primero esto.\nY esto."
+
+
 def test_quoting_no_toca_al_asistente():
     """Q1 — el producto de cotizaciones no comparte prompt ni tools con el asistente.
 
@@ -684,6 +753,7 @@ if __name__ == "__main__":
     test_search_product_image_sin_key()
     test_store_description()
     test_split_reply()
+    test_texto_de_todas_las_vueltas()
     test_quoting_no_toca_al_asistente()
     test_quoting_line_toma_precio_del_catalogo()
     test_quoting_totales()

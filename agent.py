@@ -106,6 +106,26 @@ def split_reply(texto: str) -> tuple[list[str], list[str]]:
     return mensajes, chips[:3]
 
 
+def juntar_vueltas(textos: list[str]) -> tuple[list[str], list[str]]:
+    """Burbujas y chips de TODAS las vueltas de un turno, no solo la última.
+    El modelo suele escribir sus <msg_n> y pedir show_product_card en el MISMO
+    mensaje (el prompt se lo pide: texto primero, cards después); tomar solo la
+    última vuelta tiraba ese texto y llegaban cards sin nada arriba (bug real).
+    Solo cuentan los <msg_n> — texto suelto de una vuelta intermedia ("déjame
+    buscar...") no se muestra. Chips: los de la última vuelta que traiga, para
+    no repetirlos. Si ninguna vuelta usó <msg_n>, mismo fallback de siempre."""
+    mensajes, chips = [], []
+    for texto in textos:
+        sin_sugeridos, sugeridos = _extraer_tags(texto, "suggested")
+        _, msgs = _extraer_tags(sin_sugeridos, "msg")
+        mensajes += msgs
+        if sugeridos:
+            chips = sugeridos
+    if not mensajes:
+        return split_reply(textos[-1] if textos else "")
+    return mensajes, chips[:3]
+
+
 # SYSTEM_GENERIC no tiene nada de esta tienda — es idéntico para cualquier
 # tienda futura, así que en un backend multi-tenant es el bloque de cache que
 # comparten todas (ver CLAUDE.md, sección de prompt caching).
@@ -1057,9 +1077,11 @@ def tool_funcs(store, persist_image=None):
     DB una imagen recién encontrada -- ver búsqueda perezosa ahí arriba."""
     return {
         "search_catalog": lambda query, max_results=10: search_catalog(store, query, max_results),
+        # Todo por nombre: un parámetro nuevo en show_product_card (pasó con `kit`)
+        # no puede recorrer a los demás de lugar.
         "show_product_card": (
-            lambda sku, texto, descripcion=None, ubicacion=None, cantidad_sugerida=None:
-            show_product_card(store, sku, texto, descripcion, ubicacion, cantidad_sugerida, persist_image)
+            lambda sku, texto, **opcionales:
+            show_product_card(store, sku, texto, **opcionales, persist_image=persist_image)
         ),
         "calculate": calculate,
     }
@@ -1177,6 +1199,7 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
     messages.append({"role": "user", "content": content})
     funcs = tool_funcs(store, persist_image)
     cards = []
+    textos = []  # texto de cada vuelta del turno — ver juntar_vueltas
 
     if log_event:
         await log_event("user_message", query=texto_usuario)
@@ -1210,12 +1233,12 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
 
         messages.append({"role": "assistant",
                          "content": message.model_dump(mode="json", exclude_none=True)["content"]})
+        textos.append("\n".join(b.text for b in message.content if b.type == "text"))
 
         if message.stop_reason == "pause_turn":
             continue
         if message.stop_reason != "tool_use":
-            crudo = "\n".join(b.text for b in message.content if b.type == "text")
-            mensajes, sugeridos = split_reply(crudo)
+            mensajes, sugeridos = juntar_vueltas(textos)
             yield {"messages": mensajes, "cards": cards, "suggestions": sugeridos, "historial": messages}
             return
 
