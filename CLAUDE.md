@@ -220,6 +220,13 @@ propio patrón turno a turno.
 `<multi_message>`, `<suggested_replies>`) sí son cerebro y van en `SYSTEM_GENERIC` Y en la
 celda 2 de `main.ipynb`, como cualquier otro cambio a ese prompt.
 
+## Ejemplos en el system prompt: siempre con XML
+
+Todo ejemplo dentro de `SYSTEM_GENERIC` va en su propio tag `<example type="bad">...</example>` /
+`<example type="good">...</example>` (o `<example>` si no es comparación) — nunca como
+"e.g. ...", "Example: ..." o una frase de ejemplo metida a media regla. La regla dice qué
+hacer; el ejemplo va aparte, en XML, justo debajo de la regla que ilustra.
+
 ## `agent.py` es una copia de `main.ipynb`, no un import
 
 **Desde M2 el cerebro vive en `hardware/agent.py`, no en `server.py`.** `server.py` quedó
