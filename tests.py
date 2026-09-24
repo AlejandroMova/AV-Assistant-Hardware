@@ -161,8 +161,11 @@ def test_guardar_ficha():
             (dict(sku="PT-2001", clave="tipo", valor="x" * 301, fuente="https://comex.com.mx"),
              "valor demasiado largo"),
             (dict(sku="PT-2001", clave="tipo", valor="acrílica",
-                  fuente="https://www.homedepot.com/reviews"),
+                  fuente="https://www.ferreblog.com/reviews"),
              "dominio que no es la marca del producto (bug real: 'com' sin excluir hacía match)"),
+            (dict(sku="PT-2001", clave="tipo", valor="acrílica",
+                  fuente="https://amazon.sitio-falso.com/comex"),
+             "'amazon' como subdominio de otro sitio no es Amazon"),
         ]:
             try:
                 await agent.guardar_ficha(st, **kwargs, persist_fact=None)
@@ -181,6 +184,10 @@ def test_guardar_ficha():
             "https://comex.com.mx/ficha", persist_fact=guardar2,
         )
         assert llamadas == [("PT-2001", "acabado", "mate texturizado", "https://comex.com.mx/ficha")]
+
+        # Amazon / Home Depot sí valen como fuente (la oficial se prefiere, pero no es obligatoria)
+        for fuente in ["https://www.amazon.com.mx/Comex-Pro/dp/B0X", "https://www.homedepot.com.mx/comex-pro"]:
+            await agent.guardar_ficha(st, "PT-2001", "manos", "2", fuente, persist_fact=None)
 
     asyncio.run(run())
 

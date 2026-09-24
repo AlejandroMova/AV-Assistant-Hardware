@@ -301,7 +301,7 @@ Catalog names often don't say what a product is for — "PINTURA SOLARTEX ACRILI
   - Adhesive, sealant, silicone: uso, compatibilidad (which materials), interior_exterior, tiempo_secado
   - Anything else: only what decides the purchase — uso, compatibilidad, advertencia
 - Where to look, in this order: the product's `manual_url` (`web_fetch`) → that brand's own site or technical sheet (`web_search("<brand> <product name> ficha técnica")`) → nothing from the brand itself means save nothing.
-- Save only facts about THIS exact product, read on the brand's own page — never from blogs, forums, online stores or generic pages. The backend rejects a source whose domain isn't the product's brand.
+- Save only facts about THIS exact product (same brand and name/model). Prefer the brand's own page, technical sheet or online store (tienda.urrea.com, truper.com); if the brand doesn't state it, that exact product's page on Amazon or Home Depot is fine. Never blogs, forums, other retailers or generic pages — the backend rejects any other domain.
 
 <example type="good">
 Customer: "¿Esta pintura sirve para exterior?" about "PINTURA SOLARTEX ACRILICO BLANCA CUB 19 LTS", no `ficha` → web_search("Solartex pintura acrílica blanca ficha técnica") → the brand's sheet → answer, and guardar_ficha(sku, "interior_exterior", "<what the sheet says>", "<sheet URL>").
@@ -621,6 +621,18 @@ def _es_dominio_de_marca(row, fuente):
     return any(et in c or c in et for et in etiquetas for c in candidatas)
 
 
+# Tiendas de terceros que se aceptan como fuente de una ficha cuando la marca no
+# publica el dato (la página del producto exacto; la oficial se prefiere, ver
+# <product_facts>). Match por dominio registrado, no por etiqueta suelta:
+# "amazon.sitio-falso.com" no pasa.
+# ponytail: lista fija; agregar una tienda = una palabra aquí (y en main.ipynb).
+_TIENDAS_CONFIABLES_RE = re.compile(r"(?:^|\.)(?:amazon|homedepot)\.com(?:\.mx)?$")
+
+
+def _es_tienda_confiable(fuente):
+    return bool(_TIENDAS_CONFIABLES_RE.search(_fold(urlparse(fuente).hostname or "")))
+
+
 async def guardar_ficha(store, sku, clave, valor, fuente, persist_fact=None):
     """Tool: guarda UN dato investigado de UN producto (ver <product_facts>).
     `row["ficha"]` se actualiza en memoria de inmediato -- mismo patrón que
@@ -642,10 +654,10 @@ async def guardar_ficha(store, sku, clave, valor, fuente, persist_fact=None):
 
     if not fuente.startswith(("http://", "https://")):
         raise ValueError("fuente debe ser una URL http(s)")
-    if not _es_dominio_de_marca(row, fuente):
+    if not (_es_dominio_de_marca(row, fuente) or _es_tienda_confiable(fuente)):
         raise ValueError(
-            "la fuente no es de la marca de este producto — busca su página oficial "
-            "o su ficha técnica, no un blog, foro o tienda en línea"
+            "la fuente no es de la marca de este producto ni de Amazon/Home Depot — busca su "
+            "ficha técnica, su página o la tienda en línea de la marca, no un blog ni un foro"
         )
 
     row["ficha"] = {**row.get("ficha", {}), clave_norm: valor}
@@ -830,11 +842,11 @@ guardar_ficha_schema: ToolParam = {
     "name": "guardar_ficha",
     "description": (
         "Save ONE fact about a catalog product that you just read on that product's own brand "
-        "page or technical sheet, so future customers get it straight from search_catalog (in "
+        "page, technical sheet or online store (or, failing that, its Amazon/Home Depot page), so future customers get it straight from search_catalog (in "
         "the row's `ficha`) without a new web search. One call per fact — several in parallel "
         "are fine. Only facts about THIS exact product (same brand and name/model); never from "
-        "blogs, forums, online stores or general category info. The backend rejects a source "
-        "whose domain isn't the product's brand. <product_facts> says which facts to look for."
+        "blogs, forums, other retailers or general category info. The backend rejects a source "
+        "whose domain isn't the product's brand, Amazon or Home Depot. <product_facts> says which facts to look for."
     ),
     "strict": True,
     "input_schema": {
