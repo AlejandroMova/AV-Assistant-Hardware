@@ -33,6 +33,8 @@ import team_routes  # noqa: E402
 import usage_routes  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
+# httpx loggea la URL completa en INFO, y SerpApi lleva la llave en el query (?api_key=...).
+logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("altavision.chat")
 
 TURN_DEADLINE = 120   # s — tope total del turno, aparte del timeout por intento del SDK

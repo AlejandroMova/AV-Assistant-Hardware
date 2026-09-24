@@ -212,7 +212,28 @@ def test_guardar_ficha():
 
     schema = NB["guardar_ficha_schema"]
     assert schema["input_schema"]["required"] == ["sku", "clave", "valor", "fuente"]
-    assert agent.TOOLS.index(agent.guardar_ficha_schema) < agent.TOOLS.index(agent.search_catalog_schema)
+    assert agent.guardar_ficha_schema not in agent.TOOLS  # desactivado 2026-09-24, ver TOOLS
+
+
+def test_cantidad_sin_calculate_se_rechaza():
+    """<quantities>: cantidad_sugerida sin un calculate en una vuelta anterior del
+    turno regresa is_error (el modelo hacía la cuenta de memoria); con calculate
+    pasa, y sin cantidad_sugerida pasa siempre."""
+    funcs = agent.tool_funcs(_fake_store())
+    sku = agent.load_catalog("catalog.csv")[0]["sku"]
+
+    def tarjeta(**extra):
+        return [SimpleNamespace(type="tool_use", id="t1", name="show_product_card",
+                                input={"sku": sku, "texto": "x", **extra})]
+
+    sin_calc, cards, _ = asyncio.run(agent._run_tools(tarjeta(cantidad_sugerida=2), funcs))
+    assert sin_calc[0]["is_error"] and "calculate" in sin_calc[0]["content"] and not cards
+
+    con_calc, cards, _ = asyncio.run(agent._run_tools(tarjeta(cantidad_sugerida=2), funcs, {"calculate"}))
+    assert not con_calc[0]["is_error"] and cards[0]["cantidad_sugerida"] == 2
+
+    sin_cantidad, cards, _ = asyncio.run(agent._run_tools(tarjeta(), funcs))
+    assert not sin_cantidad[0]["is_error"] and len(cards) == 1
 
 
 def test_con_imagenes_viejas():
@@ -966,6 +987,7 @@ if __name__ == "__main__":
     test_orden_de_tools()
     test_show_product_card()
     test_guardar_ficha()
+    test_cantidad_sin_calculate_se_rechaza()
     test_con_imagenes_viejas()
     test_calculate()
     test_loop_despacha_el_tool()

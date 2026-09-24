@@ -102,6 +102,8 @@ Cuando el CSV no trae ni imagen ni instructivo, hay dos mecanismos en cascada, e
 
 ### Fichas de producto (`<product_facts>`, `guardar_ficha`) — la misma idea, para datos en vez de imágenes
 
+**Desactivado desde 2026-09-24.** `guardar_ficha` salió de `TOOLS`/`tool_funcs` (y de su espejo en `main.ipynb`): en producción nunca guardó ni una ficha (el panel de superadmin mostraba "Sin fichas investigadas") y el modelo inventaba datos igual. `<product_facts>` quedó como "investiga el dato en la ficha de la marca en ESTA conversación", sin guardarlo. La función, `db.upsert_product_fact`, la tabla y `test_guardar_ficha` siguen; reactivar = regresar el schema a `TOOLS` y la entrada a `tool_funcs`. Lo de abajo describe cómo funcionaba.
+
 El nombre de un producto del CSV rara vez dice para qué sirve — "PINTURA SOLARTEX ACRILICO BLANCA CUB 19 LTS" no dice interior o exterior. Con dos modelos (Haiku y Sonnet) probados en la misma conversación real, los dos recomendaron la pintura exterior para un techo por dentro, porque el nombre no distingue y el catálogo no tenía nada más explícito — no era un fallo del modelo, era falta de dato. `<product_facts>` en `SYSTEM_GENERIC` le dice al modelo cuándo investigar (solo si la elección o la cantidad dependen del dato, nunca para herramientas simples), qué clave buscar por tipo de producto (pintura: `tipo`, `interior_exterior`, `superficie`, `rendimiento`, `manos`, `tiempo_secado`; impermeabilizante, pasta/aplanado, adhesivo/sellador, cada uno con su lista) y dónde buscar en orden: `manual_url` si ya lo trae → `web_fetch` directo, si no, `web_search("<marca> <nombre> ficha técnica")` por la marca exacta, y si no hay nada de la marca, no se guarda nada. Para cifras técnicas (rendimiento, manos) sin ficha de la marca no se da número ni estimación: se manda al vendedor con `<handoff/>` (ver `<quantities>`).
 
 `guardar_ficha(sku, clave, valor, fuente)` es el tool — mismo patrón que la búsqueda perezosa de imagen de arriba, pero por `(sku, clave)` en vez de solo `sku`, y en su propia tabla `product_facts` (`schema/009_product_facts.sql`). Varios datos por producto, cada uno guardado aparte, en vez de un blob de texto — así el modelo puede pedir solo `rendimiento` de un producto sin tener que releer todo lo que ya se sabía de él. La clave es texto abierto (no un enum cerrado) para no tener que tocar el schema cada vez que un producto nuevo necesite un dato que la lista no previó, pero el prompt sugiere nombres fijos (`tipo`, `uso`, `interior_exterior`, `superficie`, `rendimiento`, `presentacion`, `tiempo_secado`, `manos`, `compatibilidad`, `advertencia`) para que no terminen "rendimiento" y "cobertura" como dos datos distintos que dicen lo mismo; `agent._CLAVE_RE` normaliza a minúsculas + guion bajo (`agent._fold` + `re.sub`) antes de guardar.
@@ -223,15 +225,22 @@ muestra "Resueltas vs. al vendedor" (sesiones con `handoff` / sesiones con `user
 derivación — eso ya lo cuenta "Sin resultado".
 
 Cantidades (`<quantities>`): en cuanto el cliente da la medida ("son 20 m²") — no hace falta
-que pregunte "¿cuánto?". El rendimiento sale SOLO de la `ficha` o de la ficha técnica de la
-marca (`web_fetch` al `manual_url`, si no `web_search`), sin pedir permiso para buscar, y se
-guarda con `guardar_ficha` antes de contestar. Nunca de memoria ni como "estimación general" —
+que pregunte "¿cuánto?". Si la cantidad depende de cuánto rinde el producto (pintura,
+impermeabilizante, pasta), el rendimiento sale SOLO de la ficha técnica de la marca leída en
+esa conversación (`web_fetch` al `manual_url`, si no `web_search`), sin pedir permiso para
+buscar; si sale del nombre ("ROLLO 100 M"), no se busca nada. Nunca de memoria ni como "estimación general" —
 salió en producción (Haiku dijo "rinde 10 m² por mano" sin buscar y luego ofreció un chip de
 estimación). Si la marca no publica el dato: sin número, al vendedor con `<handoff/>`.
-Dato técnico vs. opción del cliente: el rendimiento es dato técnico (solo ficha); el área y las
-manos son del cliente — si no dice manos, las que recomienda la ficha, y si no, 2, diciéndolo
+Dato técnico vs. opción del cliente: el rendimiento y el tamaño de cada presentación son dato
+técnico (ficha o nombre; el galón NO es 3.785 L por default — el de pintura en México suele ser
+4 L, sale del nombre o la ficha); el área y las manos son del cliente — si no dice manos, las que recomienda la ficha, y si no, 2, diciéndolo
 en el mensaje (preguntarlo costaría una pregunta). Con la medida en mano se calcula sin
-preguntar "¿quieres que te calcule?" y se enseña la cuenta ("20 m² × 2 manos ÷ 10 m²/L = 4 L").
+preguntar "¿quieres que te calcule?" y se enseña la cuenta.
+**Candado de `calculate`** (`agent._run_tools` y su espejo en `run_conversation`): una
+`show_product_card` con `cantidad_sugerida` regresa `is_error` si en una vuelta anterior del
+turno no hubo `calculate` — el log de producción mostró que Haiku nunca la llamaba (3 llamadas:
+buscar → card → texto) y hacía la cuenta de memoria. El modelo ve el error, calcula y reintenta.
+Es por turno, no por conversación. `test_cantidad_sin_calculate_se_rechaza` lo fija.
 La medida se pide con pregunta abierta y SIN chips: un chip "Entre 10 y 50 m²" no se puede
 calcular y obligaba a volver a preguntar (salió en producción).
 
@@ -274,6 +283,11 @@ Todo ejemplo dentro de `SYSTEM_GENERIC` va en su propio tag `<example type="bad"
 `<example type="good">...</example>` (o `<example>` si no es comparación) — nunca como
 "e.g. ...", "Example: ..." o una frase de ejemplo metida a media regla. La regla dice qué
 hacer; el ejemplo va aparte, en XML, justo debajo de la regla que ilustra.
+
+**Sin números concretos en ejemplos de cantidades/datos técnicos** — usar marcadores
+(`<m²>`, `<rendimiento>`). Salió en producción: el prompt traía "20 m² × 2 manos ÷ 10 m²/L =
+4 L → 1 galón", el cliente dijo "unos 20 metros" y el bot contestó exactamente 4 L y un galón,
+sin buscar ni calcular. Un número en un ejemplo pesa más que la regla que dice "no de memoria".
 
 ## `agent.py` es una copia de `main.ipynb`, no un import
 

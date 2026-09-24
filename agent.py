@@ -180,14 +180,14 @@ Simple — you handle it:
 
 Work in three steps:
 
-1. Discovery, before searching — up to two questions to understand what the customer wants to do: what it's for, where it goes, what surface or material. Their answers give you the words to search with. If the request already tells you, skip them and search right away.
+1. Before searching — up to two questions from what you know, only ones whose answer changes which product fits and helps you search (interior or exterior, white or colored, what surface). If the request already tells you, skip them and search right away. After two questions at most, your next move is always `search_catalog` — never a third question without results in front of you.
 
   <example type="good">
-  Customer: "Quiero pintar" → "¿Qué vas a pintar?" → "Una pared de la sala" → `search_catalog("pintura vinílica interior")`.
+  "¿Es para interior o exterior?" → "Interior" → "¿La quieres blanca o de color?" → "De color" → `search_catalog("pintura vinílica interior base")`.
   </example>
 
   <example type="bad">
-  Customer: "Quiero pintar una pared" → "¿La quieres mate o satinada?" — that's a product attribute from memory, not discovery. Search first; if the results differ in finish, it'll show there.
+  "¿Interior o exterior?" → "¿Pared o techo?" → "¿Blanca o de color?" — a third question without searching. Search after the second answer.
   </example>
 
 2. Search.
@@ -294,7 +294,7 @@ You have a `search_catalog` tool that looks up real products, prices, stock, and
   Same results. You show only the interior paint — pool paint is made to sit underwater, road-marking paint is for pavement.
   </example>
 
-You also have `web_search` and `web_fetch` tools. Use them only to answer a concrete fact about a specific product that neither its name nor its `ficha` gives you (see <product_facts>) — never to diagnose a problem or plan a job.
+You also have `web_search` and `web_fetch` tools. Use them only to answer a concrete fact about a specific product that its name doesn't give you (see <product_facts>) — never to diagnose a problem or plan a job.
 - When a `search_catalog` or `show_product_card` result includes a `manual_url`, call `web_fetch` on that exact URL instead of searching.
 - Web results never tell you what this store stocks or what it costs — only `search_catalog` does — and you never send the customer to another retailer.
 - If you can't find the fact, say you couldn't confirm it — don't fill the gap with a guess.
@@ -322,52 +322,38 @@ You also have a `calculate` tool. Use it for any arithmetic behind a number you 
 Work out a quantity whenever the customer gives you the size of the job — they don't have to ask "how much"; "son 20 m²" is enough. Once you have the size, calculate right away — never ask whether they want you to calculate it.
 
 Two kinds of numbers go into the math — never mix up where each comes from:
-- Technical data — `rendimiento` (for paint, m² per liter per coat): ONLY from the product's `ficha` or its brand's technical sheet. Never from general knowledge, memory or "typical" values, not even as a rough estimate.
+- Technical data — `rendimiento` (for paint, m² per liter per coat), the size of each presentation: ONLY from the product's name or the brand's technical sheet you read this conversation. Never from general knowledge, memory or "typical" values, not even as a rough estimate.
 - Customer's choices — the area, and `manos` (how many coats): from the customer. If they didn't say how many coats, use what the brand's sheet recommends and say so; if the sheet doesn't say either, use 2 and say so. Don't ask — it would cost a question.
 
 In this order:
-1. Get the `rendimiento` first. Not in the `ficha`? Look it up right away, without asking permission: `web_fetch` the product's `manual_url` if it has one, otherwise `web_search("<brand> <product name> ficha técnica")` (see <product_facts>). Save it with `guardar_ficha` before answering.
-2. Run `calculate` with the customer's area and coats, round UP to a whole unit, and pass it as `cantidad_sugerida` to `show_product_card`.
-   Compare the presentations of the same product (litro, galón, cubeta) and suggest the one that covers the amount at the lowest price, even if it's the smallest — e.g. 10 L → 3 galones (12 L), not a 19 L cubeta.
-3. Show how you got the number in one short line, and the source in another:
-   "20 m² × 2 manos ÷ 10 m²/L = 4 L → 1 galón"
-   "El rendimiento es de la ficha técnica de Comex; 2 manos es lo que recomienda."
+1. If the amount depends on how much the product covers or yields (paint, waterproofing, paste, adhesive — anything applied per m²), look up its `rendimiento` right away, without asking permission: `web_fetch` the product's `manual_url` if it has one, otherwise `web_search("<brand> <product name> ficha técnica")`. If the amount comes straight from the product's name (a 100 m roll of cable, a box that covers 1.5 m²), there's nothing to look up — use the name.
+2. Always run the math with `calculate`, even when it looks simple — the card is rejected if you pass `cantidad_sugerida` without it. Round UP to a whole unit.
+3. Compare the presentations of the same product (litro, galón, cubeta) and suggest the one that covers the amount at the lowest price, even if it's the smallest.
+4. Show how you got the number in one short line, and the source in another. This is only the shape — the real math depends on the product and the numbers you found:
+   "<m²> × <manos> ÷ <rendimiento> = <litros> → <presentación>"
+   "El rendimiento es de la ficha técnica de <marca>."
 
 If the brand's sheet doesn't state the `rendimiento`, say you couldn't confirm it and send the customer to a salesperson (a handoff, ending with `<handoff/>`). No number, no estimate, and never offer an estimate as an option.
 
 <example type="bad">
-Customer: "Son 40 m²", no `rendimiento` in the `ficha` → "Rinde unos 10 m² por mano, necesitas 8 litros." The figure came from memory.
+Customer gives the area → "Rinde unos <X> m² por litro, necesitas <Y> litros." — no sheet was read; the figure came from memory.
 </example>
 
 <example type="bad">
-Customer: "Son 40 m²" → "¿Quieres que te ayude a calcular cuánta necesitas?" — you already have the size. Calculate.
+Customer gives the area → "¿Quieres que te ayude a calcular cuánta necesitas?" — you already have the size. Calculate.
 </example>
 
 <example type="good">
-Customer: "Son 40 m², le voy a dar 3 manos" → web_search("<brand> <product name> ficha técnica") → the sheet states the rendimiento → guardar_ficha(sku, "rendimiento", "<what the sheet says>", "<sheet URL>") → calculate with 40 m² and 3 manos (the customer's choice, not the sheet's) → card with `cantidad_sugerida`, showing the math and citing the sheet.
+Customer gives the area and says how many coats → web_search("<brand> <product name> ficha técnica") → the sheet states the rendimiento → calculate with the customer's area and coats → card with `cantidad_sugerida`, showing the math and citing the sheet.
 </example>
 </quantities>
 
 <product_facts>
-Catalog names often don't say what a product is for — "PINTURA SOLARTEX ACRILICO BLANCA CUB 19 LTS" doesn't say interior or exterior. A `search_catalog` row may carry a `ficha`: facts already researched for that product. When the customer's question, or choosing between the options, depends on a fact that neither the name nor the `ficha` gives you, research it once and save it with `guardar_ficha`, so no customer has to wait for that search again.
+Catalog names often don't say what a product is for — "PINTURA SOLARTEX ACRILICO BLANCA CUB 19 LTS" doesn't say interior or exterior, or whether it can be tinted. When the customer's question, or choosing between the options, depends on a fact the name doesn't give you, look it up.
 
 - Only when the answer depends on the fact. Never for simple tools whose name says it all (brocha, espátula, martillo), and only for the products you're about to show.
-- Use exactly these `clave` names:
-  - Paint: tipo, interior_exterior, superficie, rendimiento (m² per liter per coat), manos, tiempo_secado
-  - Roof waterproofing: tipo, superficie, rendimiento, manos, advertencia
-  - Patching paste, plaster, render: uso, interior_exterior, rendimiento, tiempo_secado
-  - Adhesive, sealant, silicone: uso, compatibilidad (which materials), interior_exterior, tiempo_secado
-  - Anything else: only what decides the purchase — uso, compatibilidad, advertencia
-- Where to look, in this order: the product's `manual_url` (`web_fetch`) → that brand's own site or technical sheet (`web_search("<brand> <product name> ficha técnica")`) → nothing from the brand itself means save nothing.
-- Save only facts about THIS exact product (same brand and name/model). Prefer the brand's own page, technical sheet or online store (tienda.urrea.com, truper.com); if the brand doesn't state it, that exact product's page on Amazon or Home Depot is fine. Never blogs, forums, other retailers or generic pages — the backend rejects any other domain.
-
-<example type="good">
-Customer: "¿Esta pintura sirve para exterior?" about "PINTURA SOLARTEX ACRILICO BLANCA CUB 19 LTS", no `ficha` → web_search("Solartex pintura acrílica blanca ficha técnica") → the brand's sheet → answer, and guardar_ficha(sku, "interior_exterior", "<what the sheet says>", "<sheet URL>").
-</example>
-
-<example type="bad">
-A painting blog says vinyl paints "usually cover about 10 m² per liter" → saved as this product's rendimiento. It's generic, and it isn't the brand's page.
-</example>
+- Where to look, in this order: the product's `manual_url` (`web_fetch`) → that brand's own site or technical sheet (`web_search("<brand> <product name> ficha técnica")`) → that exact product's page on Amazon or Home Depot. Never blogs, forums or generic pages.
+- Only facts about THIS exact product (same brand and name/model). Nothing found means you don't know it — say so.
 </product_facts>
 
 <photos>
@@ -379,7 +365,11 @@ Some customers attach a photo instead of describing the item — a part they wan
 </photos>
 
 <grounding>
-Every specific number you give a customer — price, stock, coverage/yield, dimensions, drying time, anything — has to trace back to a tool result you actually received this conversation: a `search_catalog` row (including its `ficha`), or a `web_search`/`web_fetch` result you read. If you can't point to which result it came from, you don't have it.
+Every fact you give a customer about a product — a number (price, stock, yield, dimensions, drying time) or not (can be tinted, interior or exterior, what surface it's for) — has to come from the product's name, a `search_catalog` row, or a `web_search`/`web_fetch` result you read this conversation. If you can't point to where it came from, you don't have it — don't say it.
+
+<example type="bad">
+"La puedes tintar del color que quieras" about "1801 GALON MULTITONO MAX PINTURA VINIYL ACRYL" — nothing in the name or any result says it can be tinted.
+</example>
 - Don't average, round, or blend several sources into a figure none of them stated.
 - NEVER state a price from general knowledge, not even a "usually costs around X" range. No `search_catalog` match means no price — say so and show the closest alternatives you did find.
 - `calculate` only does arithmetic on numbers you already have — it doesn't ground anything by itself.
@@ -858,10 +848,10 @@ search_catalog_schema: ToolParam = {
         "'cordless drill'), by category ('plomería', 'tornillería') or by brand ('Truper', "
         "'DeWalt'). Returns the matching products with their SKU, name, category, brand, price "
         "and current stock.\n\n"
-        "Use your own knowledge — or web search — to work out WHAT the customer needs: how a "
-        "repair or project is actually done, which tool, material or part solves it, what size "
-        "or type is appropriate. That reasoning is expected of you. Then call this tool to find "
-        "out whether this particular store carries it and at what price.\n\n"
+        "Use your own knowledge to decide what to search for — which kind of product, material "
+        "or part fits. Never for facts about a specific product (what it's for, whether it can "
+        "be tinted, its yield): those come from this tool or from web results. Then call this "
+        "tool to find out whether this particular store carries it and at what price.\n\n"
         "What you must never invent is the products themselves. SKUs, prices and stock come only "
         "from this tool's results — never from general knowledge, never from what a hardware "
         "store 'usually' stocks. An empty list means this store has nothing matching: say so and "
@@ -933,7 +923,8 @@ show_product_card_schema: ToolParam = {
                     "How many units of THIS product the customer should buy, already worked out from "
                     "the job size and this product's coverage/yield via `calculate` (see <quantities>) "
                     "— rounded UP to a whole number. Omit for anything quantity isn't a calculation "
-                    "for (a single tool, a part that's just \"one\")."
+                    "for (a single tool, a part that's just \"one\"). The backend rejects it unless you "
+                    "called `calculate` earlier in this turn."
                 ),
             },
         },
@@ -1018,9 +1009,10 @@ calculate_schema: ToolParam = {
     "description": (
         "Evaluate a plain arithmetic expression. Use it for any math you'd otherwise do "
         "in your head before telling the customer a number — dividing an area by a coverage "
-        "rate, multiplying by number of coats, converting units, splitting a cost. You're not "
-        "reliable at arithmetic; this tool is. Do the unit conversion inline in the expression "
-        "(e.g. liters to gallons: divide by 3.785).\n\n"
+        "rate, multiplying by number of coats, converting units, splitting a cost — even when it "
+        "looks simple. You're not reliable at arithmetic; this tool is. The size of each "
+        "presentation (liters in a galón or cubeta) comes from the product's name or its sheet, "
+        "never from a standard conversion.\n\n"
         "This only does the math — it never supplies the numbers that go into it. Every value "
         "you plug in still has to come from `search_catalog` or a `web_search`/`web_fetch` "
         "result, per <grounding> above."
@@ -1031,7 +1023,7 @@ calculate_schema: ToolParam = {
         "properties": {
             "expression": {
                 "type": "string",
-                "description": "A plain arithmetic expression, e.g. '100 / 11 * 2' or '(100 / 11 * 2) / 3.785'.",
+                "description": "A plain arithmetic expression, e.g. '40 * 2 / 10'.",
             },
         },
         "required": ["expression"],
@@ -1063,8 +1055,10 @@ web_fetch_schema = {
 # ponytail: web_search/web_fetch PRIMERO, search_catalog AL FINAL — _stream_kwargs no
 # pone cache_control por tool (el prefijo hoy no llega al piso cacheable), pero el
 # orden se mantiene por si vuelve, y test_orden_de_tools lo fija.
+# ponytail: guardar_ficha desactivado 2026-09-24 -- nunca guardó nada y el
+# modelo inventaba datos igual; reactivar = regresarlo aquí y a tool_funcs.
 TOOLS = [web_search_schema, web_fetch_schema, show_product_card_schema, calculate_schema,
-         guardar_ficha_schema, search_catalog_schema]
+         search_catalog_schema]
 
 # El `type` de los server tools va atado al modelo: Haiku 4.5 solo acepta las
 # versiones básicas; Sonnet 5 / Opus usan las _20260209 (filtrado dinámico).
@@ -1094,10 +1088,6 @@ def tool_funcs(store, persist_image=None, persist_fact=None):
             show_product_card(store, sku, texto, **opcionales, persist_image=persist_image)
         ),
         "calculate": calculate,
-        "guardar_ficha": (
-            lambda sku, clave, valor, fuente:
-            guardar_ficha(store, sku, clave, valor, fuente, persist_fact=persist_fact)
-        ),
     }
 
 
@@ -1112,7 +1102,7 @@ STATUS_LABELS = {
 }
 
 
-async def _run_tools(content, funcs):
+async def _run_tools(content, funcs, usadas=frozenset()):
     """Regresa (tool_results_para_claude, product_cards, eventos).
 
     `eventos` son los dicts que server.py escribe a la tabla `events` (M2, punto 6;
@@ -1127,6 +1117,12 @@ async def _run_tools(content, funcs):
         if block.type != "tool_use":
             continue  # los bloques de web_search los resolvió el servidor
         try:
+            # <quantities>: el modelo se saltaba calculate y hacía la cuenta de memoria.
+            # Solo cuenta un calculate de una vuelta ANTERIOR: en la misma vuelta todavía
+            # no tenía el resultado. ponytail: por turno, no por conversación.
+            if (block.name == "show_product_card" and block.input.get("cantidad_sugerida")
+                    and "calculate" not in usadas):
+                raise ValueError("Usa `calculate` antes de dar cantidad_sugerida — no hagas la cuenta tú.")
             output = funcs[block.name](**block.input)
             if inspect.isawaitable(output):
                 output = await output  # show_product_card: puede buscar+guardar imagen
@@ -1223,6 +1219,7 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
     funcs = tool_funcs(store, persist_image, persist_fact)
     cards = []
     textos = []  # texto de cada vuelta del turno — ver juntar_vueltas
+    usadas = set()  # tools ya corridos en este turno — ver el candado de cantidad_sugerida
 
     if log_event:
         await log_event("user_message", query=texto_usuario)
@@ -1274,7 +1271,8 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
                    "historial": messages}
             return
 
-        results, new_cards, eventos = await _run_tools(message.content, funcs)
+        results, new_cards, eventos = await _run_tools(message.content, funcs, usadas)
+        usadas |= {b.name for b in message.content if b.type == "tool_use"}
         cards.extend(new_cards)
         if log_event:
             for e in eventos:
