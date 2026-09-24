@@ -19,8 +19,6 @@ __pycache__/
 *.py[cod]
 .venv/
 
-# eval_modelos.py — salida de cada corrida, no un resultado a versionar
-eval_resultados.md
 venv/
 .pytest_cache/
 

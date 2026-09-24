@@ -4,8 +4,8 @@ import { apiDelete, apiGet } from "@/lib/api";
 
 // Fichas de producto (ver <product_facts> en agent.py): lo que el asistente
 // investigó en internet por sku+clave, vía guardar_ficha. Solo lectura y
-// borrado de superadmin -- ver CLAUDE.md, sección "Trabajo completo:
-// mostrar_pasos + paso" / "Fichas de producto" (decisión: nadie más las ve).
+// borrado de superadmin -- ver CLAUDE.md, sección "Fichas de producto"
+// (decisión: nadie más las ve).
 export type Ficha = {
   sku: string;
   nombre: string | null;

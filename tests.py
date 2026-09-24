@@ -120,12 +120,6 @@ def test_show_product_card():
     tarjeta_con_cantidad = show_product_card(pintura["sku"], "Para 100 m²", cantidad_sugerida=5)
     assert tarjeta_con_cantidad["cantidad_sugerida"] == 5
 
-    # paso/kit: sin llamar mostrar_pasos, una card es una alternativa —
-    # paso None, kit False. El caso con paso real se prueba en
-    # test_mostrar_pasos_y_paso, que necesita mostrar_pasos llamado antes.
-    assert tarjeta["paso"] is None
-    assert tarjeta["kit"] is False
-
     try:
         show_product_card("SKU-QUE-NO-EXISTE", "algo")
         assert False, "debió rechazar un sku que no está en el catálogo"
@@ -134,110 +128,6 @@ def test_show_product_card():
 
     schema = NB["show_product_card_schema"]
     assert schema["input_schema"]["required"] == ["sku", "texto"]
-
-
-def test_mostrar_pasos_y_paso():
-    """mostrar_pasos + `paso` en show_product_card: una lista de pasos por turno,
-    y cada card apunta a un paso real de esa lista — si no, ValueError, igual que
-    un sku que no existe (llega a Claude como is_error y lo corrige solo)."""
-    mostrar_pasos = NB["mostrar_pasos"]
-    show_product_card = NB["show_product_card"]
-    sku = NB["CATALOG"][0]["sku"]
-
-    try:
-        assert NB["_PASOS_TURNO"] is None  # nada de un test anterior colándose aquí
-
-        # sin mostrar_pasos, `paso` no vale
-        try:
-            show_product_card(sku, "algo", paso=1)
-            assert False, "debió rechazar paso sin mostrar_pasos"
-        except ValueError:
-            pass
-
-        tarjeta = mostrar_pasos(["Raspa lo suelto.", "Pinta con la brocha."])
-        assert tarjeta == {"type": "pasos", "pasos": ["Raspa lo suelto.", "Pinta con la brocha."]}
-
-        # una segunda lista en el mismo turno: error (el modelo debe usar la que ya mandó)
-        try:
-            mostrar_pasos(["Otra cosa."])
-            assert False, "debió rechazar una segunda lista en el mismo turno"
-        except ValueError:
-            pass
-
-        # paso fuera de rango
-        try:
-            show_product_card(sku, "algo", paso=3)
-            assert False, "debió rechazar paso 3 con solo 2 pasos"
-        except ValueError:
-            pass
-
-        # paso válido -> kit se deriva de paso, no es un parámetro aparte
-        card = show_product_card(sku, "Para pintar", paso=2)
-        assert card["paso"] == 2 and card["kit"] is True
-
-        # sin paso sigue siendo una alternativa normal
-        alterna = show_product_card(sku, "otra opción")
-        assert alterna["paso"] is None and alterna["kit"] is False
-    finally:
-        NB["_PASOS_TURNO"] = None  # no contaminar los tests que corren después
-
-    # límites de mostrar_pasos: muy pocos pasos, demasiados, uno muy largo
-    for pasos in ([], ["uno"], ["x"] * 9):
-        try:
-            mostrar_pasos(pasos)
-            assert False, f"debió rechazar {len(pasos)} pasos"
-        except ValueError:
-            pass
-    try:
-        mostrar_pasos(["a" * 161, "b"])
-        assert False, "debió rechazar un paso de más de 160 caracteres"
-    except ValueError:
-        pass
-    assert NB["_PASOS_TURNO"] is None  # ningún rechazo de arriba debió dejar estado a medias
-
-    schema = NB["mostrar_pasos_schema"]
-    assert schema["input_schema"]["required"] == ["pasos"]
-    props = NB["show_product_card_schema"]["input_schema"]["properties"]
-    assert "kit" not in props and "paso" in props
-    assert NB["TOOLS"].index(NB["mostrar_pasos_schema"]) < NB["TOOLS"].index(NB["search_catalog_schema"])
-
-    # agent.py (versión async/multi-store): mismo contrato, vía tool_funcs + turno.
-    st = _fake_store()
-    sku2 = st.catalog[0]["sku"]
-    turno = {}
-    funcs = agent.tool_funcs(st, turno=turno)
-    try:
-        asyncio.run(funcs["show_product_card"](sku=sku2, texto="algo", paso=1))
-        assert False, "debió rechazar paso sin mostrar_pasos"
-    except ValueError:
-        pass
-    assert funcs["mostrar_pasos"](["Uno.", "Dos.", "Tres."]) == {
-        "type": "pasos", "pasos": ["Uno.", "Dos.", "Tres."],
-    }
-    assert turno["pasos"] == ["Uno.", "Dos.", "Tres."]
-    try:
-        funcs["mostrar_pasos"](["Otra vez."])
-        assert False, "debió rechazar una segunda lista en el mismo turno"
-    except ValueError:
-        pass
-    try:
-        asyncio.run(funcs["show_product_card"](sku=sku2, texto="algo", paso=4))
-        assert False, "debió rechazar paso 4 con solo 3 pasos"
-    except ValueError:
-        pass
-    tarjeta = asyncio.run(funcs["show_product_card"](sku=sku2, texto="Paso 3", paso=3))
-    assert tarjeta["paso"] == 3 and tarjeta["kit"] is True
-    alterna = asyncio.run(funcs["show_product_card"](sku=sku2, texto="otra opción"))
-    assert alterna["paso"] is None and alterna["kit"] is False
-
-    turno2 = {}
-    funcs2 = agent.tool_funcs(st, turno=turno2)
-    for pasos in ([], ["uno"], ["x"] * 9):
-        try:
-            funcs2["mostrar_pasos"](pasos)
-            assert False, f"debió rechazar {len(pasos)} pasos"
-        except ValueError:
-            pass
 
 
 def test_guardar_ficha():
@@ -786,18 +676,16 @@ def test_split_reply():
 
 
 def test_texto_de_todas_las_vueltas():
-    """Bug real: el modelo escribió los pasos y pidió show_product_card en el
+    """Bug real: el modelo escribió su texto y pidió show_product_card en el
     MISMO mensaje, y el loop solo tomaba el texto de la última vuelta — llegaban
     las cards sin nada arriba. Ahora cuentan los <msg_n> de todas las vueltas."""
     st = _fake_store()
     sku = st.catalog[0]["sku"]
     vuelta1 = [
-        {"type": "text", "text": "déjame buscar<msg_1>Necesitas estas 2 cosas:</msg_1>"
-                                 "<msg_2>1. Raspa.\n2. Pinta.</msg_2>"},
-        {"type": "tool_use", "id": "t0", "name": "mostrar_pasos",
-         "input": {"pasos": ["Raspa.", "Pinta."]}},
+        {"type": "text", "text": "déjame buscar<msg_1>Tenemos esta pintura.</msg_1>"
+                                 "<msg_2>Está en el pasillo 3.</msg_2>"},
         {"type": "tool_use", "id": "t1", "name": "show_product_card",
-         "input": {"sku": sku, "texto": "Paso 2 — para pintar", "paso": 2}},
+         "input": {"sku": sku, "texto": "Para interiores"}},
     ]
     vuelta2 = [{"type": "text", "text": "<suggested_1>Quiero otra marca</suggested_1>"}]
     guion = [("tool_use", vuelta1), ("end_turn", vuelta2)]
@@ -825,24 +713,21 @@ def test_texto_de_todas_las_vueltas():
         agent._una_llamada = real
 
     # el texto de la vuelta 1 llega; el texto suelto ("déjame buscar") no
-    assert final["messages"] == ["Necesitas estas 2 cosas:", "1. Raspa.\n2. Pinta."], final["messages"]
+    assert final["messages"] == ["Tenemos esta pintura.", "Está en el pasillo 3."], final["messages"]
     # Con cards, los chips son fijos (CHIPS_CON_TARJETAS) — el chip que el
     # modelo escribió en la vuelta 2 ("Quiero otra marca") se descarta.
     assert final["suggestions"] == agent.CHIPS_CON_TARJETAS["es"]
     assert [c["sku"] for c in final["cards"]] == [sku]
-    assert final["cards"][0]["paso"] == 2 and final["cards"][0]["kit"] is True
-    assert final["pasos"] == ["Raspa.", "Pinta."]
 
     # Bug real: con persist_image cableado (como en server.py), tool_funcs pasaba
     # el callback por posición y caía en el primer parámetro opcional nuevo
-    # (pasó con `kit`, ahora es `paso`) -> TODA card se desalineaba. Todo por
-    # nombre lo evita.
+    # -> TODA card se desalineaba. Todo por nombre lo evita.
+    vistos = []
     async def guardar(sku, url):
-        pass
-    turno2 = {"pasos": ["uno"]}
-    funcs = agent.tool_funcs(st, persist_image=guardar, turno=turno2)
-    assert asyncio.run(funcs["show_product_card"](sku=sku, texto="alternativa"))["kit"] is False
-    assert asyncio.run(funcs["show_product_card"](sku=sku, texto="del kit", paso=1))["kit"] is True
+        vistos.append(url)
+    funcs = agent.tool_funcs(st, persist_image=guardar)
+    tarjeta = asyncio.run(funcs["show_product_card"](sku=sku, texto="alternativa", cantidad_sugerida=2))
+    assert tarjeta["texto"] == "alternativa" and tarjeta["cantidad_sugerida"] == 2
 
     # fallback de siempre: sin <msg_n> en ninguna vuelta, el texto de la última va entero
     assert agent.juntar_vueltas(["", "Hola"]) == (["Hola"], [])
@@ -996,7 +881,6 @@ if __name__ == "__main__":
     test_search_catalog()
     test_orden_de_tools()
     test_show_product_card()
-    test_mostrar_pasos_y_paso()
     test_guardar_ficha()
     test_con_imagenes_viejas()
     test_calculate()

@@ -212,9 +212,8 @@ async def procesar_turno(session_id, mensaje, store, log_event=None, persist_ima
                          persist_fact=None):
     """Serializa el turno contra su sesión y persiste el historial. Async
     generator de dicts listos para SSE: {"status": ...} en vivo, y
-    {"messages", "cards", "suggestions", "pasos"} al cerrar — "messages" es una lista de
-    burbujas (<msg_n> del modelo, ver agent.split_reply), no un solo string. "pasos" es
-    la lista de agent.mostrar_pasos, o None si el turno no mostró un trabajo completo.
+    {"messages", "cards", "suggestions"} al cerrar — "messages" es una lista de
+    burbujas (<msg_n> del modelo, ver agent.split_reply), no un solo string.
 
     `image` (M12): dict `{media_type, data}` ya validado por chat_endpoint, o
     None. Se le pasa tal cual a agent.responder_stream — no se persiste aquí.
@@ -237,12 +236,12 @@ async def procesar_turno(session_id, mensaje, store, log_event=None, persist_ima
                     sess.historial = _historial_inicial(store) if paso.get("reset") else paso["historial"]
                     sess.last_seen = time.monotonic()
                     yield {"messages": paso["messages"], "cards": paso["cards"],
-                           "suggestions": paso.get("suggestions", []), "pasos": paso.get("pasos")}
+                           "suggestions": paso.get("suggestions", [])}
         except TimeoutError:
             # Venció el deadline: no se toca sess.historial (invariante de MC.3).
             log.warning("turno excedió %ss (sesión %s)", TURN_DEADLINE, session_id)
             yield {"messages": ["Esto está tardando más de lo normal. ¿Me repites la pregunta?"],
-                   "cards": [], "suggestions": [], "pasos": None}
+                   "cards": [], "suggestions": []}
 
 
 # M12: fotos del cliente en el chat — solo planes con `chat_photos` (plans.py).

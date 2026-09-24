@@ -1,6 +1,6 @@
 # Asistente de IA para ferreterías — altavision.ai/asistente
 
-Asistente de IA para tiendas físicas, activado por QR (sin hardware, sin instalación). El cliente escanea el código en tienda y accede a una web app donde puede preguntar por productos, recibir recomendaciones, comparar opciones y saber en qué parte de la tienda encontrarlos.
+Asistente de IA para tiendas físicas, activado por QR (sin hardware, sin instalación). El cliente escanea el código en tienda y accede a una web app donde puede preguntar por productos, comparar opciones y saber en qué parte de la tienda encontrarlos. El asistente contesta las preguntas **simples y repetitivas**; lo complejo (diagnosticar un problema, armar un trabajo completo) lo manda con un vendedor humano — ver "Preguntas simples, lo complejo al vendedor" abajo.
 
 **Vertical y mercado:** ferreterías, tanto en Estados Unidos como en México.
 
@@ -18,8 +18,8 @@ Comparte el cerebro del agente; cambia el punto de entrada (link con branding de
 
 ## Tecnología / arquitectura
 
-- **Routing de modelos:** Claude Haiku 4.5 como modelo por default, para tool use estructurado y lookup de catálogo (consultas estándar). El escalamiento automático a Sonnet 5 por complejidad de la consulta **no está implementado** — `agent.responder_stream`/`_una_llamada` sí aceptan un `modelo` opcional (default: Haiku), y `agent.tools_for(modelo)` da la versión de `web_search`/`web_fetch` que acepta cada uno, pero nada en el server decide todavía cuándo usar cuál. `eval_modelos.py` corre las mismas conversaciones contra varios modelos (y variantes `modelo@effort`, p. ej. `claude-sonnet-5@low`) para comparar calidad/costo/latencia antes de prender un routing real — la primera corrida (2026-09) descartó Sonnet como default: mejor en formato, pero 50–130s en el turno que arma el kit (vs. 9–25s en Haiku) y 4–6× el costo, así que hoy sigue siendo Haiku para todo.
-- **Prompt caching** sobre el system prompt (descripción del negocio, tono, definición de tools) para bajar costos — no sobre los resultados de catálogo, que son variables. El `system` está partido en dos bloques, cada uno con su propio `cache_control`: `SYSTEM_GENERIC` (rol, tono, tools, scope, format — idéntico para cualquier tienda futura) y `SYSTEM_STORE` (nombre, ubicación, idioma, mapa — chico, propio de cada tienda). Ver la sección "Prompt caching multi-tenant" más abajo para el porqué y la receta completa cuando exista una tienda #2. **Ya cachea de verdad**: `SYSTEM_GENERIC` creció (más reglas + ejemplos en XML) y pasó el piso mínimo cacheable de Haiku 4.5 (4096 tokens) — `eval_modelos.py` midió ~58% de los tokens de entrada servidos desde caché en una corrida real. Confirmar con `response.usage.cache_read_input_tokens`; si algún cambio al prompt lo tira a 0 de nuevo, el sospechoso es siempre algo variable colándose antes del último `cache_control` (ver "Prompt caching multi-tenant" para el porqué del split).
+- **Routing de modelos:** Claude Haiku 4.5 como modelo por default, para tool use estructurado y lookup de catálogo (consultas estándar). El escalamiento automático a Sonnet 5 por complejidad de la consulta **no está implementado** — `agent.responder_stream`/`_una_llamada` sí aceptan un `modelo` opcional (default: Haiku), y `agent.tools_for(modelo)` da la versión de `web_search`/`web_fetch` que acepta cada uno, pero nada en el server decide todavía cuándo usar cuál. Hoy es Haiku para todo.
+- **Prompt caching** sobre el system prompt (descripción del negocio, tono, definición de tools) para bajar costos — no sobre los resultados de catálogo, que son variables. El `system` está partido en dos bloques, cada uno con su propio `cache_control`: `SYSTEM_GENERIC` (rol, tono, tools, scope, format — idéntico para cualquier tienda futura) y `SYSTEM_STORE` (nombre, ubicación, idioma, mapa — chico, propio de cada tienda). Ver la sección "Prompt caching multi-tenant" más abajo para el porqué y la receta completa cuando exista una tienda #2. **Ya cachea de verdad**: tools + `SYSTEM_GENERIC` suman ~8.3k tokens (medido con `count_tokens`, 2026-09-24, después de simplificar el prompt), arriba del piso mínimo cacheable de Haiku 4.5 (4096 tokens). Confirmar con `response.usage.cache_read_input_tokens`; si algún cambio al prompt lo tira a 0 de nuevo, el sospechoso es siempre algo variable colándose antes del último `cache_control` (ver "Prompt caching multi-tenant" para el porqué del split).
 - **Búsqueda de catálogo:** tool custom que hace retrieval variable, en vez de meter todo el catálogo al contexto. Ver sección "Catálogo" abajo.
 - Costos reales se miden con el objeto `usage` de la API, en particular `cache_read_input_tokens`.
 - **Onboarding:** exportación de catálogo en CSV/Excel + carpeta de fotos. Para marcas conocidas, imágenes de sitios de fabricantes; para productos sin activos digitales, fotos tomadas durante el onboarding.
@@ -178,67 +178,41 @@ prefill: Claude ve ese turno como si ya lo hubiera dicho.
 `GET /public/config`. Los dos (`make_greeting` y `chat.html`) tienen que decir lo mismo — si
 cambia el saludo, cambia en los dos.
 
-## Venta por problema, burbujas y mensajes sugeridos
+## Preguntas simples, lo complejo al vendedor
 
-Cuatro bloques en `SYSTEM_GENERIC` hacen que el agente venda por problema en vez de por
-producto: `<discovery>` (pregunta por el trabajo real antes de recomendar), `<completing_the_job>`
-(una vez claro el trabajo, lo resuelve completo), `<quantities>` (calcula la cantidad a comprar
-en cuanto sabe tamaño + rendimiento, sin que se lo pidan) y `<multi_message>` (parte la
-respuesta en burbujas cortas en vez de un párrafo).
+El asistente **no es un vendedor**: contesta preguntas simples y repetitivas para liberar el
+tiempo de los vendedores humanos. Se probó (2026-09) un agente que diagnosticaba el problema y
+armaba el trabajo completo (`<discovery>`, `<completing_the_job>`, `mostrar_pasos`, botón
+"Agregar todo") — tomaba demasiadas reglas y no estaba claro que valiera la pena. Esa versión
+vive completa en la branch `archive/agente-vendedor`; no reintroducir piezas sueltas de ella
+sin decidirlo.
 
-**Siempre card, nunca "¿te la muestro?"** (`<completing_the_job>`): lo que el trabajo
-DEFINITIVAMENTE necesita (la herramienta, no solo la pieza) lleva `search_catalog` +
-`show_product_card` en el MISMO turno que el producto principal — nunca esperar a que el
-cliente lo pida. Lo que depende de una condición aún sin confirmar ("si es solo el cartucho,
-esto; si es toda la llave, esto otro") TAMBIÉN se muestra con card — las dos opciones a la
-vez, con el `<msg_n>` explicando cuál conviene según el caso, en vez de quedarse en texto
-plano esperando a que el cliente confirme la condición. Lo mismo aplica a alternativas: si no
-hay match exacto, o hay más de una opción razonable, cada una lleva su card con una línea
-de por qué esa. Nunca se pide permiso para mostrar un producto ya encontrado en el catálogo
-— ni una necesidad confirmada, ni una condicional, ni una alternativa, ni el resultado de una
-comparación de precio.
+`<simple_or_complex>` en `SYSTEM_GENERIC` es la regla que decide:
 
-**Trabajo completo: `mostrar_pasos` + `paso`, no un booleano suelto.** Un trabajo completo (el
-cliente necesita TODOS los productos) se muestra en dos partes: primero `mostrar_pasos(pasos)`
-— tool nuevo, UNA vez por turno, con la lista de pasos en orden — y luego una `show_product_card`
-por producto, con `paso` = el número de su paso. `kit` en el payload de la card ya no lo decide
-el modelo: sale de si la card trae `paso` (`kit = paso is not None`), así que nunca se puede
-desalinear del trabajo. `paso` se valida en `agent._validar_paso` contra la lista que
-`mostrar_pasos` guardó en un dict `turno` de ese turno (mismo patrón que `row["image"]` en la
-búsqueda perezosa de imagen) — un `paso` fuera de rango, o sin haber llamado `mostrar_pasos`
-antes, truena con `ValueError` y le llega a Claude como `is_error`, igual que un sku que no
-existe. Alternativas (el cliente elige UNA) van sin `mostrar_pasos` y sin `paso`.
+- **Simple (lo contesta):** el cliente nombra un producto o tipo de producto ("pegamento para
+  madera", "pilas AA"), o hace una pregunta concreta sobre un producto (precio, dónde está,
+  interior/exterior, cuánto comprar para una medida que él da) — y a lo mucho UNA pregunta
+  basta para elegir cuál.
+- **Complejo (al vendedor):** el cliente describe un problema o síntoma en vez de un producto
+  ("tengo humedad", "gotea la llave"), el trabajo necesita varios productos distintos, o haría
+  falta más de una pregunta. Respuesta: que hable con un vendedor en el mostrador, y que si ya
+  sabe qué producto busca, le dice dónde está. Sin chips, sin productos, sin adivinar la causa.
+  Una foto de un daño cuenta como complejo (`<photos>`).
 
-`chat.html` pinta la lista de `mostrar_pasos` en su propia burbuja de asistente
-(`renderSteps`, un `<ol>`, siempre con `textContent`) antes de las cards, y cada card con
-`paso` muestra "Paso N —" delante de su texto (el modelo nunca lo escribe él mismo, ver la
-descripción de `texto` en el schema). Junta las cards con `paso` del mismo turno (2 o más) en
-un botón al pie, "Agregar todo — $total", que agrega las que faltan con su `cantidad_sugerida`
-y no vuelve a sumar lo que ya está en el carrito. Si un paso tiene más de una opción del mismo
-producto, todas llevan ese mismo `paso` — el botón solo suma la PRIMERA card de cada paso (la
-recomendada; el prompt pide ese orden), las demás son alternativas dentro de ese paso. Va en
-todos los planes con asistente — no hay feature en `plans.py`.
+Cantidades (`<quantities>`): solo si el cliente las pide o da la medida — ya no se calculan
+por iniciativa propia. Una pregunta solo se hace si su respuesta cambia QUÉ producto se
+muestra; si no, se muestran las cards directo.
 
-Los chips ya no los escribe el modelo cuando hay cards: `<suggested_replies>` le pide no
+**Siempre card, nunca "¿te la muestro?"**: un producto confirmado en el catálogo se muestra con
+`show_product_card`, nunca descrito en texto ni ofrecido con permiso. En comparaciones, una
+card por opción.
+
+Los chips no los escribe el modelo cuando hay cards: `<suggested_replies>` le pide no
 escribir `<suggested_n>` en ese caso, y `responder_stream` los pisa con `CHIPS_CON_TARJETAS`
-(genéricos, en español o inglés según `store.language`) si de todos modos llegan. Es la doble
-defensa de siempre — regla de prompt + código que no confía en que la siga — porque el fallo
-real que la motivó fue un chip que cerraba la venta ("Listo, voy al mostrador") o pedía algo
-que la card ya debió traer ("¿Cuánta pasta necesito?") junto a una card sin cantidad. Los chips
-del modelo siguen existiendo, pero solo para las preguntas de discovery, donde sí aportan
-(responden la pregunta, en voz del cliente).
-
-**Una pregunta de discovery = un solo atributo.** `<discovery>` prohíbe unir dos atributos
-("¿qué tan profundo es el daño, y es toda la puerta o solo esa zona?" son severidad + extensión,
-dos preguntas) — se pregunta el más urgente y el otro se deja para el siguiente turno. Es la
-causa raíz: si la pregunta mezcla dos atributos, los 3 chips de `<suggested_replies>` solo
-pueden cubrir uno de los dos, y una respuesta real que combine ambos ("podrida y en dos zonas")
-no tiene chip que le quede.
-
-**Los chips se sueltan, no se fuerzan.** Antes de escribirlos, `<suggested_replies>` exige que
-sean mutuamente excluyentes y cubran la mayoría de respuestas reales para ESE atributo. Si la
-respuesta real podría necesitar dos chips a la vez, o no calza en ninguno, la señal es no poner
-chips esa vez — pregunta abierta sin chips, no forzar 3 opciones que no calzan.
+(genéricos, en español o inglés según `store.language`) si de todos modos llegan — regla de
+prompt + código que no confía en que la siga. Los chips del modelo solo aparecen cuando hace
+su única pregunta aclaratoria, y solo si son mutuamente excluyentes y cubren la mayoría de las
+respuestas reales; si no, pregunta abierta sin chips.
 
 **Dos familias de tags, mismo mecanismo, un solo parser.** `<msg_1>`, `<msg_2>`... son las
 burbujas del propio agente (una idea por tag, ver `<multi_message>`); `<suggested_1..3>` son
@@ -249,17 +223,15 @@ se tira, no se le muestra crudo al cliente); `agent.split_reply()` lo usa dos ve
 `(mensajes, chips)`. Si el modelo no usó `<msg_n>` (no debería, pero por si acaso), el texto
 completo se manda como un solo mensaje en vez de perderse.
 
-El payload que sale por SSE es `{messages: [...], cards: [...], suggestions: [...], pasos: [...] | null}`
+El payload que sale por SSE es `{messages: [...], cards: [...], suggestions: [...]}`
 — `messages` es una LISTA, no un string; `server.py` la reenvía tal cual y `chat.html` pinta cada
-elemento como su propia burbuja (`addMessage` una vez por mensaje), luego `renderSteps` si hay
-`pasos`, luego las cards, luego los chips (`renderSuggestions`, que se limpian al abrir cada
-turno nuevo). `pasos` es la lista cruda de `mostrar_pasos` (o `null` si el turno no mostró un
-trabajo completo) — el texto de cada paso ya viene tal cual, `chat.html` no lo reparsea. El
+elemento como su propia burbuja (`addMessage` una vez por mensaje), luego las cards, luego los
+chips (`renderSuggestions`, que se limpian al abrir cada turno nuevo). El
 `historial` que se le manda de vuelta al modelo sí guarda los tags crudos — no se limpia, le
 enseña al modelo su propio patrón turno a turno.
 
 `split_reply`/`_extraer_tags` son camino web (como `log_event`), no cerebro — no se espejan en
-`main.ipynb`. Los bloques de prompt (`<discovery>`, `<completing_the_job>`, `<quantities>`,
+`main.ipynb`. Los bloques de prompt (`<simple_or_complex>`, `<quantities>`,
 `<multi_message>`, `<suggested_replies>`) sí son cerebro y van en `SYSTEM_GENERIC` Y en la
 celda 2 de `main.ipynb`, como cualquier otro cambio a ese prompt.
 
@@ -279,7 +251,7 @@ y las rutas de `/api/*`. El espejo con el notebook ahora es **`main.ipynb` ↔ `
 No hay mecanismo compartido: `agent.py` repite a mano el "cerebro" que se prototipa en
 `main.ipynb` — `SYSTEM_GENERIC`, `build_system_store` (era `SYSTEM_STORE`), `make_greeting`
 (era `GREETING`), `TOOLS`/schemas, `HEADER_ALIASES`, `load_catalog`, `search_catalog`,
-`show_product_card`, `calculate`, `mostrar_pasos` (+ el estado `turno`/`_PASOS_TURNO`),
+`show_product_card`, `calculate`,
 `guardar_ficha` (+ `_es_dominio_de_marca`), y el loop (`run_conversation` en el notebook ↔
 `responder_stream` en `agent.py`). Es a propósito (ver "El loop": la web app no debe
 arrastrar el REPL), pero implica que **cualquier cambio a la lógica del agente hecho en
