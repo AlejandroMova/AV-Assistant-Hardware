@@ -189,6 +189,18 @@ def test_guardar_ficha():
         for fuente in ["https://www.amazon.com.mx/Comex-Pro/dp/B0X", "https://www.homedepot.com.mx/comex-pro"]:
             await agent.guardar_ficha(st, "PT-2001", "manos", "2", fuente, persist_fact=None)
 
+    # submarcas / dominios que no se parecen a la marca (_SITIO_DE_MARCA)
+    grupo = lambda brand, fuente, name="": agent._es_sitio_de_grupo({"brand": brand, "name": name}, fuente)
+    assert grupo("Pretul", "https://www.truper.com/ficha")
+    assert grupo("SURTEK", "https://urrea.com/x")
+    assert grupo("3M", "https://www.3m.com.mx/x")          # "3m" (2 letras) lo descarta _etiquetas_dominio
+    assert grupo("Square D", "https://www.se.com/mx/x")
+    assert grupo("Black+Decker", "https://www.blackanddecker.com/x")
+    assert grupo("", "https://www.truper.com/x", name="DESARMADOR PRETUL PLANO")  # sin brand: por nombre
+    assert not grupo("Pretul", "https://www.urrea.com/x")   # otro grupo
+    assert not grupo("3M", "https://3m.sitio-falso.com/x")  # dominio registrado, no etiqueta suelta
+    assert not grupo("Comex", "https://www.sherwin-williams.com/x")
+
     asyncio.run(run())
 
     # search_catalog: un valor de ficha también entra al match -- "texturizado"

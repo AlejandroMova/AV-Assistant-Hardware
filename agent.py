@@ -621,16 +621,53 @@ def _es_dominio_de_marca(row, fuente):
     return any(et in c or c in et for et in etiquetas for c in candidatas)
 
 
+def _host_es(fuente, sitio):
+    """True si el dominio registrado de `fuente` es `sitio`.com / `sitio`.com.mx
+    (con cualquier subdominio). Por dominio registrado, no por etiqueta suelta:
+    "amazon.sitio-falso.com" no es Amazon."""
+    host = _fold(urlparse(fuente).hostname or "")
+    return bool(re.search(rf"(?:^|\.){re.escape(sitio)}\.com(?:\.mx)?$", host))
+
+
 # Tiendas de terceros que se aceptan como fuente de una ficha cuando la marca no
 # publica el dato (la página del producto exacto; la oficial se prefiere, ver
-# <product_facts>). Match por dominio registrado, no por etiqueta suelta:
-# "amazon.sitio-falso.com" no pasa.
+# <product_facts>).
 # ponytail: lista fija; agregar una tienda = una palabra aquí (y en main.ipynb).
-_TIENDAS_CONFIABLES_RE = re.compile(r"(?:^|\.)(?:amazon|homedepot)\.com(?:\.mx)?$")
+_TIENDAS_CONFIABLES = ("amazon", "homedepot")
+
+# Marca (minúsculas, sin espacios ni signos) -> sitio donde vive su ficha
+# oficial, cuando _es_dominio_de_marca no lo puede deducir del nombre:
+# submarcas cuyo sitio es el del fabricante (Pretul -> truper.com), marcas cuyo
+# dominio no se parece al nombre (Square D -> se.com, Black+Decker ->
+# blackanddecker.com) y dominios de 2 letras que _etiquetas_dominio descarta
+# (3M -> 3m.com). Salió de probar cada marca de catalog.csv contra su sitio real.
+# ponytail: lista a mano; una marca nueva que falle = una línea aquí (y en main.ipynb).
+_SITIO_DE_MARCA = {
+    **dict.fromkeys(("pretul", "volteck", "foset", "fiero", "hermex", "klintek"), "truper"),
+    **dict.fromkeys(("surtek", "foy", "lock", "balta"), "urrea"),
+    **dict.fromkeys(("vinimex", "pro1000", "realflex"), "comex"),
+    **dict.fromkeys(("3m", "scotch", "scotchbrite", "command", "filtrete"), "3m"),
+    **dict.fromkeys(("squared", "schneider", "schneiderelectric"), "se"),
+    "blackdecker": "blackanddecker",
+    "philips": "signify",
+    "osram": "ledvance",
+    "tolteca": "cemex",
+    "apasco": "holcim",
+}
+
+
+def _es_sitio_de_grupo(row, fuente):
+    """True si `fuente` es el sitio que _SITIO_DE_MARCA da para la marca de
+    `row` -- o, sin `brand`, para alguna palabra de su nombre (mismo respaldo
+    que _es_dominio_de_marca)."""
+    marca = row.get("brand") or ""
+    palabras = [marca] if marca.strip() else (row.get("name") or "").split()
+    claves = {re.sub(r"[^a-z0-9]", "", _fold(p)) for p in palabras}
+    return any(_host_es(fuente, _SITIO_DE_MARCA[c]) for c in claves if c in _SITIO_DE_MARCA)
 
 
 def _es_tienda_confiable(fuente):
-    return bool(_TIENDAS_CONFIABLES_RE.search(_fold(urlparse(fuente).hostname or "")))
+    return any(_host_es(fuente, t) for t in _TIENDAS_CONFIABLES)
 
 
 async def guardar_ficha(store, sku, clave, valor, fuente, persist_fact=None):
@@ -654,7 +691,8 @@ async def guardar_ficha(store, sku, clave, valor, fuente, persist_fact=None):
 
     if not fuente.startswith(("http://", "https://")):
         raise ValueError("fuente debe ser una URL http(s)")
-    if not (_es_dominio_de_marca(row, fuente) or _es_tienda_confiable(fuente)):
+    if not (_es_dominio_de_marca(row, fuente) or _es_sitio_de_grupo(row, fuente)
+            or _es_tienda_confiable(fuente)):
         raise ValueError(
             "la fuente no es de la marca de este producto ni de Amazon/Home Depot — busca su "
             "ficha técnica, su página o la tienda en línea de la marca, no un blog ni un foro"
