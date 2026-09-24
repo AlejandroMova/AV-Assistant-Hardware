@@ -136,6 +136,27 @@ async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool) -> 
         (store_id, lo, hi),
     )
 
+    # Resueltas vs. al vendedor (`handoff`, ver <simple_or_complex> en agent.py).
+    # Todos los planes: es el número que dice cuánto trabajo le quita el
+    # asistente al mostrador. Por sesión, no por mensaje.
+    handoffs = await db.query_one(
+        "SELECT count(DISTINCT session_id) FILTER (WHERE kind = 'user_message') AS conversations,"
+        "       count(DISTINCT session_id) FILTER (WHERE kind = 'handoff') AS handed_off"
+        "  FROM events WHERE store_id = %s AND kind IN ('user_message', 'handoff')"
+        "   AND ts >= %s AND ts < %s",
+        (store_id, lo, hi),
+    )
+
+    # Qué se manda al vendedor: el mensaje del cliente en ese turno. Texto libre,
+    # así que casi todo sale con count 1 -- es más una lista que un ranking.
+    handoff_topics = await db.query(
+        "SELECT lower(query) AS query, count(*) AS count FROM events"
+        " WHERE store_id = %s AND kind = 'handoff' AND query IS NOT NULL"
+        "   AND ts >= %s AND ts < %s"
+        " GROUP BY lower(query) ORDER BY count DESC, max(ts) DESC LIMIT 20",
+        (store_id, lo, hi),
+    )
+
     # M11 — carrito y ventas, las 4 gateadas por `advanced` igual que zero_results.
     top_cart_adds = None
     shown_not_added = None
@@ -211,6 +232,8 @@ async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool) -> 
         "shown_not_added": shown_not_added,
         "orders_summary": orders_summary,
         "attention_time": attention_time,
+        "handoffs": handoffs,
+        "handoff_topics": handoff_topics,
     }
 
 
@@ -252,6 +275,7 @@ def _csv_response(store_name: str, from_d: date, to_d: date, data: dict) -> Resp
     for section, cols in (
         ("top_searches", ("query", "count")),
         ("zero_results", ("query", "count")),
+        ("handoff_topics", ("query", "count")),
         ("categories", ("category", "count")),
         ("top_cart_adds", ("sku", "name", "count")),
         ("shown_not_added", ("sku", "name", "count")),
@@ -279,6 +303,10 @@ def _csv_response(store_name: str, from_d: date, to_d: date, data: dict) -> Resp
     at_ = data["attention_time"] or {}
     w.writerow(["attention_time", "sessions", "avg_seconds", "median_seconds"])
     w.writerow(["", at_.get("sessions", 0), at_.get("avg_seconds", 0), at_.get("median_seconds", 0)])
+    w.writerow([])
+    ho_ = data["handoffs"] or {}
+    w.writerow(["handoffs", "conversations", "handed_off"])
+    w.writerow(["", ho_.get("conversations", 0), ho_.get("handed_off", 0)])
     fname = f"analitica_{store_name.lower().replace(' ', '_')}_{from_d}_{to_d}.csv"
     return Response(
         content=buf.getvalue(),
@@ -322,9 +350,12 @@ if __name__ == "__main__":
             "orders_summary": {"orders_created": 3, "orders_completed": 2, "sales_created": 900.0,
                                 "sales_completed": 600.0, "ticket_created": 300.0, "ticket_completed": 300.0},
             "attention_time": {"sessions": 5, "avg_seconds": 120.0, "median_seconds": 90.0},
+            "handoffs": {"conversations": 10, "handed_off": 3},
+            "handoff_topics": [{"query": "tengo humedad en el techo", "count": 2}],
         },
     )
     body = resp.body.decode()
+    assert "handed_off" in body and "tengo humedad en el techo" in body
     assert "pintura" in body and "soldadora" in body and "conversations" in body
     assert "Pintura blanca" in body and "Pintura azul" in body
     assert "orders_summary" in body and "900.0" in body
@@ -339,6 +370,7 @@ if __name__ == "__main__":
             "peak_hours": [], "volume": [],
             "top_cart_adds": None, "shown_not_added": None,
             "orders_summary": None, "attention_time": None,
+            "handoffs": None, "handoff_topics": [],
         },
     )
     assert "orders_summary" in resp2.body.decode()

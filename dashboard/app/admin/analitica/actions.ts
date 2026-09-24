@@ -20,6 +20,8 @@ export type OrdersSummary = {
   ticket_completed: number;
 };
 export type AttentionTime = { sessions: number; avg_seconds: number; median_seconds: number };
+// Resueltas vs. al vendedor — todos los planes.
+export type Handoffs = { conversations: number; handed_off: number };
 
 export type AnalyticsData = {
   store_id: string;
@@ -36,6 +38,8 @@ export type AnalyticsData = {
   shown_not_added: ProductBucket[] | null;
   orders_summary: OrdersSummary | null;
   attention_time: AttentionTime | null;
+  handoffs: Handoffs;
+  handoff_topics: Bucket[];
 };
 
 function qs(storeId: string, from: string, to: string, extra?: Record<string, string>) {

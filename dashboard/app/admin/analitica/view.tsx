@@ -15,6 +15,7 @@ import {
   TopCartAdds,
   ShownNotAdded,
   StatTiles,
+  HandoffTopics,
 } from "./charts";
 
 type Store = { id: string; name: string; tenant: string };
@@ -41,6 +42,10 @@ function ProOnly({ message }: { message: string }) {
 
 function money(n: number): string {
   return `$${n.toFixed(2)}`;
+}
+
+function percent(part: number, total: number): string {
+  return total ? `${Math.round((part / total) * 100)}%` : "—";
 }
 
 function duration(seconds: number): string {
@@ -161,6 +166,31 @@ export function AnalyticsView({ stores }: { stores: Store[] }) {
             </CardHeader>
             <CardContent>
               <TopSearches items={data.top_searches} />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">Resueltas vs. al vendedor</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Cuántas conversaciones resolvió el asistente solo y cuántas mandó con un vendedor por ser un problema complejo.
+              </p>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-5">
+              <StatTiles
+                tiles={[
+                  { label: "Conversaciones", value: String(data.handoffs.conversations) },
+                  { label: "Mandadas al vendedor", value: String(data.handoffs.handed_off) },
+                  {
+                    label: "Resueltas por el asistente",
+                    value: percent(data.handoffs.conversations - data.handoffs.handed_off, data.handoffs.conversations),
+                  },
+                ]}
+              />
+              <div>
+                <p className="mb-2 text-sm font-medium">Qué se manda al vendedor</p>
+                <HandoffTopics items={data.handoff_topics} />
+              </div>
             </CardContent>
           </Card>
 

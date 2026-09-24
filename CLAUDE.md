@@ -199,6 +199,13 @@ sin decidirlo.
   sabe qué producto busca, le dice dónde está. Sin chips, sin productos, sin adivinar la causa.
   Una foto de un daño cuenta como complejo (`<photos>`).
 
+**Cómo se mide:** cada derivación termina con `<handoff/>`. `responder_stream` la quita (el
+cliente nunca la ve; `agent.HANDOFF_RE`), borra los chips de ese turno y registra un evento
+`handoff` con el mensaje del cliente. La analítica (`analytics_routes.py`, **todos los planes**)
+muestra "Resueltas vs. al vendedor" (sesiones con `handoff` / sesiones con `user_message`) y
+"Qué se manda al vendedor" (esos mensajes). Un producto que no está en el catálogo NO es
+derivación — eso ya lo cuenta "Sin resultado".
+
 Cantidades (`<quantities>`): solo si el cliente las pide o da la medida — ya no se calculan
 por iniciativa propia. Una pregunta solo se hace si su respuesta cambia QUÉ producto se
 muestra; si no, se muestran las cards directo.

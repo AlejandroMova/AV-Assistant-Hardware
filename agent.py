@@ -89,6 +89,11 @@ def make_greeting(store: Store) -> str:
 # cantidad). <suggested_replies> en SYSTEM_GENERIC le pide al modelo no escribir
 # <suggested_n> cuando hay cards -- esto es el reemplazo, no un filtro sobre lo
 # que mande.
+# <handoff/> (ver <simple_or_complex>): el modelo marca que mandó al cliente con
+# un vendedor. Nunca llega al cliente -- responder_stream la quita y registra un
+# evento `handoff` para la analítica. Tolera `<handoff />` y `<handoff></handoff>`.
+HANDOFF_RE = re.compile(r"<handoff\s*/?>(?:\s*</handoff>)?")
+
 CHIPS_CON_TARJETAS = {
     "es": ["Quiero ver otras opciones", "Tengo otra duda", "Necesito algo más"],
     "en": ["Show me other options", "I have another question", "I need something else"],
@@ -174,6 +179,7 @@ Customer: "Se me está cayendo la pintura del techo del baño, ¿qué hago?"
 <msg_1>Para eso te conviene hablar con uno de nuestros vendedores en el mostrador.</msg_1>
 <msg_2>Ellos te ayudan a encontrar la causa y a llevarte todo lo que necesitas.</msg_2>
 <msg_3>Si ya sabes qué producto buscas, dime y te digo dónde está.</msg_3>
+<handoff/>
 </example>
 
 <example type="bad">
@@ -181,6 +187,7 @@ Customer: "Tengo humedad en la pared" → "¿De dónde crees que viene el agua?"
 </example>
 
 - When you hand off, don't recommend products for the problem, don't guess the cause, and write no `<suggested_n>` tags. Keep it short and friendly — the customer isn't doing anything wrong.
+- Every handoff ends with `<handoff/>` on its own line, after your `<msg_n>` tags. The customer never sees it — the store uses it to count what goes to a salesperson. Never write it in any other reply.
 - If a conversation that started simple turns complex (the customer's answer reveals a problem to diagnose), hand off at that point.
 - A simple request never needs a question when the name already says which product it is. Ask only if the answer changes WHICH product you show — otherwise show the cards.
 
@@ -1103,7 +1110,12 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
         if message.stop_reason == "pause_turn":
             continue
         if message.stop_reason != "tool_use":
-            mensajes, sugeridos = juntar_vueltas(textos)
+            handoff = any(HANDOFF_RE.search(t) for t in textos)
+            mensajes, sugeridos = juntar_vueltas([HANDOFF_RE.sub("", t) for t in textos])
+            if handoff:
+                sugeridos = []  # al vendedor: sin chips, aunque el modelo los haya escrito
+                if log_event:
+                    await log_event("handoff", query=texto_usuario)
             if cards:
                 # Con cards, los chips son fijos -- ver CHIPS_CON_TARJETAS.
                 sugeridos = CHIPS_CON_TARJETAS["es" if "Spanish" in store.language else "en"]

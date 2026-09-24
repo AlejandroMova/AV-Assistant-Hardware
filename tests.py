@@ -455,6 +455,53 @@ def test_error_no_corrompe_historial():
     assert entrada == original, "responder_stream mutó el historial de entrada en su lugar"
 
 
+def test_handoff():
+    """<handoff/> (ver <simple_or_complex>): el cliente nunca ve la etiqueta, los
+    chips se van aunque el modelo los escriba, y queda un evento `handoff` con
+    el mensaje del cliente para la analítica."""
+    st = _fake_store()
+    vistos = []
+
+    async def log_event(kind, query=None, results_count=None, skus=None):
+        vistos.append((kind, query))
+
+    texto = ("<msg_1>Para eso te conviene hablar con un vendedor.</msg_1>\n<handoff />"
+             "<suggested_1>Ok</suggested_1>")
+
+    async def fake_una_llamada(messages, store, modelo=None):
+        yield SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=texto)],
+                              model_dump=lambda **kw: {"content": [{"type": "text", "text": texto}]})
+
+    async def run(pregunta):
+        final = None
+        async for paso in agent.responder_stream([], pregunta, st, log_event):
+            if not isinstance(paso, str):
+                final = paso
+        return final
+
+    real = agent._una_llamada
+    agent._una_llamada = fake_una_llamada
+    try:
+        final = asyncio.run(run("tengo humedad"))
+    finally:
+        agent._una_llamada = real
+
+    assert final["messages"] == ["Para eso te conviene hablar con un vendedor."], final["messages"]
+    assert final["suggestions"] == []
+    assert ("handoff", "tengo humedad") in vistos
+    assert "<handoff/>" in agent.SYSTEM_GENERIC and "<handoff/>" in NB["SYSTEM_GENERIC"]
+
+    # sin la etiqueta, no hay evento
+    texto = "<msg_1>Está en el pasillo 1.</msg_1>"
+    vistos.clear()
+    agent._una_llamada = fake_una_llamada
+    try:
+        asyncio.run(run("¿tienen brochas?"))
+    finally:
+        agent._una_llamada = real
+    assert not any(k == "handoff" for k, _ in vistos)
+
+
 def test_responder_stream_arma_content_con_imagen():
     """M12 — con `image`, el turno user va como lista [image, text] al modelo;
     sin `image`, sigue siendo el string de siempre. Foto nunca se persiste."""
@@ -891,6 +938,7 @@ if __name__ == "__main__":
     test_barrido_respeta_sesion_activa()
     test_lock_serializa()
     test_error_no_corrompe_historial()
+    test_handoff()
     test_responder_stream_arma_content_con_imagen()
     test_dos_stores_responden_de_su_propio_catalogo()
     test_eventos_se_registran()

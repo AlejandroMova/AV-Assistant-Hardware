@@ -90,6 +90,17 @@ export function ZeroResults({ items }: { items: Bucket[] }) {
   );
 }
 
+export function HandoffTopics({ items }: { items: Bucket[] }) {
+  return (
+    <BarList
+      items={items}
+      labelKey={(i: Bucket) => i.query}
+      color={ORANGE}
+      emptyText="El asistente no mandó a nadie con un vendedor en este rango."
+    />
+  );
+}
+
 // M11 — carrito.
 export function TopCartAdds({ items }: { items: ProductBucket[] }) {
   return (
