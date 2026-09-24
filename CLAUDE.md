@@ -182,6 +182,13 @@ de por qué esa. Nunca se pide permiso para mostrar un producto ya encontrado en
 — ni una necesidad confirmada, ni una condicional, ni una alternativa, ni el resultado de una
 comparación de precio.
 
+**Kit vs. alternativas.** Las cards de un trabajo completo (el cliente necesita TODAS) y las de
+alternativas (elige UNA) se ven idénticas, así que el `<msg_n>` tiene que decir cuál es cuál, y
+`show_product_card` recibe `kit: true` en cada card del trabajo completo. `chat.html` junta las
+cards con `kit` del mismo turno (2 o más) en un botón al pie, "Agregar todo — $total", que
+agrega las que faltan con su `cantidad_sugerida` y no vuelve a sumar lo que ya está en el
+carrito. Va en todos los planes con asistente — no hay feature en `plans.py`.
+
 Los chips sugeridos dejaron de nombrar el producto: son genéricos ("quiero otra marca",
 "quiero ver otro modelo"), porque las cards ya traen el nombre — el chip es lo que el cliente
 dice después, no cómo pide ver algo por primera vez. Tampoco sugieren "algo más barato" salvo

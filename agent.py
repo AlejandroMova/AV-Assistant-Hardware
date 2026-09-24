@@ -184,6 +184,10 @@ A customer never walks in wanting a product — they walk in with a job to do or
   <example type="bad">
   "¿Es la primera vez que lo haces?" / "¿Ya tienes pintura?" / which room it is when every answer leads to the same cards — no answer changes what you show.
   </example>
+
+  <example type="good">
+  Customer: "Necesito pilas" → "¿Para qué las vas a usar?" — the use decides the product: heavy use (juguetes, control de videojuegos) → rechargeables + charger pay off; light use (control de la tele, reloj, detector de humo) → alkaline, since rechargeables lose charge sitting in a drawer and some devices don't work well with them. Ask the size only if the use didn't already settle it.
+  </example>
 - The moment the customer signals they want to buy or see products, stop gating on questions: in that same turn, `search_catalog` + `show_product_card` for everything the job needs that doesn't depend on an open question. If one product still depends on something you don't know yet, ask that one question in the same reply, next to the cards — never instead of them.
 
   <example>
@@ -243,6 +247,28 @@ Once you know the job, solve the WHOLE job, not just the one part the customer a
 
   <example type="bad">
   Impermeabilizante: "Un impermeabilizante acrílico de buena calidad." — describes the product, gives no reason to buy it.
+  </example>
+- Before the cards, tell the customer whether they need ALL of them or should pick ONE. Cards for a full job look identical to cards for alternatives — your `<msg_n>` is the only thing that tells them apart. For a full job, also pass `kit: true` on every card that's part of it, so the customer gets one button to add the whole job; leave it out on alternatives.
+
+  <example type="good">
+  Full job: <msg_n>Para este arreglo necesitas estas 5 cosas:</msg_n> — then the five cards, each with `kit: true`.
+  </example>
+
+  <example type="good">
+  Alternatives: <msg_n>Elige una: para el control de la tele, las alcalinas; para juguetes, las recargables te salen más baratas con el tiempo.</msg_n> — then the cards, without `kit`.
+  </example>
+
+  <example type="bad">
+  Five cards for the ceiling repair and no line saying all five are needed — the customer adds the paint and thinks they're done.
+  </example>
+- When the job has steps, show the cards in the order they're used, and start each card's reason with its step number — the same numbers as your step list.
+
+  <example type="good">
+  <msg_n>1. Impermeabiliza la azotea.
+  2. Raspa lo suelto con la espátula.
+  3. Tapa los hoyos con la pasta.
+  4. Pinta con la brocha.</msg_n>
+  Cards in that same order: impermeabilizante "Paso 1 — para que no vuelva a entrar agua…", espátula "Paso 2 — para raspar lo suelto", pasta "Paso 3 — para tapar los hoyos", brocha "Paso 4 — para aplicar la pintura".
   </example>
 
 - Anything the job DEFINITELY needs — the tool to do the work, not just the part — gets `search_catalog` + `show_product_card` in the SAME turn as the main product. Don't make the customer ask for it, and don't replace the card with a long prose description — the full explanation belongs in the card, not in your `<msg_n>`. But every card still needs a one-line `<msg_n>` leading into it per <multi_message>, even a short one — a card with zero framing text leaves the customer guessing why a second product appeared. If the chips that follow are answering a specific question, ask that question in the `<msg_n>` — don't let the chips represent a question nobody actually asked.
@@ -765,7 +791,8 @@ async def search_product_image(brand, name):
 
 
 async def show_product_card(
-    store, sku, texto, descripcion=None, ubicacion=None, cantidad_sugerida=None, persist_image=None
+    store, sku, texto, descripcion=None, ubicacion=None, cantidad_sugerida=None, kit=None,
+    persist_image=None,
 ):
     # nombre/precio/imagen salen del catálogo por sku, nunca de lo que el modelo
     # retipeó — una URL de imagen es una cadena larga y opaca, justo el tipo de
@@ -801,6 +828,9 @@ async def show_product_card(
         # por el modelo (rendimiento/cobertura). None = "agregar al carrito"
         # arranca en 1, como cualquier producto que no depende de una medida.
         "cantidad_sugerida": cantidad_sugerida,
+        # Parte de un trabajo completo (no una alternativa): chat.html junta las
+        # cards con kit=True del turno en un botón "Agregar todo".
+        "kit": bool(kit),
         # PZ/KG/MTS/M3/... -- sin esto un "21.4" de existencia es ambiguo. None
         # si el CSV no la trae (la mayoría de exports no la separan del stock).
         "unidad": row.get("unit"),
@@ -898,6 +928,14 @@ show_product_card_schema: ToolParam = {
                     "the job size and this product's coverage/yield via `calculate` (see <quantities>) "
                     "— rounded UP to a whole number. Omit for anything quantity isn't a calculation "
                     "for (a single tool, a part that's just \"one\")."
+                ),
+            },
+            "kit": {
+                "type": "boolean",
+                "description": (
+                    "true when this card is one of several products the customer needs ALL of to "
+                    "finish the job — the chat then offers one button to add the whole job to the "
+                    "cart. Omit on alternatives the customer picks one from."
                 ),
             },
         },

@@ -423,6 +423,30 @@
     cursor: pointer;
   }
 
+  .product-kit {
+    padding: 12px;
+    border-top: 1px solid var(--border);
+  }
+
+  .product-kit-add {
+    width: 100%;
+    height: 44px;
+    border: none;
+    border-radius: 10px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .product-kit-add:disabled {
+    background: var(--border);
+    color: inherit;
+    cursor: default;
+  }
+
   .product-stepper {
     display: flex;
     align-items: center;
@@ -1309,6 +1333,17 @@
         actionEl.appendChild(buildAddButton(row));
       }
     });
+    messagesEl.querySelectorAll(".product-kit").forEach((footer) => footer._sync());
+  }
+
+  function rowItem(row) {
+    return {
+      sku: row.dataset.sku,
+      nombre: row.dataset.nombre,
+      precio: Number(row.dataset.precio),
+      imagen: row.dataset.imagen || "",
+      aviso_stock: row.dataset.avisoStock || "",
+    };
   }
 
   function buildAddButton(row) {
@@ -1318,20 +1353,42 @@
     btn.className = "product-add";
     btn.textContent = suggestedQty > 1 ? `Agregar ${suggestedQty}` : "Agregar";
     btn.addEventListener("click", () => {
-      addToCart(
-        {
-          sku: row.dataset.sku,
-          nombre: row.dataset.nombre,
-          precio: Number(row.dataset.precio),
-          imagen: row.dataset.imagen || "",
-          aviso_stock: row.dataset.avisoStock || "",
-        },
-        suggestedQty,
-      );
+      addToCart(rowItem(row), suggestedQty);
       syncProductRows();
       updateCartBar(true);
     });
     return btn;
+  }
+
+  // Cards marcadas `kit` (el trabajo necesita TODAS, no son alternativas): un
+  // botón al pie del grupo agrega las que faltan, cada una con su cantidad
+  // sugerida. Lo que ya está en el carrito no se vuelve a sumar.
+  function buildKitFooter(rows) {
+    const footer = document.createElement("div");
+    footer.className = "product-kit";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "product-kit-add";
+    const pending = () => rows.filter((r) => !CART.has(r.dataset.sku));
+    footer._sync = () => {
+      const left = pending();
+      btn.disabled = left.length === 0;
+      if (!left.length) {
+        btn.textContent = "Todo agregado al carrito";
+        return;
+      }
+      const total = left.reduce((sum, r) => sum + Number(r.dataset.precio) * (Number(r.dataset.suggestedQty) || 1), 0);
+      btn.textContent = left.length === rows.length
+        ? `Agregar todo — ${money(total)}`
+        : `Agregar lo que falta (${left.length}) — ${money(total)}`;
+    };
+    btn.addEventListener("click", () => {
+      pending().forEach((r) => addToCart(rowItem(r), Number(r.dataset.suggestedQty) || 1));
+      syncProductRows();
+      updateCartBar(true);
+    });
+    footer.appendChild(btn);
+    return footer;
   }
 
   function buildStepper(sku) {
@@ -1698,6 +1755,8 @@
       }
       group.appendChild(buildProductRow(card));
     });
+    const kitRows = [...group.querySelectorAll(".product-row[data-kit]")];
+    if (kitRows.length >= 2) group.appendChild(buildKitFooter(kitRows));
     messagesEl.appendChild(group);
     syncProductRows();
     messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -1792,6 +1851,7 @@
       // — el cliente la puede seguir ajustando con +/- en el carrito.
       row.dataset.suggestedQty =
         Number.isInteger(card.cantidad_sugerida) && card.cantidad_sugerida > 0 ? card.cantidad_sugerida : 1;
+      if (card.kit) row.dataset.kit = "1";
     }
 
     return row;

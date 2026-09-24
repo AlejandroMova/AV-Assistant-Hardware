@@ -119,6 +119,11 @@ def test_show_product_card():
     tarjeta_con_cantidad = show_product_card(pintura["sku"], "Para 100 m²", cantidad_sugerida=5)
     assert tarjeta_con_cantidad["cantidad_sugerida"] == 5
 
+    # kit: parte de un trabajo completo -> chat.html ofrece "Agregar todo".
+    # Sin marcar es False (alternativa), nunca None, para que el front no dude.
+    assert tarjeta["kit"] is False
+    assert show_product_card(pintura["sku"], "Paso 1", kit=True)["kit"] is True
+
     try:
         show_product_card("SKU-QUE-NO-EXISTE", "algo")
         assert False, "debió rechazar un sku que no está en el catálogo"
