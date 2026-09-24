@@ -917,14 +917,26 @@
 
   .ticket-check svg { width: 28px; height: 28px; }
 
-  .ticket-title { font-size: 22px; font-weight: 700; margin-top: 12px; }
+  /* showModal() enfoca el primer botón (el ✕) y iOS le pinta un anillo azul;
+     el foco inicial va al contenido (autofocus en .ticket-body) sin contorno. */
+  .ticket-body:focus { outline: none; }
+
+  .ticket-title {
+    margin: 12px 0 0;
+    font-size: 26px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
 
   .ticket-subtitle {
+    margin: 0;
     font-size: 15px;
     color: var(--muted);
     line-height: 1.45;
     max-width: 280px;
   }
+
+  .ticket-subtitle strong { color: var(--ink); }
 
   .ticket-card {
     margin-top: 24px;
@@ -1074,14 +1086,14 @@
     <div class="ticket-header">
       <button id="ticket-close-btn" type="button" aria-label="Cerrar">✕</button>
     </div>
-    <div class="ticket-body">
+    <div class="ticket-body" tabindex="-1" autofocus>
       <div class="ticket-check">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M5 12l5 5L20 7"></path>
         </svg>
       </div>
-      <p class="ticket-title">Tu orden está lista</p>
-      <p class="ticket-subtitle">Muestra este número en el mostrador para recoger tus productos.</p>
+      <p class="ticket-title">Pasa al mostrador</p>
+      <p class="ticket-subtitle">Tu orden está lista. <strong>Muestra este número en el mostrador</strong> para recoger tus productos.</p>
       <div class="ticket-card">
         <span class="ticket-label">Número de orden</span>
         <span class="ticket-number" id="ticket-number">#0</span>
