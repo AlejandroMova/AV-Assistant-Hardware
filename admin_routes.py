@@ -46,6 +46,13 @@ class StoreIn(BaseModel):
     description: str | None = Field(None, max_length=2000)
 
 
+class AssistantSettingsIn(BaseModel):
+    # Mismo porqué de topes que StoreProfileIn (catalog_routes.py): texto libre
+    # que se concatena al prompt en cada request. None/"" limpia el campo.
+    special_request: str | None = Field(None, max_length=2000)
+    welcome_subtitle: str | None = Field(None, max_length=200)
+
+
 class UserIn(BaseModel):
     email: str = Field(min_length=3)
     role: str
@@ -142,7 +149,8 @@ async def list_stores(tid: str):
     # /superadmin/{tid} sin reimplementar catalog_routes.
     return await db.query(
         "SELECT s.id, s.name, s.location, s.language, s.qr_token, s.store_map,"
-        " s.description, s.catalog_source, s.catalog_updated_at, s.created_at,"
+        " s.description, s.special_request, s.welcome_subtitle,"
+        " s.catalog_source, s.catalog_updated_at, s.created_at,"
         " (SELECT count(*) FROM catalog_items c WHERE c.store_id = s.id) AS item_count"
         " FROM stores s WHERE s.tenant_id = %s ORDER BY s.created_at",
         (tid,),
@@ -207,6 +215,21 @@ async def rotate_token(sid: str):
     row = await db.query_one(
         "UPDATE stores SET qr_token = %s WHERE id = %s RETURNING id, name, qr_token",
         (_qr_token(), sid),
+    )
+    if row is None:
+        raise HTTPException(404, "tienda no encontrada")
+    return row
+
+
+@router.put("/stores/{sid}/assistant")
+async def update_assistant_settings(sid: str, body: AssistantSettingsIn):
+    # Solo superadmin (todo este router). Tarda hasta 60s en llegar al chat: el
+    # caché de load_store_by_token no se invalida, igual que el perfil y la marca.
+    row = await db.query_one(
+        "UPDATE stores SET special_request = %s, welcome_subtitle = %s WHERE id = %s"
+        " RETURNING id, special_request, welcome_subtitle",
+        ((body.special_request or "").strip() or None,
+         (body.welcome_subtitle or "").strip() or None, sid),
     )
     if row is None:
         raise HTTPException(404, "tienda no encontrada")

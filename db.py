@@ -124,6 +124,7 @@ async def load_store_by_token(qr_token):
 # consumen dos caminos distintos: el chat entra por qr_token, quoting por store_id.
 _STORE_COLS = (
     "s.id, s.name, s.location, s.language, s.store_map, s.description, t.status, t.plan,"
+    " s.special_request, s.welcome_subtitle,"
     " t.brand_logo_url, t.brand_accent, t.brand_navbar_bg, t.brand_navbar_text"
 )
 
@@ -168,6 +169,8 @@ async def _build_store(row) -> Store:
             "navbar_text": row["brand_navbar_text"],
         },
         photos=plans.has(row["plan"], "chat_photos"),
+        special_request=row["special_request"] or "",
+        welcome_subtitle=row["welcome_subtitle"] or "",
     )
 
 

@@ -1155,7 +1155,7 @@
   // M2: BRAND ya no es constante — sale de GET /public/config?t=<token>.
   // applyBrand() no cambió de contrato: sigue recibiendo {name, logo, accent, navbarBg, navbarText}.
   // M12: `photos` se suma sin tocar el resto — default false hasta que loadBrand() resuelva.
-  let BRAND = { name: "", logo: "", accent: "#18181b", navbarBg: "#18181b", navbarText: "#ffffff", photos: false };
+  let BRAND = { name: "", logo: "", accent: "#18181b", navbarBg: "#18181b", navbarText: "#ffffff", photos: false, subtitle: "" };
 
   // Contraste del acento: si un cliente tiene un acento claro (amarillo, verde
   // lima) blanco fijo encima no se lee. Luminancia relativa (WCAG) decide si el
@@ -1589,7 +1589,8 @@
     title.textContent = `¡Hola! Soy el asistente de ${BRAND.name}`;
     const subtitle = document.createElement("div");
     subtitle.className = "welcome-subtitle";
-    subtitle.textContent = "Cuéntame qué problema tienes o qué quieres hacer, y te digo cómo resolverlo y qué necesitas.";
+    // welcome_subtitle de la tienda (lo pone el superadmin); vacío -> este default.
+    subtitle.textContent = BRAND.subtitle || "Cuéntame qué problema tienes o qué quieres hacer, y te digo cómo resolverlo y qué necesitas.";
     hero.append(logo, title, subtitle);
 
     const shortcuts = document.createElement("div");

@@ -7,7 +7,15 @@ import { apiPut } from "@/lib/api";
 // (PUT /api/stores/{id}/profile), que ya resuelve "admin dueño o superadmin"
 // con el mismo _owned_store que usa la subida de CSV.
 
-export type StoreProfile = { id: string; name: string; description: string | null; store_map: string | null };
+export type StoreProfile = {
+  id: string;
+  name: string;
+  description: string | null;
+  store_map: string | null;
+  // Solo vienen de GET /api/admin/tenants/{tid}/stores (superadmin).
+  special_request?: string | null;
+  welcome_subtitle?: string | null;
+};
 
 // paths: qué pantallas revalidar tras guardar — distinto según quién llama
 // (/admin/marca, /quotes/settings, /superadmin/[tid]/marca).
@@ -23,4 +31,17 @@ export async function updateStoreProfile(
   });
   for (const p of paths) revalidatePath(p);
   return r;
+}
+
+// Solo superadmin: PUT /api/admin/stores/{id}/assistant (admin_routes.py).
+export async function updateAssistantSettings(
+  storeId: string,
+  paths: string[],
+  formData: FormData,
+): Promise<void> {
+  await apiPut(`/api/admin/stores/${storeId}/assistant`, {
+    special_request: formData.get("special_request") || null,
+    welcome_subtitle: formData.get("welcome_subtitle") || null,
+  });
+  for (const p of paths) revalidatePath(p);
 }

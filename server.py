@@ -124,6 +124,7 @@ async def public_config(t: str):
         "navbarBg": b["navbar_bg"],
         "navbarText": b["navbar_text"],
         "photos": store.photos,  # M12: el plan trae `chat_photos` -> chat.html muestra el botón
+        "subtitle": store.welcome_subtitle,  # "" -> chat.html usa su subtítulo por default
     }
 
 

@@ -58,6 +58,10 @@ class Store:
     description: str = ""
     # Plan trae `chat_photos` (M12). Default False: tests/notebook siguen sin fotos.
     photos: bool = False
+    # Solo superadmin (PUT /api/admin/stores/{sid}/assistant). special_request va
+    # al prompt (build_special_request); welcome_subtitle solo a /public/config.
+    special_request: str = ""
+    welcome_subtitle: str = ""
 
 
 def build_system_store(store: Store) -> str:
@@ -73,6 +77,20 @@ Language: {store.language}
 {negocio}
 {store.store_map}
 </store_profile>
+"""
+
+
+def build_special_request(store: Store) -> str:
+    """Instrucciones propias de esta tienda, al FINAL del system prompt y en su
+    propio bloque de caché. "" si la tienda no tiene -- _stream_kwargs no manda
+    el bloque (un bloque vacío paga tokens e invita a rellenar el hueco)."""
+    texto = store.special_request.strip()
+    if not texto:
+        return ""
+    return f"""<special_client_request>
+Instructions from this store's owner. When they conflict with the general instructions above, follow these — except <grounding> and <scope_and_safety>, which always apply.
+{texto}
+</special_client_request>
 """
 
 
@@ -1013,6 +1031,8 @@ def _stream_kwargs(messages, store, modelo=None):
         system=[
             {"type": "text", "text": SYSTEM_GENERIC, "cache_control": {"type": "ephemeral"}},
             {"type": "text", "text": build_system_store(store), "cache_control": {"type": "ephemeral"}},
+            *([{"type": "text", "text": especial, "cache_control": {"type": "ephemeral"}}]
+              if (especial := build_special_request(store)) else []),
         ],
         tools=tools_for(modelo),
         messages=messages,

@@ -693,6 +693,24 @@ def test_store_description():
     assert "<business>" in NB["SYSTEM_STORE"], "main.ipynb no espejó el bloque <business>"
 
 
+def test_special_request():
+    """special_request (solo superadmin): va al FINAL del system prompt, en su
+    propio bloque con cache_control; sin texto, no hay bloque. Espejo en el notebook."""
+    st = _fake_store()
+    assert agent.build_special_request(st) == ""
+    assert len(agent._stream_kwargs([], st)["system"]) == 2
+
+    st.special_request = "  Todo se pide en el mostrador.  "
+    bloque = agent.build_special_request(st)
+    assert bloque.startswith("<special_client_request>") and "Todo se pide en el mostrador." in bloque
+    system = agent._stream_kwargs([], st)["system"]
+    assert len(system) == 3 and system[-1]["text"] == bloque
+    assert system[-1]["cache_control"] == {"type": "ephemeral"}
+
+    assert "store_special_request" in NB, "main.ipynb no espejó store_special_request"
+    assert "SYSTEM_SPECIAL_REQUEST" in NB, "main.ipynb no espejó el bloque <special_client_request>"
+
+
 def test_split_reply():
     """Venta por problema — split_reply() separa las burbujas <msg_n> y los
     chips <suggested_n> del texto del modelo, y no se cuelga con un tag roto a
@@ -946,6 +964,7 @@ if __name__ == "__main__":
     test_brand_url_templates_rellena_manual_url()
     test_search_product_image_sin_key()
     test_store_description()
+    test_special_request()
     test_split_reply()
     test_texto_de_todas_las_vueltas()
     test_chips_fijos_con_cards()
