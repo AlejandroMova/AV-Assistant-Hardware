@@ -423,6 +423,15 @@
     cursor: pointer;
   }
 
+  .steps-list {
+    margin: 0;
+    padding-left: 22px;
+  }
+
+  .steps-list li {
+    margin-bottom: 2px;
+  }
+
   .product-kit {
     padding: 12px;
     border-top: 1px solid var(--border);
@@ -1743,6 +1752,34 @@
 
   // Todas las cards de un mismo turno van en un solo contenedor (lista vertical
   // agrupada), con las filas separadas por un divisor — no una card por caja.
+  // mostrar_pasos: la lista numerada de un trabajo completo, en su propia
+  // burbuja de asistente, antes de las cards que la referencian por número
+  // ("Paso N —", ver buildProductRow). Mismo trato de "Asistente" arriba que
+  // addMessage, para que no se repita si ya hay una burbuja del bot encima.
+  function renderSteps(pasos) {
+    if (!pasos || !pasos.length) return;
+    const last = messagesEl.lastElementChild;
+    const lastIsAssistant = last && last.classList.contains("msg") && last.classList.contains("assistant");
+    if (!lastIsAssistant) {
+      const label = document.createElement("span");
+      label.className = "assistant-label";
+      label.textContent = "Asistente";
+      messagesEl.appendChild(label);
+    }
+    const el = document.createElement("div");
+    el.className = "msg assistant";
+    const list = document.createElement("ol");
+    list.className = "steps-list";
+    pasos.forEach((paso) => {
+      const li = document.createElement("li");
+      li.textContent = paso; // texto del modelo -> nunca innerHTML
+      list.appendChild(li);
+    });
+    el.appendChild(list);
+    messagesEl.appendChild(el);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
   function renderProductCards(cards) {
     if (!cards || !cards.length) return;
     const group = document.createElement("div");
@@ -1756,7 +1793,19 @@
       group.appendChild(buildProductRow(card));
     });
     const kitRows = [...group.querySelectorAll(".product-row[data-kit]")];
-    if (kitRows.length >= 2) group.appendChild(buildKitFooter(kitRows));
+    // Un paso puede tener varias opciones (dos pinturas para el mismo paso, la
+    // recomendada primero — <completing_the_job>): "Agregar todo" solo suma la
+    // PRIMERA card de cada paso, las demás son alternativas dentro de ese paso.
+    const pasosVistos = new Set();
+    const kitRowsUnicos = kitRows.filter((r) => {
+      const p = r.dataset.paso;
+      if (p == null || !pasosVistos.has(p)) {
+        if (p != null) pasosVistos.add(p);
+        return true;
+      }
+      return false;
+    });
+    if (kitRowsUnicos.length >= 2) group.appendChild(buildKitFooter(kitRowsUnicos));
     messagesEl.appendChild(group);
     syncProductRows();
     messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -1802,7 +1851,7 @@
     if (card.texto) {
       const text = document.createElement("p");
       text.className = "product-text";
-      text.textContent = card.texto;
+      text.textContent = card.paso != null ? `Paso ${card.paso} — ${card.texto}` : card.texto;
       info.appendChild(text);
     }
 
@@ -1852,6 +1901,7 @@
       row.dataset.suggestedQty =
         Number.isInteger(card.cantidad_sugerida) && card.cantidad_sugerida > 0 ? card.cantidad_sugerida : 1;
       if (card.kit) row.dataset.kit = "1";
+      if (card.paso != null) row.dataset.paso = String(card.paso);
     }
 
     return row;
@@ -1940,6 +1990,7 @@
             loadingEl._label.remove();
             loadingEl.remove();
             (data.messages || []).forEach((texto) => addMessage("assistant", texto));
+            renderSteps(data.pasos);
             renderProductCards(data.cards);
             renderSuggestions(data.suggestions);
           }

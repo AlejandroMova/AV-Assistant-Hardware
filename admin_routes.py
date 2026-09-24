@@ -213,6 +213,24 @@ async def rotate_token(sid: str):
     return row
 
 
+@router.get("/stores/{sid}/fichas")
+async def list_fichas(sid: str, q: str | None = None):
+    # Fichas de producto (ver <product_facts> en agent.py): lo que el asistente
+    # investigó en internet por sku+clave. Solo lectura de superadmin -- ver
+    # CLAUDE.md, "Fichas de producto" (decisión: nadie más las ve).
+    return await db.list_product_facts(sid, q)
+
+
+@router.delete("/stores/{sid}/fichas/{sku}/{clave}")
+async def delete_ficha(sid: str, sku: str, clave: str):
+    # El superadmin borra un dato mal investigado -- el asistente lo vuelve a
+    # buscar la próxima vez que lo necesite (misma búsqueda perezosa).
+    borrados = await db.delete_product_fact(sid, sku, clave)
+    if not borrados:
+        raise HTTPException(404, "ficha no encontrada")
+    return {"ok": True}
+
+
 @router.post("/users", status_code=201)
 async def create_user(body: UserIn):
     if body.role not in ROLES:

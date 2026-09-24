@@ -3,6 +3,7 @@ import { ArrowLeft, Package } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { CatalogoView, type CatalogStore } from "@/app/admin/catalogo/view";
+import { FichasView } from "./fichas-view";
 
 export const dynamic = "force-dynamic";
 
@@ -55,7 +56,10 @@ export default async function TenantCatalogo({ params }: { params: { tid: string
         </Alert>
       )}
       {!error && (
-        <CatalogoView stores={stores.map((s) => ({ ...s, tenant: tenant?.name ?? "" }))} />
+        <>
+          <CatalogoView stores={stores.map((s) => ({ ...s, tenant: tenant?.name ?? "" }))} />
+          <FichasView stores={stores} />
+        </>
       )}
     </div>
   );

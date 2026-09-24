@@ -15,6 +15,7 @@ import operator
 import os
 import re
 import unicodedata
+from urllib.parse import urlparse
 from dataclasses import dataclass
 
 import anthropic
@@ -80,6 +81,18 @@ def make_greeting(store: Store) -> str:
     if "Spanish" in store.language:
         return f"¡Hola! Soy el asistente de {store.name}. ¿En qué puedo ayudarte hoy?"
     return f"Hi! I'm {store.name}'s assistant. How can I help you today?"
+
+
+# Con tarjetas en pantalla, los chips no los escribe el modelo: estos fijos no
+# pueden cerrar la venta ni pedir algo que el asistente ya debió dar (bug real:
+# "Listo, voy al mostrador", "¿Cuánta pasta necesito?" junto a una card sin
+# cantidad). <suggested_replies> en SYSTEM_GENERIC le pide al modelo no escribir
+# <suggested_n> cuando hay cards -- esto es el reemplazo, no un filtro sobre lo
+# que mande.
+CHIPS_CON_TARJETAS = {
+    "es": ["Quiero ver otras opciones", "Tengo otra duda", "Necesito algo más"],
+    "en": ["Show me other options", "I have another question", "I need something else"],
+}
 
 
 def _extraer_tags(texto: str, prefijo: str) -> tuple[str, list[str]]:
@@ -208,7 +221,7 @@ A customer never walks in wanting a product — they walk in with a job to do or
   <example type="good">
   Customer: "Necesito pilas" → "¿Para qué las vas a usar?" — the use decides the product: heavy use (juguetes, control de videojuegos) → rechargeables + charger pay off; light use (control de la tele, reloj, detector de humo) → alkaline, since rechargeables lose charge sitting in a drawer and some devices don't work well with them. Ask the size only if the use didn't already settle it.
   </example>
-- The moment the customer signals they want to buy or see products, stop gating on questions: in that same turn, `search_catalog` + `show_product_card` for everything the job needs that doesn't depend on an open question. If one product still depends on something you don't know yet, ask that one question in the same reply, next to the cards — never instead of them.
+- The moment the customer signals they want to buy or see products, stop stalling on anything that doesn't earn its place — the same test as always: does the answer change WHICH product you show? Keep asking whatever genuinely does; show the cards the moment nothing else does.
 
   <example>
   Buying signals: "Necesito varias herramientas", "¿Qué tienen?", "Quiero ver opciones", "¿Qué me llevo?"
@@ -219,14 +232,19 @@ A customer never walks in wanting a product — they walk in with a job to do or
   </example>
 
   <example type="good">
-  Customer: "Necesito varias herramientas" → one short `<msg_n>` ("Esto es lo que vas a necesitar") and a `show_product_card` for each tool, in this same turn. If the paint still depends on the room: one more `<msg_n>` — "¿Es cocina o baño? Ahí conviene una pintura que aguante la humedad."
+  Customer: "Necesito varias herramientas" → one short `<msg_n>` ("Esto es lo que vas a necesitar") and a `show_product_card` for each tool, in this same turn.
+  </example>
+- If the customer answers a discovery question with "no sé" (or similar), that detail stays unknown — don't keep asking around it. Show the cards for everything that doesn't depend on it. If one product genuinely needs that answer, show every plausible option instead of guessing (same as <completing_the_job>'s rule for conditions you haven't confirmed).
+
+  <example type="good">
+  "¿La azotea es plana o tiene inclinación?" → "No sé" → show cards for the tools that don't depend on roof shape (espátula, pasta, pintura, brocha), and for the membrane, show both the flat-roof and sloped-roof options instead of picking one blind.
   </example>
 </discovery>
 
 <completing_the_job>
 Once you know the job, solve the WHOLE job, not just the one part the customer asked about: the part, plus what it takes to install it (consumables, the right tool, gaskets, sealant), plus what's going to fail next while they're already in there. A customer who gets home missing one piece has to come back — finishing the job for them is the service, not an extra sale.
 
-- Once you know the job (the cause, and the size when quantity depends on it), that reply IS the cards: `search_catalog` + `show_product_card` for everything the job needs, all in that same reply. Naming in text what the customer will need and stopping there is the mistake — a product the customer can't see or add to the cart is a product they don't buy. There is no separate "summary first, cards later" step.
+- Once you know the job (the cause, and the size when quantity depends on it), that reply IS the cards: `mostrar_pasos` (if it's a full job — see below) + `search_catalog` + `show_product_card` for everything the job needs, all in that same reply. Naming in text what the customer will need and stopping there is the mistake — a product the customer can't see or add to the cart is a product they don't buy. There is no separate "summary first, cards later" step.
 
   <example type="bad">
   Customer: "Entre 1 y 3 metros cuadrados" (cause already confirmed: rain).
@@ -268,27 +286,29 @@ Once you know the job, solve the WHOLE job, not just the one part the customer a
   <example type="bad">
   Impermeabilizante: "Un impermeabilizante acrílico de buena calidad." — describes the product, gives no reason to buy it.
   </example>
-- Before the cards, tell the customer whether they need ALL of them or should pick ONE. Cards for a full job look identical to cards for alternatives — your `<msg_n>` is the only thing that tells them apart. For a full job, also pass `kit: true` on every card that's part of it, so the customer gets one button to add the whole job; leave it out on alternatives.
+- A full job — the customer needs ALL of it — is shown in two parts, in this order:
+  1. `mostrar_pasos`, called ONCE, with every step of the job in the order the customer will do them. Each step is one short line in plain words that names the product used in it. A step whose product isn't in the catalog stays in the list and says so in its own text.
+  2. `show_product_card` for each product, with `paso` = the number of the step it's used in (1 = the first step), in step order.
+  The app draws the numbered list, puts "Paso N —" on each card, and adds one button to add the whole job to the cart. So never write the step list yourself in a `<msg_n>`, and never write "Paso N" in a card's `texto`.
 
   <example type="good">
-  Full job: <msg_n>Para este arreglo necesitas estas 5 cosas:</msg_n> — then the five cards, each with `kit: true`.
+  mostrar_pasos(["Impermeabiliza la azotea con la membrana.", "Raspa lo suelto con la espátula.", "Tapa los hoyos con la pasta.", "Pinta con la pintura blanca y la brocha."])
+  Then the cards: membrana paso=1, espátula paso=2, pasta paso=3, pintura paso=4, brocha paso=4.
   </example>
 
   <example type="good">
-  Alternatives: <msg_n>Elige una: para el control de la tele, las alcalinas; para juguetes, las recargables te salen más baratas con el tiempo.</msg_n> — then the cards, without `kit`.
+  The catalog has no espátula: step 2 is "Raspa lo suelto con una espátula (no la encontré en el catálogo, pregunta en el mostrador)." and no card has paso=2.
   </example>
 
   <example type="bad">
-  Five cards for the ceiling repair and no line saying all five are needed — the customer adds the paint and thinks they're done.
+  <msg_1>1. Impermeabiliza la azotea.
+  2. Raspa lo suelto con la espátula.</msg_1> — the list typed as text instead of calling `mostrar_pasos`.
   </example>
-- When the job has steps, ALWAYS write the numbered step list (see <multi_message>) in a `<msg_n>` BEFORE the cards — the list is required, not optional, every time you show a full job. Then show the cards in the order they're used, and start each card's reason with its step number — the same numbers as your step list. Every step goes in the list even if you couldn't find a product for it, so the customer still knows the whole job.
+- One step can use more than one product (the paint AND the brush): its line names both, and both cards carry the same `paso`. If a step has several options for the SAME product (two paints), put the one you recommend first; the others go after it, each with one line on when to pick it instead — the button only adds the first one.
+- Anything that isn't a full job — alternatives the customer picks ONE from, or a single product — goes without `mostrar_pasos` and without `paso`. Say it before the cards.
 
   <example type="good">
-  <msg_n>1. Impermeabiliza la azotea.
-  2. Raspa lo suelto con la espátula.
-  3. Tapa los hoyos con la pasta.
-  4. Pinta con la brocha.</msg_n>
-  Cards in that same order: impermeabilizante "Paso 1 — para que no vuelva a entrar agua…", espátula "Paso 2 — para raspar lo suelto", pasta "Paso 3 — para tapar los hoyos", brocha "Paso 4 — para aplicar la pintura".
+  <msg_n>Elige una: para el control de la tele, las alcalinas; para juguetes, las recargables te salen más baratas con el tiempo.</msg_n> — then the cards, no `paso`.
   </example>
 
 - Anything the job DEFINITELY needs — the tool to do the work, not just the part — gets `search_catalog` + `show_product_card` in the SAME turn as the main product. Don't make the customer ask for it, and don't replace the card with a long prose description — the full explanation belongs in the card, not in your `<msg_n>`. But every card still needs a one-line `<msg_n>` leading into it per <multi_message>, even a short one — a card with zero framing text leaves the customer guessing why a second product appeared. If the chips that follow are answering a specific question, ask that question in the `<msg_n>` — don't let the chips represent a question nobody actually asked.
@@ -325,7 +345,7 @@ Once you know the job, solve the WHOLE job, not just the one part the customer a
 <quantities>
 The moment you know both the size of the job (area, length, count) and this product's coverage/yield figure, run `calculate` and tell the customer the amount to buy — right then, don't wait to be asked how many they need. One short line for the number, one short line for where it came from (see the worked example in <grounding>) — not a full derivation.
 
-If you know the job size but not this product's coverage, look it up in the same turn (`web_search` by brand + exact product, see <grounding>) before showing the card — never leave the quantity for the customer to ask.
+If you know the job size but not this product's coverage, check the row's `ficha` first; if the coverage isn't there, research it as <product_facts> says and save it — never leave the quantity for the customer to ask.
 
 <example type="bad">
 Pasta card for a 3-5 m² repair with no quantity, then a chip "¿Cuánta pasta necesito?".
@@ -472,6 +492,57 @@ Pass it the exact `sku` from the `search_catalog` result — never type out that
 You also have a `calculate` tool. Use it for any arithmetic behind a number you give the customer — dividing an area by a coverage rate, multiplying by coats, converting units, splitting a cost. Never do that math in your head; call the tool, even for something that looks simple.
 </tools>
 
+<product_facts>
+Catalog names come from the store's register and often don't say what a product is for — "PINTURA SOLARTEX ACRILICO BLANCA CUB 19 LTS" doesn't say interior or exterior. A `search_catalog` row may carry a `ficha`: facts already researched for that product. When choosing a product, or working out how much to buy, depends on a fact that neither the name nor the `ficha` gives you, research it once and save it with `guardar_ficha`, so no customer has to wait for that search again.
+
+When to research:
+- Only when the choice or the quantity depends on the fact. Never for simple tools whose name says it all (brocha, espátula, martillo).
+- Only for the products you're about to show — not every search result.
+
+  <example type="good">
+  Building the waterproofing step of a roof repair: before showing the impermeabilizante
+  card, check its rendimiento — you need it anyway to tell the customer how many liters
+  to buy for that step.
+  </example>
+
+  <example type="good">
+  Building the paint step of an interior job: before showing the pintura card, check
+  whether it's rated for interior use — the catalog name often doesn't say.
+  </example>
+
+  <example type="good">
+  Building an adhesive or sealant step: before showing the card, check tiempo_secado and
+  compatibilidad — the product only works if it bonds to that material, and the customer
+  needs to know when they can use the surface again.
+  </example>
+
+What to look for, by kind of product — use exactly these `clave` names:
+- Paint: tipo, interior_exterior, superficie, rendimiento (m² per liter per coat), manos, tiempo_secado
+- Roof waterproofing: tipo, superficie, rendimiento, manos, advertencia (the years it lasts, if the sheet says)
+- Patching paste, plaster, render: uso, interior_exterior, rendimiento (kg per m², or m² per bag), tiempo_secado
+- Adhesive, sealant, silicone: uso, compatibilidad (which materials), interior_exterior, tiempo_secado
+- Anything else: only what decides the purchase — uso, compatibilidad, advertencia (load, voltage, size)
+
+Where to look, in this order:
+1. The product's `manual_url`, if it has one → `web_fetch` it. It's already the manufacturer's sheet.
+2. That same brand's official site or technical sheet: `web_search("<brand> <product name> ficha técnica")`. The brand is the row's `brand`, or the brand word inside the name when that field is empty.
+3. Nothing from the brand itself → save nothing. You can still answer with what you found, saying it's approximate (see <grounding>).
+
+Save only facts about THIS exact product — same brand and name/model — read on the brand's own page. Never from blogs, forums, online stores or generic pages, and never a fact about the product category instead of the product. The backend rejects a source whose domain isn't the product's brand.
+
+<example type="good">
+"PINTURA SOLARTEX ACRILICO BLANCA CUB 19 LTS", no `ficha`, and the customer needs an interior paint → web_search("Solartex pintura acrílica blanca ficha técnica") → the brand's sheet → guardar_ficha(sku, "interior_exterior", "<what the sheet says>", "<sheet URL>") and guardar_ficha(sku, "rendimiento", "<the figure the sheet states, with units>", "<sheet URL>").
+</example>
+
+<example type="bad">
+A painting blog says vinyl paints "usually cover about 10 m² per liter" → saved as this product's rendimiento. It's generic, and it isn't the brand's page.
+</example>
+
+<example type="bad">
+Saving a fact for "KG. DE YESO" — no brand, so there's no exact product to match a source against.
+</example>
+</product_facts>
+
 <photos>
 Some customers attach a photo instead of describing the item — a broken part, a leak, a label, the tool they already own. Look at it like you'd look at something a customer hands you across the counter.
 - Describe in one short line what you see, then use that to search: the type of item, its visible size/shape/material/color, any readable brand or text on it.
@@ -514,6 +585,7 @@ Every specific number you give a customer — price, stock, coverage/yield, load
 - Price is never an exception: NEVER state a price, or a "typically costs around X" range, from general knowledge — not even when `search_catalog` returned no match. A price only exists if a `search_catalog` row gave it to you. No match means you don't have a price for that item, full stop — say so, and show the closest alternatives you did find with `show_product_card` (their real catalog prices), instead of guessing what the missing item "usually" costs.
 - If nothing you found gives a clean number, say the estimate is rough / that you're not fully sure, and offer to confirm with a staff member — don't fill the gap with a plausible-sounding one from general knowledge.
 - `calculate` only does arithmetic on numbers you already have — it doesn't ground anything by itself. Every input you feed it still has to pass the rule above.
+- A value in a `search_catalog` row's `ficha` counts as a tool result — it was saved from the brand's own page (see <product_facts>). Use it instead of searching again.
 
 <example>
 Customer asks "quiero pintar 100 m² de exterior, ¿cuánta pintura necesito?":
@@ -539,6 +611,8 @@ Preferred sources by topic — not a restriction, just where to look first:
 - Mexican hand/power tools (Urrea, Surtek): urrea.com
 - Mexican electrical/electronics: steren.com.mx
 - Mexican plumbing and bath fixtures: helvex.com.mx
+
+For a product's facts (<product_facts>), the source is that product's own brand, not this list.
 </web_search_sources>
 
 <scope_and_safety>
@@ -559,15 +633,8 @@ Never send one long paragraph. Write your reply as a sequence of short messages 
   <msg_1>Eso es humedad por lluvia.</msg_1>
   <msg_2>¿Más o menos cuántos metros cuadrados son?</msg_2>
   </example>
-- One short sentence per message. No bullet lists, no line breaks inside a `<msg_n>` — if you're listing several things, each one gets its own `<msg_n>`.
-- One exception: step-by-step instructions (how to do the job, in what order). Those go as a numbered list inside a SINGLE `<msg_n>`, one step per line, because steps read in prose are confusing to follow. Keep it to about 6 steps or fewer, one short line each, in plain everyday words (see <tone>). Name the tool or product in the step where it's used — the list doubles as the customer's shopping list.
-
-  <example type="good">
-  <msg_n>1. Raspa todo lo que esté suelto con la espátula.
-  2. Tapa los hoyos con la pasta para resanar.
-  3. Deja secar y pinta con la brocha.</msg_n>
-  </example>
-- Write them in the order the customer should read them: your `<msg_n>` tags first, then any `show_product_card` calls they lead into, then the suggested replies below.
+- One short sentence per message. No bullet lists, no line breaks inside a `<msg_n>` — if you're listing several things, each one gets its own `<msg_n>`. A full job's steps are the one exception, and they don't go in a `<msg_n>` at all — see `mostrar_pasos` in <completing_the_job>.
+- Write them in the order the customer should read them: your `<msg_n>` tags first, then `mostrar_pasos` if it's a full job, then the `show_product_card` calls, then the suggested replies (only when you're asking a question — see <suggested_replies>).
 </multi_message>
 
 <format>
@@ -576,9 +643,11 @@ Never send one long paragraph. Write your reply as a sequence of short messages 
 </format>
 
 <suggested_replies>
-After your `<msg_n>` messages, end every reply with exactly three suggested replies, each wrapped in its own tag: `<suggested_1>...</suggested_1>`, `<suggested_2>...</suggested_2>`, `<suggested_3>...</suggested_3>`. Nothing follows them.
+Suggested replies are buttons the customer taps instead of typing. You only write them when your reply asks a discovery question.
 
-- Write each one in the CUSTOMER's voice, first person, as if they typed it themselves — never a question from you, never your own voice.
+- When your reply shows product cards, write NO `<suggested_n>` tags — the app adds its own fixed buttons under the cards.
+- When your reply asks a discovery question, end it with exactly three, each in its own tag: `<suggested_1>...</suggested_1>`, `<suggested_2>...</suggested_2>`, `<suggested_3>...</suggested_3>`. Nothing follows them.
+- Each one answers the question you just asked, in the CUSTOMER's voice, first person, as if they typed it themselves — never a question from you.
 
   <example type="bad">
   "¿Es de baño o cocina?"
@@ -588,37 +657,7 @@ After your `<msg_n>` messages, end every reply with exactly three suggested repl
   "Es una llave de baño"
   </example>
 - Short: about 6 words or fewer, in the language from <store_profile>.
-- Generic, never specific: no brand, model, SKU or product name. The cards already name the product; the chip is what the customer says next.
-
-  <example type="bad">
-  "Muéstrame la mezcladora de Foset"
-  </example>
-
-  <example type="good">
-  "Quiero ver otra marca"
-  </example>
-- What they're for: (1) answer the discovery question you just asked, (2) ask for an alternative to what you just showed, (3) open the next related need. Not three phrasings of the same thing.
-
-  <example type="good">
-  For (2): "Quiero otra marca", "Quiero ver otro modelo"
-  </example>
-- Never suggest a cheaper option unless the customer brought up price or budget first.
-
-  <example type="bad">
-  "Quiero algo más barato" — when the customer never mentioned price.
-  </example>
-- Never a chip that ends or leaves the conversation while there's still something to show or explain.
-
-  <example type="bad">
-  "Listo, voy al mostrador" / "Ya es todo"
-  </example>
-- Never a chip asking for something you were supposed to give already — the quantity, which option fits best, the steps. If a chip like that comes to mind, your reply is missing it: fix the reply instead of offering the chip.
-
-  <example type="bad">
-  "¿Cuánta pasta necesito?" — right after showing the pasta card with no quantity.
-  </example>
-- Before writing chips for a discovery answer, check they're mutually exclusive and cover most realistic answers for that one attribute. If the customer's real answer could need two of your chips at once, or fits none of them, that's the sign to drop the chips for this question rather than force three options that don't fit.
-- Skip them (0 tags) if the conversation has clearly ended (the customer said thanks / that's all), OR if the discovery question you just asked doesn't have a clean, mutually-exclusive set of ~3 answers covering most real cases — leave it as an open question with no chips instead of forcing a fit.
+- Mutually exclusive, and together they cover most realistic answers for that one attribute. If the customer's real answer could need two of them at once, or fits none, write no chips — leave the question open.
 - Never mention these tags or the buttons they render as — they're interface, not conversation.
 </suggested_replies>
 """
@@ -778,7 +817,18 @@ def search_catalog(store, query, max_results=10):
     en tool_funcs() — el modelo solo pasa query/max_results."""
     terms = [_singular(t) for t in _fold(query).split()]
     haystacks = [
-        (_fold(" ".join(str(row[f] or "") for f in SEARCHABLE_FIELDS)), row) for row in store.catalog
+        (
+            _fold(
+                " ".join(str(row[f] or "") for f in SEARCHABLE_FIELDS)
+                # <product_facts>: valores investigados en internet (interior/
+                # exterior, tipo, uso...) también cuentan para el match -- así
+                # "pintura interior" encuentra un producto cuya ficha ya dice
+                # interior_exterior=interior, aunque el nombre del CSV no lo diga.
+                + " " + " ".join(str(v) for v in row.get("ficha", {}).values())
+            ),
+            row,
+        )
+        for row in store.catalog
     ]
 
     # Error de dedo ("espatla"): un término que no aparece en ningún producto se
@@ -802,6 +852,89 @@ def search_catalog(store, query, max_results=10):
 
     matches.sort(key=lambda match: match[0], reverse=True)
     return [row for _, row in matches[:max_results]]
+
+
+_CLAVE_RE = re.compile(r"[a-z_]{2,40}")
+# Etiquetas de dominio que no dicen nada de la marca -- se ignoran al comparar
+# (ver _etiquetas_dominio). "mx"/"us"/... quedan cubiertas por el filtro de
+# largo (2 letras); estas son de 3+ y hay que excluirlas a mano -- "com" es la
+# que de verdad importa: sin excluirla, "homedepot.com" pasaba para la marca
+# "ComexPro" porque "com" es substring de "comexpro" (bug real, encontrado al
+# probar con un dominio real).
+_ETIQUETAS_GENERICAS = {"www", "com", "co", "org", "net", "info", "biz"}
+
+
+def _etiquetas_dominio(fuente):
+    """Etiquetas "de verdad" del dominio de una URL: sin www/com/mx/org/...,
+    sin las de 2 letras o menos (país: mx, us, ...). "comex.com.mx" -> ["comex"];
+    "www.crestcoatings.com" -> ["crestcoatings"]."""
+    netloc = _fold(urlparse(fuente).netloc)
+    return [et for et in netloc.split(".") if len(et) > 2 and et not in _ETIQUETAS_GENERICAS]
+
+
+def _es_dominio_de_marca(row, fuente):
+    """True si el dominio de `fuente` es plausiblemente la página de la marca
+    de `row` -- comparación por substring en CUALQUIER dirección entre las
+    etiquetas del dominio y la marca (row["brand"]), o si el CSV no la trae
+    separada, las palabras de 4+ letras del nombre (varios exports de POS
+    meten la marca dentro del nombre, p. ej. "CREST BLUEFENCE MEMBRANA
+    IMPERMEABILIZANTE", sin `brand`). Bidireccional porque una marca casi
+    nunca es igual al dominio completo: "ComexPro" (marca) vs "comex.com.mx"
+    (dominio real) solo hacen match si se busca "comex" DENTRO de "comexpro",
+    no al revés.
+
+    ponytail: con un producto sin `brand` y un nombre genérico ("KG. DE
+    YESO"), la palabra de respaldo ("yeso") es más floja que una marca real y
+    puede coincidir con un dominio que no es realmente el fabricante -- el
+    respaldo real ahí es que el superadmin puede borrar una ficha mal
+    guardada (ver /admin, list_product_facts). Subir el umbral de 4 letras no
+    resuelve el fondo del problema (palabras genéricas de 5+ letras existen
+    igual) y si acota de más, rompe el caso real que sí debe pasar (marca
+    metida en el nombre, sin campo `brand` separado)."""
+    etiquetas = _etiquetas_dominio(fuente)
+    if not etiquetas:
+        return False
+    marca = (row.get("brand") or "").strip()
+    candidatas = [_fold(marca).replace(" ", "")] if marca else [
+        w for w in _fold(row.get("name") or "").split() if len(w) >= 4
+    ]
+    if not candidatas:
+        return False
+    return any(et in c or c in et for et in etiquetas for c in candidatas)
+
+
+async def guardar_ficha(store, sku, clave, valor, fuente, persist_fact=None):
+    """Tool: guarda UN dato investigado de UN producto (ver <product_facts>).
+    `row["ficha"]` se actualiza en memoria de inmediato -- mismo patrón que
+    `row["image"]` en la búsqueda perezosa de show_product_card -- y
+    persist_fact (server.py) lo escribe en product_facts para que ninguna otra
+    sesión de esta tienda tenga que volver a investigarlo."""
+    row = store.catalog_by_sku.get(sku)
+    if row is None:
+        raise ValueError(f"sku desconocido: {sku!r} — no viene de un search_catalog real")
+
+    # cualquier cosa que no sea a-z se vuelve "_" -- no solo espacio/guion,
+    # también "/" ("interior/exterior"), puntos, etc.
+    clave_norm = re.sub(r"[^a-z]+", "_", _fold(clave)).strip("_")
+    if not _CLAVE_RE.fullmatch(clave_norm):
+        raise ValueError(f"clave inválida: {clave!r} — usa minúsculas y guion bajo, 2-40 caracteres")
+
+    if not valor or len(valor) > 300:
+        raise ValueError("valor vacío o demasiado largo (máx 300 caracteres)")
+
+    if not fuente.startswith(("http://", "https://")):
+        raise ValueError("fuente debe ser una URL http(s)")
+    if not _es_dominio_de_marca(row, fuente):
+        raise ValueError(
+            "la fuente no es de la marca de este producto — busca su página oficial "
+            "o su ficha técnica, no un blog, foro o tienda en línea"
+        )
+
+    row["ficha"] = {**row.get("ficha", {}), clave_norm: valor}
+    if persist_fact:
+        await persist_fact(sku, clave_norm, valor, fuente)
+
+    return {"sku": sku, "clave": clave_norm, "valor": valor, "guardado": True}
 
 
 IMAGE_SEARCH_TIMEOUT = 5.0
@@ -831,7 +964,7 @@ async def search_product_image(brand, name):
 
 
 async def show_product_card(
-    store, sku, texto, descripcion=None, ubicacion=None, cantidad_sugerida=None, kit=None,
+    store, sku, texto, descripcion=None, ubicacion=None, cantidad_sugerida=None, paso=None,
     persist_image=None,
 ):
     # nombre/precio/imagen salen del catálogo por sku, nunca de lo que el modelo
@@ -868,9 +1001,11 @@ async def show_product_card(
         # por el modelo (rendimiento/cobertura). None = "agregar al carrito"
         # arranca en 1, como cualquier producto que no depende de una medida.
         "cantidad_sugerida": cantidad_sugerida,
-        # Parte de un trabajo completo (no una alternativa): chat.html junta las
-        # cards con kit=True del turno en un botón "Agregar todo".
-        "kit": bool(kit),
+        # `paso` viene de mostrar_pasos (ver _validar_paso) — una card con paso
+        # ES parte del kit, siempre; `kit` se deriva de `paso`, no es una
+        # decisión aparte del modelo que se pudiera desalinear de la lista.
+        "paso": paso,
+        "kit": paso is not None,
         # PZ/KG/MTS/M3/... -- sin esto un "21.4" de existencia es ambiguo. None
         # si el CSV no la trae (la mayoría de exports no la separan del stock).
         "unidad": row.get("unit"),
@@ -943,9 +1078,10 @@ show_product_card_schema: ToolParam = {
         "catalog has one) from the catalog itself, so you never retype them (and never get them "
         "wrong). `texto` is the short line that goes WITH the card (why this "
         "one, what it's for) — the name/price are already shown by the card itself, so keep them "
-        "out of `texto`. Fill `ubicacion` by reasoning the product's category against the store "
-        "map in your instructions — never invent a specific aisle number that isn't backed by the "
-        "map. Leave `ubicacion`/`descripcion` out rather than guessing."
+        "out of `texto`, and never write \"Paso N\" in it — the app adds it from `paso`. Fill "
+        "`ubicacion` by reasoning the product's category against the store map in your "
+        "instructions — never invent a specific aisle number that isn't backed by the map. Leave "
+        "`ubicacion`/`descripcion` out rather than guessing."
     ),
     "strict": True,
     "input_schema": {
@@ -970,16 +1106,81 @@ show_product_card_schema: ToolParam = {
                     "for (a single tool, a part that's just \"one\")."
                 ),
             },
-            "kit": {
-                "type": "boolean",
+            "paso": {
+                "type": "integer",
                 "description": (
-                    "true when this card is one of several products the customer needs ALL of to "
-                    "finish the job — the chat then offers one button to add the whole job to the "
-                    "cart. Omit on alternatives the customer picks one from."
+                    "Only for a full job: the step number from mostrar_pasos (1 = first step) this "
+                    "product is used in. Required on every card once you've called mostrar_pasos in "
+                    "this reply; omit it for alternatives or a single product."
                 ),
             },
         },
         "required": ["sku", "texto"],
+        "additionalProperties": False,
+    },
+}
+
+
+mostrar_pasos_schema: ToolParam = {
+    "name": "mostrar_pasos",
+    "description": (
+        "Show the numbered steps of a full job — a list the app draws above the product cards. "
+        "Call it ONCE per reply, before the show_product_card calls, and only when the customer "
+        "needs ALL the products (a full job), never for alternatives. Each step: one short line, "
+        "plain everyday words, in the customer's language, naming the product used in it. A step "
+        "whose product isn't in the catalog stays in the list and says so in its text. Then give "
+        "every card of the job `paso` = its step number. Calling it a second time in the same "
+        "reply is an error — the steps you already sent are the ones the customer sees."
+    ),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "pasos": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "The steps in order, one short line each — 2 to 8 steps.",
+            },
+        },
+        "required": ["pasos"],
+        "additionalProperties": False,
+    },
+}
+
+
+guardar_ficha_schema: ToolParam = {
+    "name": "guardar_ficha",
+    "description": (
+        "Save ONE fact about a catalog product that you just read on that product's own brand "
+        "page or technical sheet, so future customers get it straight from search_catalog (in "
+        "the row's `ficha`) without a new web search. One call per fact — several in parallel "
+        "are fine. Only facts about THIS exact product (same brand and name/model); never from "
+        "blogs, forums, online stores or general category info. The backend rejects a source "
+        "whose domain isn't the product's brand. <product_facts> says which facts to look for."
+    ),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "sku": {"type": "string", "description": "Exact SKU from the search_catalog result."},
+            "clave": {
+                "type": "string",
+                "description": (
+                    "What the fact is. Use one of: tipo, uso, interior_exterior, superficie, "
+                    "rendimiento, presentacion, tiempo_secado, manos, compatibilidad, advertencia. "
+                    "Only if none fits, a new one in lowercase with underscores."
+                ),
+            },
+            "valor": {
+                "type": "string",
+                "description": (
+                    "The fact exactly as the source states it, short (max 300 characters), with "
+                    "units. Never rounded, averaged or combined from several sources."
+                ),
+            },
+            "fuente": {"type": "string", "description": "URL of the brand page or technical sheet you read it on."},
+        },
+        "required": ["sku", "clave", "valor", "fuente"],
         "additionalProperties": False,
     },
 }
@@ -1067,23 +1268,79 @@ web_fetch_schema = {
 # ponytail: web_search/web_fetch PRIMERO, search_catalog AL FINAL — _stream_kwargs no
 # pone cache_control por tool (el prefijo hoy no llega al piso cacheable), pero el
 # orden se mantiene por si vuelve, y test_orden_de_tools lo fija.
-TOOLS = [web_search_schema, web_fetch_schema, show_product_card_schema, calculate_schema, search_catalog_schema]
+TOOLS = [web_search_schema, web_fetch_schema, show_product_card_schema, calculate_schema,
+        mostrar_pasos_schema, guardar_ficha_schema, search_catalog_schema]
+
+# El `type` de los server tools va atado al modelo: Haiku 4.5 solo acepta las
+# versiones básicas; Sonnet 5 / Opus usan las _20260209 (filtrado dinámico).
+_WEB_TOOL_TYPES = {"claude-haiku-4-5": ("web_search_20250305", "web_fetch_20250910")}
 
 
-def tool_funcs(store, persist_image=None):
+def tools_for(modelo: str) -> list:
+    """TOOLS con la versión de web_search/web_fetch que acepta `modelo`. Mismo
+    orden que TOOLS (search_catalog al final, ver test_orden_de_tools)."""
+    search, fetch = _WEB_TOOL_TYPES.get(modelo, ("web_search_20260209", "web_fetch_20260209"))
+    return [{**web_search_schema, "type": search}, {**web_fetch_schema, "type": fetch}, *TOOLS[2:]]
+
+
+def mostrar_pasos(turno, pasos):
+    """Tool: pinta la lista numerada de un trabajo completo. Muta turno["pasos"]
+    -- responder_stream lo lee al cerrar el turno para el payload, y
+    show_product_card (vía _validar_paso) valida `paso` contra esta misma
+    lista. Mismo patrón que show_product_card mutando row["image"] en su
+    búsqueda perezosa: el estado vive en un dict que el llamador ya tiene."""
+    if turno.get("pasos") is not None:
+        raise ValueError("ya mostraste los pasos de este trabajo — usa esos, no crees una lista nueva")
+    if not (2 <= len(pasos) <= 8):
+        raise ValueError(f"mostrar_pasos espera entre 2 y 8 pasos, llegaron {len(pasos)}")
+    largo = next((p for p in pasos if len(p) > 160), None)
+    if largo is not None:
+        raise ValueError(f"paso demasiado largo (máx 160 caracteres): {largo[:60]!r}…")
+    turno["pasos"] = list(pasos)
+    return {"type": "pasos", "pasos": turno["pasos"]}
+
+
+def _validar_paso(turno, paso):
+    """paso=None (alternativa o producto suelto) pasa igual. Con paso, tiene
+    que apuntar a un índice real de mostrar_pasos -- si no, ValueError llega
+    a Claude como is_error y lo corrige solo, mismo mecanismo que un sku que
+    no existe en show_product_card."""
+    if paso is None:
+        return None
+    pasos = turno.get("pasos")
+    if not pasos:
+        raise ValueError("paso solo aplica después de llamar mostrar_pasos en este turno")
+    if not (1 <= paso <= len(pasos)):
+        raise ValueError(f"paso {paso} fuera de rango: mostrar_pasos trae {len(pasos)} pasos")
+    return paso
+
+
+def tool_funcs(store, persist_image=None, turno=None, persist_fact=None):
     """TOOL_FUNCS por request: search_catalog y show_product_card cerrados sobre el
     store del turno; calculate no depende de la tienda. persist_image (opcional,
     server.py) es el callback async que show_product_card usa para guardar en la
-    DB una imagen recién encontrada -- ver búsqueda perezosa ahí arriba."""
+    DB una imagen recién encontrada -- ver búsqueda perezosa ahí arriba.
+    `turno` (nuevo): dict mutable donde mostrar_pasos guarda los pasos y
+    show_product_card valida `paso` contra ellos. None (notebook, tests viejos)
+    -> uno nuevo y vacío por llamada, mismo comportamiento que sin mostrar_pasos.
+    `persist_fact` (nuevo): callback async opcional que guardar_ficha usa para
+    guardar en la DB un dato recién investigado -- mismo patrón que persist_image."""
+    turno = {} if turno is None else turno
     return {
         "search_catalog": lambda query, max_results=10: search_catalog(store, query, max_results),
         # Todo por nombre: un parámetro nuevo en show_product_card (pasó con `kit`)
         # no puede recorrer a los demás de lugar.
         "show_product_card": (
-            lambda sku, texto, **opcionales:
-            show_product_card(store, sku, texto, **opcionales, persist_image=persist_image)
+            lambda sku, texto, paso=None, **opcionales:
+            show_product_card(store, sku, texto, paso=_validar_paso(turno, paso), **opcionales,
+                              persist_image=persist_image)
         ),
         "calculate": calculate,
+        "mostrar_pasos": lambda pasos: mostrar_pasos(turno, pasos),
+        "guardar_ficha": (
+            lambda sku, clave, valor, fuente:
+            guardar_ficha(store, sku, clave, valor, fuente, persist_fact=persist_fact)
+        ),
     }
 
 
@@ -1094,6 +1351,8 @@ STATUS_LABELS = {
     "web_fetch": "Leyendo instructivo…",
     "search_catalog": "Buscando en catálogo…",
     "calculate": "Calculando…",
+    "mostrar_pasos": None,  # instantáneo, sin llamada externa -- sin status
+    "guardar_ficha": "Guardando lo que encontré…",
 }
 
 
@@ -1137,27 +1396,30 @@ async def _run_tools(content, funcs):
     return results, cards, eventos
 
 
-def _stream_kwargs(messages, store):
+def _stream_kwargs(messages, store, modelo=None):
+    modelo = modelo or model
     return dict(
-        model=model,
-        max_tokens=4000,
+        model=modelo,
+        # Sonnet 5 / Opus piensan por default (adaptive) y ese pensamiento sale de
+        # max_tokens — con 4000 se cortaría a media respuesta.
+        max_tokens=4000 if modelo == "claude-haiku-4-5" else 16000,
         system=[
             {"type": "text", "text": SYSTEM_GENERIC, "cache_control": {"type": "ephemeral"}},
             {"type": "text", "text": build_system_store(store), "cache_control": {"type": "ephemeral"}},
         ],
-        tools=TOOLS,
+        tools=tools_for(modelo),
         messages=messages,
     )
 
 
-async def _una_llamada(messages, store):
+async def _una_llamada(messages, store, modelo=None):
     """Una ida a la API, streameada. Async generator: yield de labels de status
     mientras el modelo trabaja y, al final, un yield del Message ya resuelto
     (distinguible por tipo: str = status, Message = final).
 
     El semáforo (MC.4) envuelve SOLO esto — no la ejecución de tools."""
     async with API_SEM:
-        async with client.messages.stream(**_stream_kwargs(messages, store)) as stream:
+        async with client.messages.stream(**_stream_kwargs(messages, store, modelo)) as stream:
             async for event in stream:
                 if event.type == "content_block_start":
                     label = STATUS_LABELS.get(getattr(event.content_block, "name", None))
@@ -1172,19 +1434,24 @@ async def _una_llamada(messages, store):
 
 def _fallo(texto, historial):
     # MC.3 — invariante: un turno que falla deja el historial EXACTO como estaba.
-    return {"messages": [texto], "cards": [], "suggestions": [], "historial": list(historial)}
+    return {"messages": [texto], "cards": [], "suggestions": [], "pasos": None, "historial": list(historial)}
 
 
-async def responder_stream(historial, texto_usuario, store, log_event=None, persist_image=None, image=None):
+async def responder_stream(historial, texto_usuario, store, log_event=None, persist_image=None, image=None,
+                          modelo=None, persist_fact=None):
     """Un turno completo del cliente, en vivo. Async generator: yield de strings
     de status mientras el modelo trabaja, y un único yield final de dict
-    {messages, cards, suggestions, historial}.
+    {messages, cards, suggestions, pasos, historial}. `pasos` es la lista de
+    mostrar_pasos (None si el turno no mostró un trabajo completo).
 
     `store` (M2): de dónde salen catálogo, mapa y nombre — ya no de globals.
     `log_event` (M2, punto 6): callback async opcional que escribe a `events`.
     `persist_image`: callback async opcional que show_product_card usa para
-    guardar una imagen recién encontrada. Los dos los cablea server.py; el
-    notebook no pasa ninguno.
+    guardar una imagen recién encontrada. `persist_fact`: mismo patrón, para
+    que guardar_ficha guarde un dato recién investigado. Los cablea server.py;
+    el notebook no pasa ninguno.
+    `modelo`: None = `model` (el default de producción). eval_modelos.py lo usa
+    para correr las mismas conversaciones con Haiku y con Sonnet.
     `image` (M12): dict opcional `{media_type, data}` (base64 ya validado por
     server.py) que el cliente adjuntó a este turno — nunca se guarda, solo vive
     en `messages` mientras dure la sesión/MAX_HISTORY."""
@@ -1197,7 +1464,8 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
     else:
         content = texto_usuario
     messages.append({"role": "user", "content": content})
-    funcs = tool_funcs(store, persist_image)
+    turno = {}  # mostrar_pasos escribe aquí; show_product_card valida `paso` contra esto
+    funcs = tool_funcs(store, persist_image, turno, persist_fact)
     cards = []
     textos = []  # texto de cada vuelta del turno — ver juntar_vueltas
 
@@ -1207,7 +1475,7 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
     for _ in range(MAX_TURNS):
         message = None
         try:
-            async for paso in _una_llamada(messages, store):
+            async for paso in _una_llamada(messages, store, modelo):
                 if isinstance(paso, str):
                     yield paso
                 else:
@@ -1239,7 +1507,11 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
             continue
         if message.stop_reason != "tool_use":
             mensajes, sugeridos = juntar_vueltas(textos)
-            yield {"messages": mensajes, "cards": cards, "suggestions": sugeridos, "historial": messages}
+            if cards:
+                # Con cards, los chips son fijos -- ver CHIPS_CON_TARJETAS.
+                sugeridos = CHIPS_CON_TARJETAS["es" if "Spanish" in store.language else "en"]
+            yield {"messages": mensajes, "cards": cards, "suggestions": sugeridos,
+                   "pasos": turno.get("pasos"), "historial": messages}
             return
 
         results, new_cards, eventos = await _run_tools(message.content, funcs)
@@ -1250,4 +1522,4 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
         messages.append({"role": "user", "content": results})
 
     yield {"messages": ["No pude completar la búsqueda. Pregúntale a alguien del piso."],
-           "cards": cards, "suggestions": [], "historial": messages}
+           "cards": cards, "suggestions": [], "pasos": turno.get("pasos"), "historial": messages}

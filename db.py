@@ -136,6 +136,22 @@ async def _build_store(row) -> Store:
         (row["id"],),
     )
     catalog = [_clean_item(it) for it in items]
+
+    # Fichas (M-facts): datos investigados en internet por sku+clave -- ver
+    # product_facts. Un solo SELECT para toda la tienda, agrupado en memoria por
+    # sku; agent.search_catalog las busca por valor y show_product_card las
+    # regresa tal cual en el resultado, así el modelo no vuelve a investigar lo
+    # que ya se guardó (para otro cliente, incluso en otra sesión).
+    fichas = await query(
+        "SELECT sku, clave, valor FROM product_facts WHERE store_id = %s",
+        (row["id"],),
+    )
+    por_sku = {}
+    for f in fichas:
+        por_sku.setdefault(f["sku"], {})[f["clave"]] = f["valor"]
+    for it in catalog:
+        it["ficha"] = por_sku.get(it["sku"], {})
+
     return Store(
         id=str(row["id"]),
         name=row["name"],
@@ -167,17 +183,39 @@ async def load_store(store_id) -> Store | None:
     return await _build_store(row) if row is not None else None
 
 
+def _con_imagenes_viejas(rows, imagenes_viejas):
+    """Rellena `image` desde `imagenes_viejas` (dict sku -> url) cuando la fila
+    nueva la trae vacía. Puro, sin DB, para probarlo sin Postgres. Lo usa
+    replace_catalog para que una imagen encontrada por búsqueda perezosa
+    (update_catalog_image) no se pierda cada vez que la tienda sube su CSV otra
+    vez -- bug real: antes de esto, el DELETE + INSERT de replace_catalog
+    borraba cualquier imagen que no viniera del CSV, aunque el CSV nunca la
+    trajo en primer lugar."""
+    return [{**r, "image": r.get("image") or imagenes_viejas.get(r["sku"])} for r in rows]
+
+
 async def replace_catalog(store_id, rows, warnings):
     """M3 — reemplaza el catálogo de una tienda: DELETE + INSERT en una sola
     transacción (entra completo o no entra nada). Marca origen 'csv', sella
     catalog_updated_at y guarda los warnings del último parseo para
     /catalog/status. El caché de load_store_by_token (TTL 60s) recoge el cambio
-    solo — sin invalidación explícita, igual que con multi-instancia."""
+    solo — sin invalidación explícita, igual que con multi-instancia.
+
+    Antes del DELETE, lee qué imágenes tenía cada sku (ver _con_imagenes_viejas)
+    y las conserva si la fila nueva llega sin imagen -- product_facts no
+    necesita este cuidado porque su FK apunta a `stores`, no a `catalog_items`."""
     from psycopg.types.json import Jsonb
 
-    payload = [tuple([store_id, *(r[f] for f in CANONICAL_FIELDS)]) for r in rows]
     async with pool.connection() as conn:
         async with conn.transaction():
+            viejas = await conn.execute(
+                "SELECT sku, image FROM catalog_items WHERE store_id = %s AND image IS NOT NULL",
+                (store_id,),
+            )
+            imagenes_viejas = {r["sku"]: r["image"] for r in await viejas.fetchall()}
+            rows = _con_imagenes_viejas(rows, imagenes_viejas)
+            payload = [tuple([store_id, *(r[f] for f in CANONICAL_FIELDS)]) for r in rows]
+
             await conn.execute("DELETE FROM catalog_items WHERE store_id = %s", (store_id,))
             async with conn.cursor() as cur:
                 await cur.executemany(
@@ -203,6 +241,57 @@ async def update_catalog_image(store_id, sku, url):
     await execute(
         "UPDATE catalog_items SET image = %s WHERE store_id = %s AND sku = %s",
         (url, store_id, sku),
+    )
+
+
+async def upsert_product_fact(store_id, sku, clave, valor, fuente):
+    """Búsqueda perezosa de datos (agent.guardar_ficha, vía el callback
+    persist_fact que server.py cablea): guarda o actualiza UN dato de UN
+    producto. Mismo patrón que update_catalog_image, pero por (sku, clave) en
+    vez de solo sku, y en su propia tabla (ver schema/009_product_facts.sql
+    para el porqué de la FK a stores en vez de catalog_items)."""
+    await execute(
+        "INSERT INTO product_facts (store_id, sku, clave, valor, fuente)"
+        " VALUES (%s, %s, %s, %s, %s)"
+        " ON CONFLICT (store_id, sku, clave)"
+        " DO UPDATE SET valor = excluded.valor, fuente = excluded.fuente,"
+        " updated_at = now()",
+        (store_id, sku, clave, valor, fuente),
+    )
+
+
+async def list_product_facts(store_id, q=None):
+    """Para /admin (superadmin) — ve y corrige lo que el asistente investigó.
+    `q` filtra por sku, clave o valor (ILIKE), para no scrollear un catálogo
+    grande. Trae el nombre del producto vía JOIN, no solo el sku suelto."""
+    if q:
+        return await query(
+            "SELECT f.sku, c.name AS nombre, f.clave, f.valor, f.fuente, f.updated_at"
+            "  FROM product_facts f LEFT JOIN catalog_items c"
+            "    ON c.store_id = f.store_id AND c.sku = f.sku"
+            " WHERE f.store_id = %s"
+            "   AND (f.sku ILIKE %s OR f.clave ILIKE %s OR f.valor ILIKE %s)"
+            " ORDER BY f.updated_at DESC",
+            (store_id, f"%{q}%", f"%{q}%", f"%{q}%"),
+        )
+    return await query(
+        "SELECT f.sku, c.name AS nombre, f.clave, f.valor, f.fuente, f.updated_at"
+        "  FROM product_facts f LEFT JOIN catalog_items c"
+        "    ON c.store_id = f.store_id AND c.sku = f.sku"
+        " WHERE f.store_id = %s"
+        " ORDER BY f.updated_at DESC",
+        (store_id,),
+    )
+
+
+async def delete_product_fact(store_id, sku, clave) -> int:
+    """El superadmin borra un dato que resultó mal investigado -- la próxima vez
+    que el asistente lo necesite, lo vuelve a buscar (misma búsqueda perezosa).
+    Regresa cuántas filas borró (0 = no existía esa ficha), para que la ruta
+    dé 404 en vez de un 200 silencioso."""
+    return await execute(
+        "DELETE FROM product_facts WHERE store_id = %s AND sku = %s AND clave = %s",
+        (store_id, sku, clave),
     )
 
 
@@ -423,7 +512,7 @@ if __name__ == "__main__":
             "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
         )}
         faltan = {"tenants", "stores", "users", "catalog_items", "events",
-                  "quotes", "quote_docs", "orders"} - tablas
+                  "quotes", "quote_docs", "orders", "product_facts"} - tablas
         assert not faltan, f"faltan tablas: {faltan}"
         n = c.execute("SELECT count(*) FROM users WHERE role = 'superadmin'").fetchone()[0]
         assert n >= 1, "no se sembró el superadmin"

@@ -18,8 +18,8 @@ Comparte el cerebro del agente; cambia el punto de entrada (link con branding de
 
 ## Tecnología / arquitectura
 
-- **Routing de modelos:** Claude Haiku 4.5 como modelo por default, para tool use estructurado y lookup de catálogo (consultas estándar). Cuando la consulta requiere razonamiento multi-restricción más complejo, se escala a Claude Sonnet 5.
-- **Prompt caching** sobre el system prompt (descripción del negocio, tono, definición de tools) para bajar costos — no sobre los resultados de catálogo, que son variables. El `system` está partido en dos bloques, cada uno con su propio `cache_control`: `SYSTEM_GENERIC` (rol, tono, tools, scope, format — idéntico para cualquier tienda futura) y `SYSTEM_STORE` (nombre, ubicación, idioma, mapa — chico, propio de cada tienda). Ver la sección "Prompt caching multi-tenant" más abajo para el porqué y la receta completa cuando exista una tienda #2. **Ojo: hoy no está cacheando nada en los turnos normales**, con o sin el split. El prefijo mínimo cacheable de Haiku 4.5 son 4096 tokens y `tools + system` va en ~1900, así que los `cache_control` son no-ops silenciosos (`cache_creation_input_tokens: 0`, sin error). Solo se activa cuando el contexto crece — por ejemplo con resultados de `web_search` dentro del loop interno del server tool. Se arregla con más contenido estable en el prefijo, o cambiando de modelo (Sonnet 5 son 1024, Opus 5 son 512).
+- **Routing de modelos:** Claude Haiku 4.5 como modelo por default, para tool use estructurado y lookup de catálogo (consultas estándar). El escalamiento automático a Sonnet 5 por complejidad de la consulta **no está implementado** — `agent.responder_stream`/`_una_llamada` sí aceptan un `modelo` opcional (default: Haiku), y `agent.tools_for(modelo)` da la versión de `web_search`/`web_fetch` que acepta cada uno, pero nada en el server decide todavía cuándo usar cuál. `eval_modelos.py` corre las mismas conversaciones contra varios modelos (y variantes `modelo@effort`, p. ej. `claude-sonnet-5@low`) para comparar calidad/costo/latencia antes de prender un routing real — la primera corrida (2026-09) descartó Sonnet como default: mejor en formato, pero 50–130s en el turno que arma el kit (vs. 9–25s en Haiku) y 4–6× el costo, así que hoy sigue siendo Haiku para todo.
+- **Prompt caching** sobre el system prompt (descripción del negocio, tono, definición de tools) para bajar costos — no sobre los resultados de catálogo, que son variables. El `system` está partido en dos bloques, cada uno con su propio `cache_control`: `SYSTEM_GENERIC` (rol, tono, tools, scope, format — idéntico para cualquier tienda futura) y `SYSTEM_STORE` (nombre, ubicación, idioma, mapa — chico, propio de cada tienda). Ver la sección "Prompt caching multi-tenant" más abajo para el porqué y la receta completa cuando exista una tienda #2. **Ya cachea de verdad**: `SYSTEM_GENERIC` creció (más reglas + ejemplos en XML) y pasó el piso mínimo cacheable de Haiku 4.5 (4096 tokens) — `eval_modelos.py` midió ~58% de los tokens de entrada servidos desde caché en una corrida real. Confirmar con `response.usage.cache_read_input_tokens`; si algún cambio al prompt lo tira a 0 de nuevo, el sospechoso es siempre algo variable colándose antes del último `cache_control` (ver "Prompt caching multi-tenant" para el porqué del split).
 - **Búsqueda de catálogo:** tool custom que hace retrieval variable, en vez de meter todo el catálogo al contexto. Ver sección "Catálogo" abajo.
 - Costos reales se miden con el objeto `usage` de la API, en particular `cache_read_input_tokens`.
 - **Onboarding:** exportación de catálogo en CSV/Excel + carpeta de fotos. Para marcas conocidas, imágenes de sitios de fabricantes; para productos sin activos digitales, fotos tomadas durante el onboarding.
@@ -99,6 +99,22 @@ Cuando el CSV no trae ni imagen ni instructivo, hay dos mecanismos en cascada, e
    Como esto puede tocar la DB (guardar la imagen encontrada para no volver a pagar la búsqueda), `show_product_card` es **async** desde este cambio, igual que `_run_tools` y `tool_funcs`. El guardado no vive en agent.py directo — `persist_image` es un callback opcional (mismo patrón que `log_event`) que `server.py` cablea a `db.update_catalog_image`; el notebook no lo pasa y `show_product_card` sigue funcionando sin él (solo no persiste, busca de nuevo la próxima vez). Este mecanismo es plomería de servidor como `log_event` — no se refleja en `main.ipynb`, que mantiene su propio `show_product_card` síncrono y sin búsqueda de imagen.
 
    Agrega ~1-3s la primera vez que un producto sin imagen se muestra (la búsqueda misma; el `UPDATE` a Postgres es despreciable) — nunca en turnos posteriores, de esa tienda o de cualquier cliente que pregunte por ese producto después.
+
+### Fichas de producto (`<product_facts>`, `guardar_ficha`) — la misma idea, para datos en vez de imágenes
+
+El nombre de un producto del CSV rara vez dice para qué sirve — "PINTURA SOLARTEX ACRILICO BLANCA CUB 19 LTS" no dice interior o exterior. Con dos modelos (Haiku y Sonnet) probados en la misma conversación real, los dos recomendaron la pintura exterior para un techo por dentro, porque el nombre no distingue y el catálogo no tenía nada más explícito — no era un fallo del modelo, era falta de dato. `<product_facts>` en `SYSTEM_GENERIC` le dice al modelo cuándo investigar (solo si la elección o la cantidad dependen del dato, nunca para herramientas simples), qué clave buscar por tipo de producto (pintura: `tipo`, `interior_exterior`, `superficie`, `rendimiento`, `manos`, `tiempo_secado`; impermeabilizante, pasta/aplanado, adhesivo/sellador, cada uno con su lista) y dónde buscar en orden: `manual_url` si ya lo trae → `web_fetch` directo, si no, `web_search("<marca> <nombre> ficha técnica")` por la marca exacta, y si no hay nada de la marca, no se guarda nada (se puede seguir contestando con lo encontrado, marcado como aproximado, per `<grounding>`).
+
+`guardar_ficha(sku, clave, valor, fuente)` es el tool — mismo patrón que la búsqueda perezosa de imagen de arriba, pero por `(sku, clave)` en vez de solo `sku`, y en su propia tabla `product_facts` (`schema/009_product_facts.sql`). Varios datos por producto, cada uno guardado aparte, en vez de un blob de texto — así el modelo puede pedir solo `rendimiento` de un producto sin tener que releer todo lo que ya se sabía de él. La clave es texto abierto (no un enum cerrado) para no tener que tocar el schema cada vez que un producto nuevo necesite un dato que la lista no previó, pero el prompt sugiere nombres fijos (`tipo`, `uso`, `interior_exterior`, `superficie`, `rendimiento`, `presentacion`, `tiempo_secado`, `manos`, `compatibilidad`, `advertencia`) para que no terminen "rendimiento" y "cobertura" como dos datos distintos que dicen lo mismo; `agent._CLAVE_RE` normaliza a minúsculas + guion bajo (`agent._fold` + `re.sub`) antes de guardar.
+
+**La exactitud se exige en dos capas, no solo en el prompt.** El prompt pide que la fuente sea la página de la marca, pero eso es una instrucción, no una garantía — `guardar_ficha` también valida en código: el dominio de `fuente` tiene que coincidir con la marca del producto (`row["brand"]`) o, si el CSV no la trae separada (pasa seguido: "CREST BLUEFENCE MEMBRANA IMPERMEABILIZANTE" no tiene `brand`), con una palabra de 4+ letras del nombre. La comparación es por substring en **cualquier dirección** entre las etiquetas reales del dominio (sin `www`/`com`/`mx`/`org`/...) y esas palabras — no en una sola dirección, porque una marca casi nunca es igual al dominio completo: "ComexPro" (marca) contiene "comex" (dominio real `comex.com.mx`), no al revés. Ver `agent._es_dominio_de_marca` — su docstring documenta un bug real que salió al probar con dominios reales (con "com" sin excluir de las etiquetas genéricas, cualquier `.com` hacía match con una marca que empezara "com...") y el límite conocido que queda (un producto sin marca y con nombre genérico, como "KG. DE YESO", puede coincidir por casualidad con un dominio no relacionado — el respaldo ahí es que el superadmin puede borrar una ficha mal guardada).
+
+`search_catalog` mete los valores de `ficha` al texto donde busca (además de nombre/descripción/categoría/marca), así que una vez que un producto tiene `interior_exterior: interior` guardado, una búsqueda por "pintura interior" lo encuentra aunque el nombre del CSV no lo diga — y cada resultado de `search_catalog` trae su `ficha` completa, así el modelo la lee en vez de volver a investigar. `db._build_store` carga todas las fichas de la tienda en una sola query y las agrupa por sku al armar `Store.catalog`; el notebook (sin DB) no tiene esta carga — sus filas nunca traen `ficha`, así que `row.get("ficha", {})` en vez de `row["ficha"]` en todos lados.
+
+Igual que con la imagen, el guardado es un callback (`persist_fact`, cableado por `server.py` a `db.upsert_product_fact`) — sin él (notebook, tests), `guardar_ficha` sigue validando y actualiza `row["ficha"]` en memoria, solo no persiste. `product_facts.store_id` referencia `stores`, **no** `catalog_items` — a propósito: `catalog_items` se borra completo en cada subida de CSV (`db.replace_catalog` hace `DELETE + INSERT`), y una ficha ya investigada no debe perderse solo porque el retailer actualizó precios. Ese mismo `DELETE + INSERT` SÍ tenía ese bug con las imágenes de búsqueda perezosa antes de esta entrega — `db._con_imagenes_viejas` (función pura, sin DB) ahora las preserva: `replace_catalog` lee `sku -> image` de lo que había antes del DELETE, y las usa donde el CSV nuevo trae la imagen vacía.
+
+**Solo el superadmin las ve y corrige** — `GET`/`DELETE /api/admin/stores/{sid}/fichas` (mismo router de `admin_routes.py`, ya colgado de `require_superadmin`), pantalla en `/superadmin/[tid]/catalogo` (`fichas-view.tsx` + `fichas-actions.ts`, mismo patrón cliente/Server Action que `upload-form.tsx`/`actions.ts` en esa misma carpeta). Va en todos los planes con asistente, sin feature nueva en `plans.py` — mejora la calidad del producto base, no es un feature que se venda aparte.
+
+Pendiente, fuera de esta entrega: un script de superadmin que investigue por adelantado los productos de más demanda (top skus por `search`/`card_shown` en `events`) o las categorías donde equivocarse sale caro (pintura, impermeabilizantes, adhesivos, selladores), para no depender solo de que un cliente real dispare la búsqueda perezosa.
 
 ## `web_search` — server tool
 
@@ -182,17 +198,35 @@ de por qué esa. Nunca se pide permiso para mostrar un producto ya encontrado en
 — ni una necesidad confirmada, ni una condicional, ni una alternativa, ni el resultado de una
 comparación de precio.
 
-**Kit vs. alternativas.** Las cards de un trabajo completo (el cliente necesita TODAS) y las de
-alternativas (elige UNA) se ven idénticas, así que el `<msg_n>` tiene que decir cuál es cuál, y
-`show_product_card` recibe `kit: true` en cada card del trabajo completo. `chat.html` junta las
-cards con `kit` del mismo turno (2 o más) en un botón al pie, "Agregar todo — $total", que
-agrega las que faltan con su `cantidad_sugerida` y no vuelve a sumar lo que ya está en el
-carrito. Va en todos los planes con asistente — no hay feature en `plans.py`.
+**Trabajo completo: `mostrar_pasos` + `paso`, no un booleano suelto.** Un trabajo completo (el
+cliente necesita TODOS los productos) se muestra en dos partes: primero `mostrar_pasos(pasos)`
+— tool nuevo, UNA vez por turno, con la lista de pasos en orden — y luego una `show_product_card`
+por producto, con `paso` = el número de su paso. `kit` en el payload de la card ya no lo decide
+el modelo: sale de si la card trae `paso` (`kit = paso is not None`), así que nunca se puede
+desalinear del trabajo. `paso` se valida en `agent._validar_paso` contra la lista que
+`mostrar_pasos` guardó en un dict `turno` de ese turno (mismo patrón que `row["image"]` en la
+búsqueda perezosa de imagen) — un `paso` fuera de rango, o sin haber llamado `mostrar_pasos`
+antes, truena con `ValueError` y le llega a Claude como `is_error`, igual que un sku que no
+existe. Alternativas (el cliente elige UNA) van sin `mostrar_pasos` y sin `paso`.
 
-Los chips sugeridos dejaron de nombrar el producto: son genéricos ("quiero otra marca",
-"quiero ver otro modelo"), porque las cards ya traen el nombre — el chip es lo que el cliente
-dice después, no cómo pide ver algo por primera vez. Tampoco sugieren "algo más barato" salvo
-que el cliente ya haya mencionado precio o presupuesto.
+`chat.html` pinta la lista de `mostrar_pasos` en su propia burbuja de asistente
+(`renderSteps`, un `<ol>`, siempre con `textContent`) antes de las cards, y cada card con
+`paso` muestra "Paso N —" delante de su texto (el modelo nunca lo escribe él mismo, ver la
+descripción de `texto` en el schema). Junta las cards con `paso` del mismo turno (2 o más) en
+un botón al pie, "Agregar todo — $total", que agrega las que faltan con su `cantidad_sugerida`
+y no vuelve a sumar lo que ya está en el carrito. Si un paso tiene más de una opción del mismo
+producto, todas llevan ese mismo `paso` — el botón solo suma la PRIMERA card de cada paso (la
+recomendada; el prompt pide ese orden), las demás son alternativas dentro de ese paso. Va en
+todos los planes con asistente — no hay feature en `plans.py`.
+
+Los chips ya no los escribe el modelo cuando hay cards: `<suggested_replies>` le pide no
+escribir `<suggested_n>` en ese caso, y `responder_stream` los pisa con `CHIPS_CON_TARJETAS`
+(genéricos, en español o inglés según `store.language`) si de todos modos llegan. Es la doble
+defensa de siempre — regla de prompt + código que no confía en que la siga — porque el fallo
+real que la motivó fue un chip que cerraba la venta ("Listo, voy al mostrador") o pedía algo
+que la card ya debió traer ("¿Cuánta pasta necesito?") junto a una card sin cantidad. Los chips
+del modelo siguen existiendo, pero solo para las preguntas de discovery, donde sí aportan
+(responden la pregunta, en voz del cliente).
 
 **Una pregunta de discovery = un solo atributo.** `<discovery>` prohíbe unir dos atributos
 ("¿qué tan profundo es el daño, y es toda la puerta o solo esa zona?" son severidad + extensión,
@@ -215,12 +249,14 @@ se tira, no se le muestra crudo al cliente); `agent.split_reply()` lo usa dos ve
 `(mensajes, chips)`. Si el modelo no usó `<msg_n>` (no debería, pero por si acaso), el texto
 completo se manda como un solo mensaje en vez de perderse.
 
-El payload que sale por SSE es `{messages: [...], cards: [...], suggestions: [...]}` —
-`messages` es una LISTA, no un string; `server.py` la reenvía tal cual y `chat.html` pinta cada
-elemento como su propia burbuja (`addMessage` una vez por mensaje), luego las cards, luego los
-chips (`renderSuggestions`, que se limpian al abrir cada turno nuevo). El `historial` que se le
-manda de vuelta al modelo sí guarda los tags crudos — no se limpia, le enseña al modelo su
-propio patrón turno a turno.
+El payload que sale por SSE es `{messages: [...], cards: [...], suggestions: [...], pasos: [...] | null}`
+— `messages` es una LISTA, no un string; `server.py` la reenvía tal cual y `chat.html` pinta cada
+elemento como su propia burbuja (`addMessage` una vez por mensaje), luego `renderSteps` si hay
+`pasos`, luego las cards, luego los chips (`renderSuggestions`, que se limpian al abrir cada
+turno nuevo). `pasos` es la lista cruda de `mostrar_pasos` (o `null` si el turno no mostró un
+trabajo completo) — el texto de cada paso ya viene tal cual, `chat.html` no lo reparsea. El
+`historial` que se le manda de vuelta al modelo sí guarda los tags crudos — no se limpia, le
+enseña al modelo su propio patrón turno a turno.
 
 `split_reply`/`_extraer_tags` son camino web (como `log_event`), no cerebro — no se espejan en
 `main.ipynb`. Los bloques de prompt (`<discovery>`, `<completing_the_job>`, `<quantities>`,
@@ -243,7 +279,8 @@ y las rutas de `/api/*`. El espejo con el notebook ahora es **`main.ipynb` ↔ `
 No hay mecanismo compartido: `agent.py` repite a mano el "cerebro" que se prototipa en
 `main.ipynb` — `SYSTEM_GENERIC`, `build_system_store` (era `SYSTEM_STORE`), `make_greeting`
 (era `GREETING`), `TOOLS`/schemas, `HEADER_ALIASES`, `load_catalog`, `search_catalog`,
-`show_product_card`, `calculate`, y el loop (`run_conversation` en el notebook ↔
+`show_product_card`, `calculate`, `mostrar_pasos` (+ el estado `turno`/`_PASOS_TURNO`),
+`guardar_ficha` (+ `_es_dominio_de_marca`), y el loop (`run_conversation` en el notebook ↔
 `responder_stream` en `agent.py`). Es a propósito (ver "El loop": la web app no debe
 arrastrar el REPL), pero implica que **cualquier cambio a la lógica del agente hecho en
 uno de los dos archivos se replica a mano en el otro** en el mismo cambio — no queda como
@@ -256,8 +293,11 @@ pendiente. Aplica a: system prompts, tools y sus schemas, `HEADER_ALIASES`, scor
   vez de ser globals — el notebook sigue siendo single-store, con `CATALOG`/`store_map`
   globales. Es el refactor multi-tenant que la sección "Prompt caching multi-tenant" ya
   daba por diferido en el notebook.
-- `async`/locks/errores HTTP tipados (MC) y el callback `log_event` de `events` — plomería
-  de servidor, no cerebro.
+- `async`/locks/errores HTTP tipados (MC) y los callbacks `log_event` (`events`),
+  `persist_image` (imagen por búsqueda perezosa) y `persist_fact` (fichas de producto,
+  `product_facts`) — plomería de servidor, no cerebro. El notebook valida igual (mismas
+  reglas, mismo `ValueError`), solo no persiste nada — `show_product_card` y
+  `guardar_ficha` del notebook son síncronos y sin DB.
 - FastAPI/Pydantic (`ChatRequest`, `chat_endpoint`) y el manejo de sesión en `server.py`.
 
 Antes de dar por cerrado un cambio a lo de arriba, correr `python tests.py` — `cargar_notebook()`
@@ -271,7 +311,7 @@ Dudas frecuentes al pensar en más de una tienda bajo un solo backend (hoy solo 
 
 **¿Cómo se le dice idioma/nombre de tienda sin romper el cache?** `SYSTEM_GENERIC` + `SYSTEM_STORE` (arriba) ya están separados para esto: el genérico es idéntico para toda tienda futura, el de perfil es chico y propio de cada una. El día que haya tienda #2 bajo un backend multi-tenant real, su primer request solo paga cache-write del `SYSTEM_STORE` (chico) — el `SYSTEM_GENERIC` ya lo escribió la tienda #1 y se lee. Esto asume que `store_name`/`store_map`/etc. se resuelven una sola vez por tienda (hoy: al importar el módulo) y no se recalculan en cada request — si en algún momento se vuelven dinámicos por request, hay que seguir garantizando bytes idénticos entre requests de la misma tienda, o cada llamada paga escritura y nunca lee.
 
-**¿Alcanza hoy para que el caching haga algo?** No. `system + tools` de esta tienda son ~1900 tokens, por debajo del piso de 4096 de Haiku 4.5 (ver arriba) — el split en dos bloques no baja ese piso, se mide sobre el prefijo acumulado hasta cada breakpoint. No hay parche sin inflar el prompt artificialmente. Se resuelve solo cuando el contenido estable crezca con el producto, o si se mueve el modelo por default a Sonnet 5 (piso 1024, ya superado hoy).
+**¿Alcanza hoy para que el caching haga algo?** Sí (ver "Tecnología / arquitectura" arriba) — `system + tools` ya pasó el piso de 4096 tokens de Haiku 4.5 según creció `SYSTEM_GENERIC`. Con Sonnet 5 el piso es aún más bajo (1024), así que cachea desde antes en cualquiera de los dos modelos.
 
 **Multi-tenant real (store_id, un solo backend, N tiendas)** es más que caching — implica servir catálogo/system distintos por request, no solo partir el `system`. Ese refactor (pasar `system`/`TOOLS`/`catalog` como argumento en vez de global, ver comentario al final de la celda del loop web en `main.ipynb`) queda para cuando exista una tienda #2 real: hoy no hay un segundo catálogo contra el cual validar la forma (¿store_id por path? ¿header?), y `server.py` no tiene tests que lo cubran. Cuando llegue, un solo backend en un solo Railway (no uno por tienda) es la opción simple de operar.
 

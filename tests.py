@@ -26,6 +26,7 @@ AQUI = Path(__file__).parent
 os.chdir(AQUI)  # load_catalog("catalog.csv") y load_dotenv() son relativos
 
 import agent  # noqa: E402 — el cerebro (M2 lo separó de server.py)
+import db  # noqa: E402
 import server  # noqa: E402
 
 
@@ -119,10 +120,11 @@ def test_show_product_card():
     tarjeta_con_cantidad = show_product_card(pintura["sku"], "Para 100 m²", cantidad_sugerida=5)
     assert tarjeta_con_cantidad["cantidad_sugerida"] == 5
 
-    # kit: parte de un trabajo completo -> chat.html ofrece "Agregar todo".
-    # Sin marcar es False (alternativa), nunca None, para que el front no dude.
+    # paso/kit: sin llamar mostrar_pasos, una card es una alternativa —
+    # paso None, kit False. El caso con paso real se prueba en
+    # test_mostrar_pasos_y_paso, que necesita mostrar_pasos llamado antes.
+    assert tarjeta["paso"] is None
     assert tarjeta["kit"] is False
-    assert show_product_card(pintura["sku"], "Paso 1", kit=True)["kit"] is True
 
     try:
         show_product_card("SKU-QUE-NO-EXISTE", "algo")
@@ -132,6 +134,201 @@ def test_show_product_card():
 
     schema = NB["show_product_card_schema"]
     assert schema["input_schema"]["required"] == ["sku", "texto"]
+
+
+def test_mostrar_pasos_y_paso():
+    """mostrar_pasos + `paso` en show_product_card: una lista de pasos por turno,
+    y cada card apunta a un paso real de esa lista — si no, ValueError, igual que
+    un sku que no existe (llega a Claude como is_error y lo corrige solo)."""
+    mostrar_pasos = NB["mostrar_pasos"]
+    show_product_card = NB["show_product_card"]
+    sku = NB["CATALOG"][0]["sku"]
+
+    try:
+        assert NB["_PASOS_TURNO"] is None  # nada de un test anterior colándose aquí
+
+        # sin mostrar_pasos, `paso` no vale
+        try:
+            show_product_card(sku, "algo", paso=1)
+            assert False, "debió rechazar paso sin mostrar_pasos"
+        except ValueError:
+            pass
+
+        tarjeta = mostrar_pasos(["Raspa lo suelto.", "Pinta con la brocha."])
+        assert tarjeta == {"type": "pasos", "pasos": ["Raspa lo suelto.", "Pinta con la brocha."]}
+
+        # una segunda lista en el mismo turno: error (el modelo debe usar la que ya mandó)
+        try:
+            mostrar_pasos(["Otra cosa."])
+            assert False, "debió rechazar una segunda lista en el mismo turno"
+        except ValueError:
+            pass
+
+        # paso fuera de rango
+        try:
+            show_product_card(sku, "algo", paso=3)
+            assert False, "debió rechazar paso 3 con solo 2 pasos"
+        except ValueError:
+            pass
+
+        # paso válido -> kit se deriva de paso, no es un parámetro aparte
+        card = show_product_card(sku, "Para pintar", paso=2)
+        assert card["paso"] == 2 and card["kit"] is True
+
+        # sin paso sigue siendo una alternativa normal
+        alterna = show_product_card(sku, "otra opción")
+        assert alterna["paso"] is None and alterna["kit"] is False
+    finally:
+        NB["_PASOS_TURNO"] = None  # no contaminar los tests que corren después
+
+    # límites de mostrar_pasos: muy pocos pasos, demasiados, uno muy largo
+    for pasos in ([], ["uno"], ["x"] * 9):
+        try:
+            mostrar_pasos(pasos)
+            assert False, f"debió rechazar {len(pasos)} pasos"
+        except ValueError:
+            pass
+    try:
+        mostrar_pasos(["a" * 161, "b"])
+        assert False, "debió rechazar un paso de más de 160 caracteres"
+    except ValueError:
+        pass
+    assert NB["_PASOS_TURNO"] is None  # ningún rechazo de arriba debió dejar estado a medias
+
+    schema = NB["mostrar_pasos_schema"]
+    assert schema["input_schema"]["required"] == ["pasos"]
+    props = NB["show_product_card_schema"]["input_schema"]["properties"]
+    assert "kit" not in props and "paso" in props
+    assert NB["TOOLS"].index(NB["mostrar_pasos_schema"]) < NB["TOOLS"].index(NB["search_catalog_schema"])
+
+    # agent.py (versión async/multi-store): mismo contrato, vía tool_funcs + turno.
+    st = _fake_store()
+    sku2 = st.catalog[0]["sku"]
+    turno = {}
+    funcs = agent.tool_funcs(st, turno=turno)
+    try:
+        asyncio.run(funcs["show_product_card"](sku=sku2, texto="algo", paso=1))
+        assert False, "debió rechazar paso sin mostrar_pasos"
+    except ValueError:
+        pass
+    assert funcs["mostrar_pasos"](["Uno.", "Dos.", "Tres."]) == {
+        "type": "pasos", "pasos": ["Uno.", "Dos.", "Tres."],
+    }
+    assert turno["pasos"] == ["Uno.", "Dos.", "Tres."]
+    try:
+        funcs["mostrar_pasos"](["Otra vez."])
+        assert False, "debió rechazar una segunda lista en el mismo turno"
+    except ValueError:
+        pass
+    try:
+        asyncio.run(funcs["show_product_card"](sku=sku2, texto="algo", paso=4))
+        assert False, "debió rechazar paso 4 con solo 3 pasos"
+    except ValueError:
+        pass
+    tarjeta = asyncio.run(funcs["show_product_card"](sku=sku2, texto="Paso 3", paso=3))
+    assert tarjeta["paso"] == 3 and tarjeta["kit"] is True
+    alterna = asyncio.run(funcs["show_product_card"](sku=sku2, texto="otra opción"))
+    assert alterna["paso"] is None and alterna["kit"] is False
+
+    turno2 = {}
+    funcs2 = agent.tool_funcs(st, turno=turno2)
+    for pasos in ([], ["uno"], ["x"] * 9):
+        try:
+            funcs2["mostrar_pasos"](pasos)
+            assert False, f"debió rechazar {len(pasos)} pasos"
+        except ValueError:
+            pass
+
+
+def test_guardar_ficha():
+    """guardar_ficha (ver <product_facts>): normaliza la clave, valida la
+    fuente, y rechaza un dominio que no es de la marca del producto -- no solo
+    el prompt se lo pide al modelo, el código también lo obliga (y el `ficha`
+    resultante entra a search_catalog, ver más abajo)."""
+    st = _fake_store()
+    pintura = next(r for r in st.catalog if r["sku"] == "PT-2001")
+    assert pintura["brand"] == "ComexPro"
+
+    async def guardar(sku, clave, valor, fuente):
+        pass
+
+    async def run():
+        # clave con espacios/mayúsculas/acentos se normaliza
+        ficha = await agent.guardar_ficha(
+            st, "PT-2001", "Interior/Exterior", "exterior",
+            "https://www.comex.com.mx/pintura-exterior", persist_fact=guardar,
+        )
+        assert ficha == {
+            "sku": "PT-2001", "clave": "interior_exterior", "valor": "exterior", "guardado": True,
+        }
+        assert pintura["ficha"]["interior_exterior"] == "exterior"  # en memoria de inmediato
+
+        for kwargs, motivo in [
+            (dict(sku="PT-2001", clave="tipo", valor="acrílica", fuente="www.comex.com.mx"),
+             "fuente sin http(s)"),
+            (dict(sku="SKU-QUE-NO-EXISTE", clave="tipo", valor="x", fuente="https://comex.com.mx"),
+             "sku que no viene de search_catalog"),
+            (dict(sku="PT-2001", clave="tipo", valor="x" * 301, fuente="https://comex.com.mx"),
+             "valor demasiado largo"),
+            (dict(sku="PT-2001", clave="tipo", valor="acrílica",
+                  fuente="https://www.homedepot.com/reviews"),
+             "dominio que no es la marca del producto (bug real: 'com' sin excluir hacía match)"),
+        ]:
+            try:
+                await agent.guardar_ficha(st, **kwargs, persist_fact=None)
+                assert False, f"debió rechazar: {motivo}"
+            except ValueError:
+                pass
+
+        # persist_fact recibe los datos ya normalizados
+        llamadas = []
+
+        async def guardar2(sku, clave, valor, fuente):
+            llamadas.append((sku, clave, valor, fuente))
+
+        await agent.guardar_ficha(
+            st, "PT-2001", "acabado", "mate texturizado",
+            "https://comex.com.mx/ficha", persist_fact=guardar2,
+        )
+        assert llamadas == [("PT-2001", "acabado", "mate texturizado", "https://comex.com.mx/ficha")]
+
+    asyncio.run(run())
+
+    # search_catalog: un valor de ficha también entra al match -- "texturizado"
+    # no aparece en el nombre/categoría/marca del producto, solo en su ficha.
+    encontrada = agent.search_catalog(st, "texturizado")
+    assert any(r["sku"] == "PT-2001" for r in encontrada), "no encontró el producto por su ficha"
+    tarjeta = next(r for r in encontrada if r["sku"] == "PT-2001")
+    assert tarjeta["ficha"]["acabado"] == "mate texturizado"  # la ficha vuelve en el resultado
+
+    schema = NB["guardar_ficha_schema"]
+    assert schema["input_schema"]["required"] == ["sku", "clave", "valor", "fuente"]
+    assert agent.TOOLS.index(agent.guardar_ficha_schema) < agent.TOOLS.index(agent.search_catalog_schema)
+
+
+def test_con_imagenes_viejas():
+    """db._con_imagenes_viejas: preserva la imagen ya encontrada por búsqueda
+    perezosa cuando el CSV nuevo la trae vacía -- bug real, sin esto
+    replace_catalog la borraba en cada subida de catálogo (DELETE + INSERT sin
+    conservar nada que no viniera del CSV)."""
+    rows = [
+        {"sku": "A-1", "image": None, "name": "x"},
+        {"sku": "A-2", "image": "https://nueva.com/img.jpg", "name": "y"},
+        {"sku": "A-3", "image": "", "name": "z"},
+    ]
+    viejas = {
+        "A-1": "https://vieja.com/a1.jpg",
+        "A-3": "https://vieja.com/a3.jpg",
+        "A-9": "https://vieja.com/a9.jpg",  # sku que ya no está en el CSV nuevo -- se ignora
+    }
+    fusionadas = db._con_imagenes_viejas(rows, viejas)
+    por_sku = {r["sku"]: r["image"] for r in fusionadas}
+    assert por_sku == {
+        "A-1": "https://vieja.com/a1.jpg",   # sin imagen nueva -> conserva la vieja
+        "A-2": "https://nueva.com/img.jpg",  # trae imagen nueva -> no se pisa
+        "A-3": "https://vieja.com/a3.jpg",   # "" cuenta como sin imagen
+    }
+    assert [f["name"] for f in fusionadas] == [r["name"] for r in rows]  # el resto de la fila no se toca
 
 
 def test_calculate():
@@ -295,7 +492,7 @@ def test_lock_serializa():
     en_vuelo = []
     pico = []
 
-    async def fake_una_llamada(messages, store):
+    async def fake_una_llamada(messages, store, modelo=None):
         en_vuelo.append(1)
         pico.append(len(en_vuelo))
         await asyncio.sleep(0.05)
@@ -334,7 +531,7 @@ def test_error_no_corrompe_historial():
     st = _fake_store()
     n = [0]
 
-    async def fake_una_llamada(messages, store):
+    async def fake_una_llamada(messages, store, modelo=None):
         n[0] += 1
         if n[0] == 1:
             yield SimpleNamespace(
@@ -373,7 +570,7 @@ def test_responder_stream_arma_content_con_imagen():
     sin `image`, sigue siendo el string de siempre. Foto nunca se persiste."""
     st = _fake_store()
 
-    async def fake_una_llamada(messages, store):
+    async def fake_una_llamada(messages, store, modelo=None):
         yield SimpleNamespace(
             stop_reason="end_turn",
             content=[SimpleNamespace(type="text", text="<msg_1>Ok.</msg_1>")],
@@ -441,7 +638,7 @@ def test_eventos_se_registran():
     async def log_event(kind, query=None, results_count=None, skus=None):
         vistos.append((kind, query, results_count, skus))
 
-    async def fake_una_llamada(messages, store):
+    async def fake_una_llamada(messages, store, modelo=None):
         if len(messages) < 3:  # 1er paso: pide una búsqueda
             yield SimpleNamespace(
                 stop_reason="tool_use",
@@ -597,8 +794,10 @@ def test_texto_de_todas_las_vueltas():
     vuelta1 = [
         {"type": "text", "text": "déjame buscar<msg_1>Necesitas estas 2 cosas:</msg_1>"
                                  "<msg_2>1. Raspa.\n2. Pinta.</msg_2>"},
+        {"type": "tool_use", "id": "t0", "name": "mostrar_pasos",
+         "input": {"pasos": ["Raspa.", "Pinta."]}},
         {"type": "tool_use", "id": "t1", "name": "show_product_card",
-         "input": {"sku": sku, "texto": "Paso 2 — para pintar", "kit": True}},
+         "input": {"sku": sku, "texto": "Paso 2 — para pintar", "paso": 2}},
     ]
     vuelta2 = [{"type": "text", "text": "<suggested_1>Quiero otra marca</suggested_1>"}]
     guion = [("tool_use", vuelta1), ("end_turn", vuelta2)]
@@ -606,7 +805,7 @@ def test_texto_de_todas_las_vueltas():
     def _ns(bloque):
         return SimpleNamespace(**bloque)
 
-    async def fake_una_llamada(messages, store):
+    async def fake_una_llamada(messages, store, modelo=None):
         stop, bloques = guion.pop(0)
         yield SimpleNamespace(stop_reason=stop, content=[_ns(b) for b in bloques],
                               model_dump=lambda **kw: {"content": bloques})
@@ -627,16 +826,23 @@ def test_texto_de_todas_las_vueltas():
 
     # el texto de la vuelta 1 llega; el texto suelto ("déjame buscar") no
     assert final["messages"] == ["Necesitas estas 2 cosas:", "1. Raspa.\n2. Pinta."], final["messages"]
-    assert final["suggestions"] == ["Quiero otra marca"]
-    assert [c["sku"] for c in final["cards"]] == [sku] and final["cards"][0]["kit"] is True
+    # Con cards, los chips son fijos (CHIPS_CON_TARJETAS) — el chip que el
+    # modelo escribió en la vuelta 2 ("Quiero otra marca") se descarta.
+    assert final["suggestions"] == agent.CHIPS_CON_TARJETAS["es"]
+    assert [c["sku"] for c in final["cards"]] == [sku]
+    assert final["cards"][0]["paso"] == 2 and final["cards"][0]["kit"] is True
+    assert final["pasos"] == ["Raspa.", "Pinta."]
 
     # Bug real: con persist_image cableado (como en server.py), tool_funcs pasaba
-    # el callback por posición y caía en `kit` -> TODA card salía como kit.
+    # el callback por posición y caía en el primer parámetro opcional nuevo
+    # (pasó con `kit`, ahora es `paso`) -> TODA card se desalineaba. Todo por
+    # nombre lo evita.
     async def guardar(sku, url):
         pass
-    funcs = agent.tool_funcs(st, persist_image=guardar)
+    turno2 = {"pasos": ["uno"]}
+    funcs = agent.tool_funcs(st, persist_image=guardar, turno=turno2)
     assert asyncio.run(funcs["show_product_card"](sku=sku, texto="alternativa"))["kit"] is False
-    assert asyncio.run(funcs["show_product_card"](sku=sku, texto="del kit", kit=True))["kit"] is True
+    assert asyncio.run(funcs["show_product_card"](sku=sku, texto="del kit", paso=1))["kit"] is True
 
     # fallback de siempre: sin <msg_n> en ninguna vuelta, el texto de la última va entero
     assert agent.juntar_vueltas(["", "Hola"]) == (["Hola"], [])
@@ -655,6 +861,59 @@ def test_texto_de_todas_las_vueltas():
         return NB["run_conversation"](messages)
 
     assert _con_chat_falso(guion_nb, correr) == "Primero esto.\nY esto."
+
+
+def test_chips_fijos_con_cards():
+    """<suggested_replies>: con cards en pantalla el modelo no debe escribir
+    <suggested_n> — pero si lo hace de todos modos (o manda un chip prohibido:
+    "Listo, voy al mostrador"), responder_stream lo pisa con CHIPS_CON_TARJETAS.
+    Sin cards, los chips del modelo sí pasan (son las preguntas de discovery,
+    donde sí aportan)."""
+    st = _fake_store()
+    sku = st.catalog[0]["sku"]
+
+    def _turno(bloques, stop="end_turn"):
+        async def fake(messages, store, modelo=None):
+            yield SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(**b) for b in bloques],
+                                  model_dump=lambda **kw: {"content": bloques})
+        return fake
+
+    async def correr(fake):
+        real = agent._una_llamada
+        agent._una_llamada = fake
+        try:
+            final = None
+            async for paso in agent.responder_stream([], "hola", st):
+                if not isinstance(paso, str):
+                    final = paso
+            return final
+        finally:
+            agent._una_llamada = real
+
+    con_card = [
+        {"type": "text", "text": "<msg_1>Aquí está.</msg_1>"
+                                 "<suggested_1>Listo, voy al mostrador</suggested_1>"},
+        {"type": "tool_use", "id": "t1", "name": "show_product_card",
+         "input": {"sku": sku, "texto": "Ideal para esto"}},
+    ]
+    # tool_use -> una vuelta más con end_turn (sin más texto ni chips) para cerrar el turno
+    guion = [con_card, [{"type": "text", "text": ""}]]
+    stops = ["tool_use", "end_turn"]
+
+    async def encadenado(messages, store, modelo=None):
+        bloques, stop = guion.pop(0), stops.pop(0)
+        yield SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(**b) for b in bloques],
+                              model_dump=lambda **kw: {"content": bloques})
+
+    final = asyncio.run(correr(encadenado))
+    assert final["cards"] and final["suggestions"] == agent.CHIPS_CON_TARJETAS["es"]
+
+    sin_card = [{"type": "text", "text": "<msg_1>¿De dónde viene el agua?</msg_1>"
+                                         "<suggested_1>Es lluvia</suggested_1>"
+                                         "<suggested_2>Es tubería</suggested_2>"
+                                         "<suggested_3>No sé</suggested_3>"}]
+    final = asyncio.run(correr(_turno(sin_card)))
+    assert not final["cards"] and final["suggestions"] == ["Es lluvia", "Es tubería", "No sé"]
 
 
 def test_quoting_no_toca_al_asistente():
@@ -737,6 +996,9 @@ if __name__ == "__main__":
     test_search_catalog()
     test_orden_de_tools()
     test_show_product_card()
+    test_mostrar_pasos_y_paso()
+    test_guardar_ficha()
+    test_con_imagenes_viejas()
     test_calculate()
     test_loop_despacha_el_tool()
     test_loop_retoma_pause_turn()
@@ -754,6 +1016,7 @@ if __name__ == "__main__":
     test_store_description()
     test_split_reply()
     test_texto_de_todas_las_vueltas()
+    test_chips_fijos_con_cards()
     test_quoting_no_toca_al_asistente()
     test_quoting_line_toma_precio_del_catalogo()
     test_quoting_totales()

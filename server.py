@@ -194,11 +194,27 @@ def _image_persister(store_id):
     return persist_image
 
 
-async def procesar_turno(session_id, mensaje, store, log_event=None, persist_image=None, image=None):
+def _fact_persister(store_id):
+    """Callback async que agent.guardar_ficha usa (vía tool_funcs) para guardar
+    en la DB un dato recién investigado en internet. Mismo patrón que
+    _image_persister: un fallo al guardar no tumba el turno del cliente -- el
+    dato simplemente se vuelve a investigar la próxima vez que haga falta."""
+    async def persist_fact(sku, clave, valor, fuente):
+        try:
+            await db.upsert_product_fact(store_id, sku, clave, valor, fuente)
+        except Exception:
+            log.exception("no se pudo guardar la ficha %s de %s (tienda %s)", clave, sku, store_id)
+
+    return persist_fact
+
+
+async def procesar_turno(session_id, mensaje, store, log_event=None, persist_image=None, image=None,
+                         persist_fact=None):
     """Serializa el turno contra su sesión y persiste el historial. Async
     generator de dicts listos para SSE: {"status": ...} en vivo, y
-    {"messages", "cards", "suggestions"} al cerrar — "messages" es una lista de
-    burbujas (<msg_n> del modelo, ver agent.split_reply), no un solo string.
+    {"messages", "cards", "suggestions", "pasos"} al cerrar — "messages" es una lista de
+    burbujas (<msg_n> del modelo, ver agent.split_reply), no un solo string. "pasos" es
+    la lista de agent.mostrar_pasos, o None si el turno no mostró un trabajo completo.
 
     `image` (M12): dict `{media_type, data}` ya validado por chat_endpoint, o
     None. Se le pasa tal cual a agent.responder_stream — no se persiste aquí.
@@ -212,18 +228,21 @@ async def procesar_turno(session_id, mensaje, store, log_event=None, persist_ima
         try:
             async with asyncio.timeout(TURN_DEADLINE):
                 async for paso in agent.responder_stream(
-                    sess.historial, mensaje, store, log_event, persist_image, image
+                    sess.historial, mensaje, store, log_event, persist_image, image,
+                    persist_fact=persist_fact,
                 ):
                     if isinstance(paso, str):
                         yield {"status": paso}
                         continue
                     sess.historial = _historial_inicial(store) if paso.get("reset") else paso["historial"]
                     sess.last_seen = time.monotonic()
-                    yield {"messages": paso["messages"], "cards": paso["cards"], "suggestions": paso.get("suggestions", [])}
+                    yield {"messages": paso["messages"], "cards": paso["cards"],
+                           "suggestions": paso.get("suggestions", []), "pasos": paso.get("pasos")}
         except TimeoutError:
             # Venció el deadline: no se toca sess.historial (invariante de MC.3).
             log.warning("turno excedió %ss (sesión %s)", TURN_DEADLINE, session_id)
-            yield {"messages": ["Esto está tardando más de lo normal. ¿Me repites la pregunta?"], "cards": [], "suggestions": []}
+            yield {"messages": ["Esto está tardando más de lo normal. ¿Me repites la pregunta?"],
+                   "cards": [], "suggestions": [], "pasos": None}
 
 
 # M12: fotos del cliente en el chat — solo planes con `chat_photos` (plans.py).
@@ -264,9 +283,11 @@ async def chat_endpoint(req: ChatRequest):
         image = {"media_type": req.image.media_type, "data": req.image.data}
     log_event = _event_logger(store.id, req.session_id)
     persist_image = _image_persister(store.id)
+    persist_fact = _fact_persister(store.id)
 
     async def eventos():
-        async for paso in procesar_turno(req.session_id, req.message, store, log_event, persist_image, image):
+        async for paso in procesar_turno(req.session_id, req.message, store, log_event, persist_image, image,
+                                         persist_fact):
             yield f"data: {json.dumps(paso, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(eventos(), media_type="text/event-stream")
