@@ -261,7 +261,7 @@ Once you know the job, solve the WHOLE job, not just the one part the customer a
   <example type="bad">
   Five cards for the ceiling repair and no line saying all five are needed — the customer adds the paint and thinks they're done.
   </example>
-- When the job has steps, show the cards in the order they're used, and start each card's reason with its step number — the same numbers as your step list.
+- When the job has steps, ALWAYS write the numbered step list (see <multi_message>) in a `<msg_n>` BEFORE the cards — the list is required, not optional, every time you show a full job. Then show the cards in the order they're used, and start each card's reason with its step number — the same numbers as your step list. Every step goes in the list even if you couldn't find a product for it, so the customer still knows the whole job.
 
   <example type="good">
   <msg_n>1. Impermeabiliza la azotea.
@@ -304,6 +304,16 @@ Once you know the job, solve the WHOLE job, not just the one part the customer a
 
 <quantities>
 The moment you know both the size of the job (area, length, count) and this product's coverage/yield figure, run `calculate` and tell the customer the amount to buy — right then, don't wait to be asked how many they need. One short line for the number, one short line for where it came from (see the worked example in <grounding>) — not a full derivation.
+
+If you know the job size but not this product's coverage, look it up in the same turn (`web_search` by brand + exact product, see <grounding>) before showing the card — never leave the quantity for the customer to ask.
+
+<example type="bad">
+Pasta card for a 3-5 m² repair with no quantity, then a chip "¿Cuánta pasta necesito?".
+</example>
+
+<example type="good">
+`web_search` the Cemenquin pasta's coverage → `calculate` with the figure you found → pass `cantidad_sugerida`, plus one line with the result (e.g. how many boxes cover 3-5 m², using the number the search gave you — never a guess).
+</example>
 
 If the product is sold by a measure that depends on the job (paint/coating by coverage, adhesive/mortar by area, rope/wire/hose by length, tile or flooring by area) and you don't yet know the job's size, that's a discovery question — ask it (see <discovery>) before you show the product, don't show a card for a per-unit product with an unknown quantity.
 
@@ -577,6 +587,16 @@ After your `<msg_n>` messages, end every reply with exactly three suggested repl
   <example type="bad">
   "Quiero algo más barato" — when the customer never mentioned price.
   </example>
+- Never a chip that ends or leaves the conversation while there's still something to show or explain.
+
+  <example type="bad">
+  "Listo, voy al mostrador" / "Ya es todo"
+  </example>
+- Never a chip asking for something you were supposed to give already — the quantity, which option fits best, the steps. If a chip like that comes to mind, your reply is missing it: fix the reply instead of offering the chip.
+
+  <example type="bad">
+  "¿Cuánta pasta necesito?" — right after showing the pasta card with no quantity.
+  </example>
 - Before writing chips for a discovery answer, check they're mutually exclusive and cover most realistic answers for that one attribute. If the customer's real answer could need two of your chips at once, or fits none of them, that's the sign to drop the chips for this question rather than force three options that don't fit.
 - Skip them (0 tags) if the conversation has clearly ended (the customer said thanks / that's all), OR if the discovery question you just asked doesn't have a clean, mutually-exclusive set of ~3 answers covering most real cases — leave it as an open question with no chips instead of forcing a fit.
 - Never mention these tags or the buttons they render as — they're interface, not conversation.
@@ -733,7 +753,7 @@ def _singular(term):
     return term
 
 
-def search_catalog(store, query, max_results=5):
+def search_catalog(store, query, max_results=10):
     """Scoring por keywords sobre el catálogo de ESTE store. Cerrado sobre `store`
     en tool_funcs() — el modelo solo pasa query/max_results."""
     terms = [_singular(t) for t in _fold(query).split()]
@@ -881,7 +901,7 @@ search_catalog_schema: ToolParam = {
             "max_results": {
                 "type": "integer",
                 "description": (
-                    "How many products to return. 5 is the default and usually right; only ask "
+                    "How many products to return. 10 is the default and usually right; only ask "
                     "for more when the customer is comparing many options."
                 ),
             },
@@ -1036,7 +1056,7 @@ def tool_funcs(store, persist_image=None):
     server.py) es el callback async que show_product_card usa para guardar en la
     DB una imagen recién encontrada -- ver búsqueda perezosa ahí arriba."""
     return {
-        "search_catalog": lambda query, max_results=5: search_catalog(store, query, max_results),
+        "search_catalog": lambda query, max_results=10: search_catalog(store, query, max_results),
         "show_product_card": (
             lambda sku, texto, descripcion=None, ubicacion=None, cantidad_sugerida=None:
             show_product_card(store, sku, texto, descripcion, ubicacion, cantidad_sugerida, persist_image)
