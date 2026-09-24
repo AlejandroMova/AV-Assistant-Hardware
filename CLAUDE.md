@@ -102,7 +102,7 @@ Cuando el CSV no trae ni imagen ni instructivo, hay dos mecanismos en cascada, e
 
 ### Fichas de producto (`<product_facts>`, `guardar_ficha`) — la misma idea, para datos en vez de imágenes
 
-El nombre de un producto del CSV rara vez dice para qué sirve — "PINTURA SOLARTEX ACRILICO BLANCA CUB 19 LTS" no dice interior o exterior. Con dos modelos (Haiku y Sonnet) probados en la misma conversación real, los dos recomendaron la pintura exterior para un techo por dentro, porque el nombre no distingue y el catálogo no tenía nada más explícito — no era un fallo del modelo, era falta de dato. `<product_facts>` en `SYSTEM_GENERIC` le dice al modelo cuándo investigar (solo si la elección o la cantidad dependen del dato, nunca para herramientas simples), qué clave buscar por tipo de producto (pintura: `tipo`, `interior_exterior`, `superficie`, `rendimiento`, `manos`, `tiempo_secado`; impermeabilizante, pasta/aplanado, adhesivo/sellador, cada uno con su lista) y dónde buscar en orden: `manual_url` si ya lo trae → `web_fetch` directo, si no, `web_search("<marca> <nombre> ficha técnica")` por la marca exacta, y si no hay nada de la marca, no se guarda nada (se puede seguir contestando con lo encontrado, marcado como aproximado, per `<grounding>`).
+El nombre de un producto del CSV rara vez dice para qué sirve — "PINTURA SOLARTEX ACRILICO BLANCA CUB 19 LTS" no dice interior o exterior. Con dos modelos (Haiku y Sonnet) probados en la misma conversación real, los dos recomendaron la pintura exterior para un techo por dentro, porque el nombre no distingue y el catálogo no tenía nada más explícito — no era un fallo del modelo, era falta de dato. `<product_facts>` en `SYSTEM_GENERIC` le dice al modelo cuándo investigar (solo si la elección o la cantidad dependen del dato, nunca para herramientas simples), qué clave buscar por tipo de producto (pintura: `tipo`, `interior_exterior`, `superficie`, `rendimiento`, `manos`, `tiempo_secado`; impermeabilizante, pasta/aplanado, adhesivo/sellador, cada uno con su lista) y dónde buscar en orden: `manual_url` si ya lo trae → `web_fetch` directo, si no, `web_search("<marca> <nombre> ficha técnica")` por la marca exacta, y si no hay nada de la marca, no se guarda nada. Para cifras técnicas (rendimiento, manos) sin ficha de la marca no se da número ni estimación: se manda al vendedor con `<handoff/>` (ver `<quantities>`).
 
 `guardar_ficha(sku, clave, valor, fuente)` es el tool — mismo patrón que la búsqueda perezosa de imagen de arriba, pero por `(sku, clave)` en vez de solo `sku`, y en su propia tabla `product_facts` (`schema/009_product_facts.sql`). Varios datos por producto, cada uno guardado aparte, en vez de un blob de texto — así el modelo puede pedir solo `rendimiento` de un producto sin tener que releer todo lo que ya se sabía de él. La clave es texto abierto (no un enum cerrado) para no tener que tocar el schema cada vez que un producto nuevo necesite un dato que la lista no previó, pero el prompt sugiere nombres fijos (`tipo`, `uso`, `interior_exterior`, `superficie`, `rendimiento`, `presentacion`, `tiempo_secado`, `manos`, `compatibilidad`, `advertencia`) para que no terminen "rendimiento" y "cobertura" como dos datos distintos que dicen lo mismo; `agent._CLAVE_RE` normaliza a minúsculas + guion bajo (`agent._fold` + `re.sub`) antes de guardar.
 
@@ -206,8 +206,12 @@ muestra "Resueltas vs. al vendedor" (sesiones con `handoff` / sesiones con `user
 "Qué se manda al vendedor" (esos mensajes). Un producto que no está en el catálogo NO es
 derivación — eso ya lo cuenta "Sin resultado".
 
-Cantidades (`<quantities>`): solo si el cliente las pide o da la medida — ya no se calculan
-por iniciativa propia. Una pregunta solo se hace si su respuesta cambia QUÉ producto se
+Cantidades (`<quantities>`): en cuanto el cliente da la medida ("son 20 m²") — no hace falta
+que pregunte "¿cuánto?". El rendimiento sale SOLO de la `ficha` o de la ficha técnica de la
+marca (`web_fetch` al `manual_url`, si no `web_search`), sin pedir permiso para buscar, y se
+guarda con `guardar_ficha` antes de contestar. Nunca de memoria ni como "estimación general" —
+salió en producción (Haiku dijo "rinde 10 m² por mano" sin buscar y luego ofreció un chip de
+estimación). Si la marca no publica el dato: sin número, al vendedor con `<handoff/>`. Una pregunta solo se hace si su respuesta cambia QUÉ producto se
 muestra; si no, se muestran las cards directo.
 
 **Siempre card, nunca "¿te la muestro?"**: un producto confirmado en el catálogo se muestra con
