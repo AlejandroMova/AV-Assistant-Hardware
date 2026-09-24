@@ -194,12 +194,14 @@ sin decidirlo.
 `<simple_or_complex>` en `SYSTEM_GENERIC` es la regla que decide:
 
 - **Simple (lo contesta):** el cliente nombra un producto o tipo de producto ("pegamento para
-  madera", "pilas AA"), o hace una pregunta concreta sobre un producto (precio, dónde está,
-  interior/exterior, cuánto comprar para una medida que él da) — y a lo mucho UNA pregunta
-  basta para elegir cuál.
-- **Complejo (al vendedor):** el cliente describe un problema o síntoma en vez de un producto
-  ("tengo humedad", "gotea la llave"), el trabajo necesita varios productos distintos, o haría
-  falta más de una pregunta. Respuesta: que hable con un vendedor en el mostrador, y que si ya
+  madera", "pilas AA"), o pregunta algo concreto sobre uno (precio, dónde está, cuánto
+  comprar). Solo pregunta si la respuesta cambia QUÉ producto o CUÁNTO comprar; una pregunta
+  por mensaje, máximo dos en la conversación (contadas en el historial, no predichas — el
+  modelo predice mal cuántas va a necesitar; así juntó "¿m²? ¿interior o exterior?" en un
+  solo mensaje y los chips solo contestaban una). Si tras dos respuestas no sabe cuál, al vendedor.
+- **Complejo (al vendedor, sin preguntar nada):** el cliente describe un problema o síntoma en
+  vez de un producto ("tengo humedad", "gotea la llave"), o el trabajo necesita varios
+  productos distintos. Se decide por lo que dice el cliente, no por contar preguntas. Respuesta: que hable con un vendedor en el mostrador, y que si ya
   sabe qué producto busca, le dice dónde está. Sin chips, sin productos, sin adivinar la causa.
   Una foto de un daño cuenta como complejo (`<photos>`).
 
@@ -215,8 +217,7 @@ que pregunte "¿cuánto?". El rendimiento sale SOLO de la `ficha` o de la ficha 
 marca (`web_fetch` al `manual_url`, si no `web_search`), sin pedir permiso para buscar, y se
 guarda con `guardar_ficha` antes de contestar. Nunca de memoria ni como "estimación general" —
 salió en producción (Haiku dijo "rinde 10 m² por mano" sin buscar y luego ofreció un chip de
-estimación). Si la marca no publica el dato: sin número, al vendedor con `<handoff/>`. Una pregunta solo se hace si su respuesta cambia QUÉ producto se
-muestra; si no, se muestran las cards directo.
+estimación). Si la marca no publica el dato: sin número, al vendedor con `<handoff/>`.
 
 **Siempre card, nunca "¿te la muestro?"**: un producto confirmado en el catálogo se muestra con
 `show_product_card`, nunca descrito en texto ni ofrecido con permiso. En comparaciones, una
