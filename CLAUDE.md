@@ -224,6 +224,12 @@ muestra "Resueltas vs. al vendedor" (sesiones con `handoff` / sesiones con `user
 "Qué se manda al vendedor" (esos mensajes). Un producto que no está en el catálogo NO es
 derivación — eso ya lo cuenta "Sin resultado".
 
+**Trabajo manual en tienda** (mezclar/tintar pintura, cortar cable/tubo/vidrio/madera, copiar
+llaves): el bot pregunta si lo necesita (una pregunta más). Si no (solo la base, el rollo
+completo), card normal sin handoff. Si sí, card + "pídelo en el mostrador" + `<handoff/>` —
+cuenta como derivación, y es el único handoff que sí muestra card (`responder_stream` ya lo
+soporta: con handoff y cards, registra el handoff y pone `CHIPS_CON_TARJETAS`).
+
 Cantidades (`<quantities>`): en cuanto el cliente da la medida ("son 20 m²") — no hace falta
 que pregunte "¿cuánto?". Si la cantidad depende de cuánto rinde el producto (pintura,
 impermeabilizante, pasta), el rendimiento sale SOLO de la ficha técnica de la marca leída en
@@ -233,9 +239,12 @@ salió en producción (Haiku dijo "rinde 10 m² por mano" sin buscar y luego ofr
 estimación). Si la marca no publica el dato: sin número, al vendedor con `<handoff/>`.
 Dato técnico vs. opción del cliente: el rendimiento y el tamaño de cada presentación son dato
 técnico (ficha o nombre; el galón NO es 3.785 L por default — el de pintura en México suele ser
-4 L, sale del nombre o la ficha); el área y las manos son del cliente — si no dice manos, las que recomienda la ficha, y si no, 2, diciéndolo
-en el mensaje (preguntarlo costaría una pregunta). Con la medida en mano se calcula sin
-preguntar "¿quieres que te calcule?" y se enseña la cuenta.
+4 L, sale del nombre o la ficha); la medida y lo que el cliente elija son del cliente. Reglas generales, sin
+fórmula fija: cada dato técnico se usa tal como lo dice la fuente, con lo que ya incluye (un
+rendimiento "a 2 manos" ya trae las manos — salió en producción: el bot multiplicó otra vez por
+2 porque el prompt traía la forma "<m²> × <manos> ÷ <rendimiento>"); un rango nunca se promedia,
+se usa el extremo que pide más producto. Con la medida en mano se calcula sin preguntar
+"¿quieres que te calcule?" y se enseñan los números usados y su fuente.
 **Candado de `calculate`** (`agent._run_tools` y su espejo en `run_conversation`): una
 `show_product_card` con `cantidad_sugerida` regresa `is_error` si en una vuelta anterior del
 turno no hubo `calculate` — el log de producción mostró que Haiku nunca la llamaba (3 llamadas:
