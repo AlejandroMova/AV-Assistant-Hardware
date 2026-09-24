@@ -7,12 +7,14 @@
 # toda tienda y es el bloque de cache compartido (ver CLAUDE.md, prompt caching).
 import ast
 import asyncio
+import difflib
 import inspect
 import json
 import logging
 import operator
 import os
 import re
+import unicodedata
 from dataclasses import dataclass
 
 import anthropic
@@ -448,15 +450,43 @@ def load_catalog(path):
 SEARCHABLE_FIELDS = ("name", "description", "category", "brand")
 
 
+def _fold(text):
+    """minúsculas y sin acentos -- los exports de POS vienen en MAYÚSCULAS sin
+    acentos ("ESPATULA") y el modelo busca en español correcto ("espátula")."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
+
+
+def _singular(term):
+    # ponytail: plural español ingenuo ("martillos"->"martillo", "pinceles"->"pincel").
+    # Como el match es por substring, recortar de más ("llaves"->"llav") no estorba.
+    if len(term) > 4 and term.endswith("s"):
+        return term[:-2] if term.endswith("es") else term[:-1]
+    return term
+
+
 def search_catalog(store, query, max_results=5):
     """Scoring por keywords sobre el catálogo de ESTE store. Cerrado sobre `store`
     en tool_funcs() — el modelo solo pasa query/max_results."""
-    terms = query.lower().split()
+    terms = [_singular(t) for t in _fold(query).split()]
+    haystacks = [
+        (_fold(" ".join(str(row[f] or "") for f in SEARCHABLE_FIELDS)), row) for row in store.catalog
+    ]
+
+    # Error de dedo ("espatla"): un término que no aparece en ningún producto se
+    # cambia por la palabra más parecida del catálogo.
+    # ponytail: difflib recorre todo el vocabulario (~100ms con 9k productos) y solo
+    # corre si algún término no pegó; si pesa, cachear el vocabulario por store.
+    if any(not any(t in h for h, _ in haystacks) for t in terms):
+        vocab = {w for h, _ in haystacks for w in h.split()}
+        terms = [
+            t if any(t in h for h, _ in haystacks)
+            else next(iter(difflib.get_close_matches(t, vocab, n=1, cutoff=0.8)), t)
+            for t in terms
+        ]
 
     matches = []
-    for row in store.catalog:
-        haystack = " ".join(str(row[f] or "") for f in SEARCHABLE_FIELDS).lower()
-        # ponytail: score = cuántos términos aparecen. Sin fuzzy ni embeddings.
+    for haystack, row in haystacks:
+        # ponytail: score = cuántos términos aparecen. Sin embeddings.
         score = sum(term in haystack for term in terms)
         if score:
             matches.append((score, row))
@@ -557,7 +587,9 @@ search_catalog_schema: ToolParam = {
         "What you must never invent is the products themselves. SKUs, prices and stock come only "
         "from this tool's results — never from general knowledge, never from what a hardware "
         "store 'usually' stocks. An empty list means this store has nothing matching: say so and "
-        "offer the closest thing it does carry, or send the customer to a staff member.\n\n"
+        "offer the closest thing it does carry, or send the customer to a staff member. Before "
+        "concluding the store doesn't carry something, retry with synonyms or a broader term "
+        "('rasqueta' → 'espátula', 'taladro inalámbrico' → 'taladro').\n\n"
         "Pass plain keywords in whatever language the customer used. Results are ranked by how "
         "many keywords match. Searching several times with different wording is fine and often "
         "better than one long query."

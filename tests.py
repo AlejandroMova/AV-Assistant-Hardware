@@ -81,6 +81,12 @@ def test_search_catalog():
     assert [r["sku"] for r in search_catalog("dewalt")] == ["TL-1042"]
     # el score ordena: 2 términos le ganan a 1
     assert search_catalog("tubo pvc")[0]["sku"] == "PL-4410"
+    # acentos no importan: exports de POS vienen sin ellos ("ESPATULA")
+    assert search_catalog("pintura impermeable") == search_catalog("PINTURA IMPERMEABLE")
+    assert search_catalog("dewált") == search_catalog("dewalt") != []
+    # plural y error de dedo
+    assert search_catalog("martillos") and search_catalog("martillos") == search_catalog("martillo")
+    assert search_catalog("martilo") == search_catalog("martillo")
     # sin match no inventa nada
     assert search_catalog("unicornio") == []
     # respeta max_results
