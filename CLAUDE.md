@@ -58,7 +58,7 @@ Onboarding de una tienda nueva = correrla, leer los warnings, y si aparece un he
 
 Deja el resultado en `CATALOG` (lista de dicts en memoria). `price` sale como `float`, `stock` como `int`; si el export viene sucio conserva el string crudo en vez de fallar.
 
-### `search_catalog(query, max_results=5)` — el tool
+### `search_catalog(query, max_results=25)` — el tool
 
 Lee `CATALOG` **desde memoria, nunca el disco**. Esa es la razón de tener las dos funciones separadas: si estuvieran juntas, cada pregunta de cada cliente re-abriría y re-parsearía el CSV completo.
 
@@ -195,10 +195,20 @@ sin decidirlo.
 
 - **Simple (lo contesta):** el cliente nombra un producto o tipo de producto ("pegamento para
   madera", "pilas AA"), o pregunta algo concreto sobre uno (precio, dónde está, cuánto
-  comprar). Solo pregunta si la respuesta cambia QUÉ producto o CUÁNTO comprar; una pregunta
-  por mensaje, máximo dos en la conversación (contadas en el historial, no predichas — el
-  modelo predice mal cuántas va a necesitar; así juntó "¿m²? ¿interior o exterior?" en un
-  solo mensaje y los chips solo contestaban una). Si tras dos respuestas no sabe cuál, al vendedor.
+  comprar). Solo pregunta si la respuesta cambia QUÉ producto o CUÁNTO comprar, y una pregunta
+  por mensaje (juntó "¿m²? ¿interior o exterior?" en uno y los chips solo contestaban una).
+  Sin límite fijo de preguntas: un límite de dos dejó fuera el color de la pintura, que sí
+  cambia el SKU (blanca vs. base pastel/tint/deep). Tres pasos: (1) discovery antes de buscar,
+  hasta dos preguntas para entender qué quiere hacer el cliente (para qué, dónde va, qué
+  superficie) — sus respuestas dan las palabras para buscar; nunca atributos del producto de
+  memoria ("¿mate o satinada?"); se saltan si la petición ya lo dice; (2) buscar; (3) afinar
+  SOLO con los resultados: se pregunta por lo que distingue a los productos que sirven
+  (color/base, tipo, presentación), cada respuesta posible debe dejar un grupo concreto, y si
+  los resultados no difieren en algo, no se pregunta — así funciona para cualquier producto
+  sin una lista por categoría. En los tres
+  pasos, siempre sobre el producto, nunca sobre la situación del cliente (eso es diagnosticar
+  → vendedor). Los m² van al final (cambian cuánto, no cuál). Diferencias de gusto (acabado)
+  no se preguntan: una card por opción.
 - **Complejo (al vendedor, sin preguntar nada):** el cliente describe un problema o síntoma en
   vez de un producto ("tengo humedad", "gotea la llave"), o el trabajo necesita varios
   productos distintos. Se decide por lo que dice el cliente, no por contar preguntas. Respuesta: que hable con un vendedor en el mostrador, y que si ya
