@@ -218,10 +218,17 @@ marca (`web_fetch` al `manual_url`, si no `web_search`), sin pedir permiso para 
 guarda con `guardar_ficha` antes de contestar. Nunca de memoria ni como "estimación general" —
 salió en producción (Haiku dijo "rinde 10 m² por mano" sin buscar y luego ofreció un chip de
 estimación). Si la marca no publica el dato: sin número, al vendedor con `<handoff/>`.
+Dato técnico vs. opción del cliente: el rendimiento es dato técnico (solo ficha); el área y las
+manos son del cliente — si no dice manos, las que recomienda la ficha, y si no, 2, diciéndolo
+en el mensaje (preguntarlo costaría una pregunta). Con la medida en mano se calcula sin
+preguntar "¿quieres que te calcule?" y se enseña la cuenta ("20 m² × 2 manos ÷ 10 m²/L = 4 L").
+La medida se pide con pregunta abierta y SIN chips: un chip "Entre 10 y 50 m²" no se puede
+calcular y obligaba a volver a preguntar (salió en producción).
 
 **Siempre card, nunca "¿te la muestro?"**: un producto confirmado en el catálogo se muestra con
 `show_product_card`, nunca descrito en texto ni ofrecido con permiso. En comparaciones, una
-card por opción.
+card por opción. Tampoco se nombra un producto sin su card en la misma respuesta — si todavía
+se está preguntando, no se nombra (salió en producción: "Tengo la Multitono Max… ¿cuántos m²?").
 
 Los chips no los escribe el modelo cuando hay cards: `<suggested_replies>` le pide no
 escribir `<suggested_n>` en ese caso, y `responder_stream` los pisa con `CHIPS_CON_TARJETAS`
