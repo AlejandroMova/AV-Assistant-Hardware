@@ -225,10 +225,18 @@ muestra "Resueltas vs. al vendedor" (sesiones con `handoff` / sesiones con `user
 derivación — eso ya lo cuenta "Sin resultado".
 
 **Trabajo manual en tienda** (mezclar/tintar pintura, cortar cable/tubo/vidrio/madera, copiar
-llaves): el bot pregunta si lo necesita (una pregunta más). Si no (solo la base, el rollo
-completo), card normal sin handoff. Si sí, card + "pídelo en el mostrador" + `<handoff/>` —
-cuenta como derivación, y es el único handoff que sí muestra card (`responder_stream` ya lo
-soporta: con handoff y cards, registra el handoff y pone `CHIPS_CON_TARJETAS`).
+llaves): el bot pregunta si lo necesita en cuanto aparece la necesidad (pintura de color:
+"¿Necesitas que te la mezclemos o solo quieres llevarte la base?" — excepción al límite de dos
+preguntas antes de buscar). Si no (solo la base, el rollo completo), busca y card normal sin
+handoff. Si sí, handoff puro: "pasa al mostrador" + `<handoff/>`, **sin card y sin calcular
+cantidad** — el mostrador resuelve las dos cosas. Antes mostraba la card del producto y salió
+en producción que eso empujaba al modelo a presentar una pintura que no es base como "lista
+para tintar" (la 1801 VINIYL ACRYL, justo el ejemplo "bad" de `<grounding>`).
+
+**Nombres del POS ≠ palabras del cliente.** "4702 GALON MULTITONO BASE TINT" no dice "pintura"
+ni "interior", así que `search_catalog("pintura interior color")` nunca la trae. `<tools>` le
+pide al modelo que, en cuanto un resultado sirve, busque de nuevo por la palabra de la línea
+(`multitono`) para ver todas sus versiones y presentaciones.
 
 Cantidades (`<quantities>`): en cuanto el cliente da la medida ("son 20 m²") — no hace falta
 que pregunte "¿cuánto?". Si la cantidad depende de cuánto rinde el producto (pintura,
@@ -243,7 +251,11 @@ técnico (ficha o nombre; el galón NO es 3.785 L por default — el de pintura 
 fórmula fija: cada dato técnico se usa tal como lo dice la fuente, con lo que ya incluye (un
 rendimiento "a 2 manos" ya trae las manos — salió en producción: el bot multiplicó otra vez por
 2 porque el prompt traía la forma "<m²> × <manos> ÷ <rendimiento>"); un rango nunca se promedia,
-se usa el extremo que pide más producto. Con la medida en mano se calcula sin preguntar
+se usa el extremo que pide más producto (el rendimiento más bajo). Presentaciones: se calcula
+cuántas unidades y el total de CADA presentación y se sugiere la más barata — varias chicas
+suelen salir más baratas que una grande (salió en producción: 30 m² → cubeta de $2,388 cuando
+dos galones costaban $1,105, porque la regla decía "la presentación que cubra la cantidad", en
+singular). Si el nombre no dice cuánto trae ("GALON" sin litros), sale de la misma ficha. Con la medida en mano se calcula sin preguntar
 "¿quieres que te calcule?" y se enseñan los números usados y su fuente.
 **Candado de `calculate`** (`agent._run_tools` y su espejo en `run_conversation`): una
 `show_product_card` con `cantidad_sugerida` regresa `is_error` si en una vuelta anterior del
