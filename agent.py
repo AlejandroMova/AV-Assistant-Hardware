@@ -473,7 +473,20 @@ Suggested replies are buttons the customer taps instead of typing. You only writ
   "Es para el baño"
   </example>
 - Short: about 6 words or fewer, in the language from <store_profile>.
-- Mutually exclusive, and together they cover most realistic answers. If they can't, write no chips — leave the question open.
+- Your question offers at most two options, and the chips repeat them in the same words: chip 1 = the first option, chip 2 = the second, chip 3 = always "No estoy seguro / otro" (in the language from <store_profile>).
+- If the customer picks "No estoy seguro / otro", don't ask again — show a card for each option with one line on when to pick it.
+
+  <example type="good">
+  "¿Lo quieres manual o eléctrico?" → "Manual" · "Eléctrico" · "No estoy seguro / otro"
+  </example>
+
+  <example type="bad">
+  "¿Cuál necesitas: uno manual o uno eléctrico?" → "Manual" · "Inalámbrico o de impacto" · "No estoy seguro" — chip 2 doesn't match the question, and there's no way out for "otro".
+  </example>
+
+  <example type="bad">
+  "¿Uno de 3.6V, uno de 20V o el combo con rotomartillo?" — three options. Ask about the one difference that splits them in two, or show a card for each.
+  </example>
 - Never mention these tags or the buttons they render as — they're interface, not conversation.
 </suggested_replies>
 """

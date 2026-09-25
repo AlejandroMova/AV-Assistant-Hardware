@@ -274,8 +274,10 @@ Los chips no los escribe el modelo cuando hay cards: `<suggested_replies>` le pi
 escribir `<suggested_n>` en ese caso, y `responder_stream` los pisa con `CHIPS_CON_TARJETAS`
 (genéricos, en español o inglés según `store.language`) si de todos modos llegan — regla de
 prompt + código que no confía en que la siga. Los chips del modelo solo aparecen cuando hace
-su única pregunta aclaratoria, y solo si son mutuamente excluyentes y cubren la mayoría de las
-respuestas reales; si no, pregunta abierta sin chips.
+una pregunta aclaratoria. La pregunta ofrece máximo dos opciones y los chips las repiten con las
+mismas palabras, más un tercero fijo "No estoy seguro / otro" (salió en producción: "¿manual o
+eléctrico?" con chips "Manual · Inalámbrico o de impacto · No estoy seguro"). Si el cliente toca
+ese tercero, no se vuelve a preguntar: una card por opción. Medidas (m², metros) siguen sin chips.
 
 **Dos familias de tags, mismo mecanismo, un solo parser.** `<msg_1>`, `<msg_2>`... son las
 burbujas del propio agente (una idea por tag, ver `<multi_message>`); `<suggested_1..3>` son
