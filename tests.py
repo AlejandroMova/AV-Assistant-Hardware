@@ -235,6 +235,14 @@ def test_cantidad_sin_calculate_se_rechaza():
     sin_cantidad, cards, _ = asyncio.run(agent._run_tools(tarjeta(), funcs))
     assert not sin_cantidad[0]["is_error"] and len(cards) == 1
 
+    # El número lo dijo el cliente ("10 sacos"): no hay cuenta que hacer, pasa sin calculate.
+    dicho, cards, _ = asyncio.run(agent._run_tools(tarjeta(cantidad_sugerida=10), funcs,
+                                                   texto_usuario="necesito 10 sacos de cemento"))
+    assert not dicho[0]["is_error"] and cards[0]["cantidad_sugerida"] == 10
+    otro, _, _ = asyncio.run(agent._run_tools(tarjeta(cantidad_sugerida=4), funcs,
+                                              texto_usuario="necesito 10 sacos de cemento"))
+    assert otro[0]["is_error"]
+
 
 def test_con_imagenes_viejas():
     """db._con_imagenes_viejas: preserva la imagen ya encontrada por búsqueda
@@ -836,6 +844,11 @@ def test_texto_de_todas_las_vueltas():
 
     # fallback de siempre: sin <msg_n> en ninguna vuelta, el texto de la última va entero
     assert agent.juntar_vueltas(["", "Hola"]) == (["Hola"], [])
+
+    # reintento tras un tool con error: el modelo reescribe la misma burbuja -> sale una vez
+    assert agent.juntar_vueltas(["<msg_1>Tenemos cemento.</msg_1>", "<msg_1>Tenemos cemento.</msg_1>",
+                                 "<msg_1>Agrega los 10 sacos.</msg_1>"])[0] == [
+        "Tenemos cemento.", "Agrega los 10 sacos."]
 
     # notebook: run_conversation también junta el texto de todas las vueltas
     guion_nb = [

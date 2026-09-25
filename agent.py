@@ -149,12 +149,14 @@ def juntar_vueltas(textos: list[str]) -> tuple[list[str], list[str]]:
     última vuelta tiraba ese texto y llegaban cards sin nada arriba (bug real).
     Solo cuentan los <msg_n> — texto suelto de una vuelta intermedia ("déjame
     buscar...") no se muestra. Chips: los de la última vuelta que traiga, para
-    no repetirlos. Si ninguna vuelta usó <msg_n>, mismo fallback de siempre."""
+    no repetirlos. Si ninguna vuelta usó <msg_n>, mismo fallback de siempre.
+    Una burbuja idéntica a otra del turno se tira: cuando un tool regresa error,
+    el modelo reintenta y vuelve a escribir el mismo texto (bug real, "10 sacos")."""
     mensajes, chips = [], []
     for texto in textos:
         sin_sugeridos, sugeridos = _extraer_tags(texto, "suggested")
         _, msgs = _extraer_tags(sin_sugeridos, "msg")
-        mensajes += msgs
+        mensajes += [m for m in msgs if m not in mensajes]
         if sugeridos:
             chips = sugeridos
     if not mensajes:
@@ -1156,7 +1158,7 @@ STATUS_LABELS = {
 }
 
 
-async def _run_tools(content, funcs, usadas=frozenset()):
+async def _run_tools(content, funcs, usadas=frozenset(), texto_usuario=""):
     """Regresa (tool_results_para_claude, product_cards, eventos).
 
     `eventos` son los dicts que server.py escribe a la tabla `events` (M2, punto 6;
@@ -1174,8 +1176,12 @@ async def _run_tools(content, funcs, usadas=frozenset()):
             # <quantities>: el modelo se saltaba calculate y hacía la cuenta de memoria.
             # Solo cuenta un calculate de una vuelta ANTERIOR: en la misma vuelta todavía
             # no tenía el resultado. ponytail: por turno, no por conversación.
-            if (block.name == "show_product_card" and block.input.get("cantidad_sugerida")
-                    and "calculate" not in usadas):
+            # Excepción: el número lo dijo el cliente ("10 sacos") — no hay cuenta que
+            # hacer, y rechazarlo hacía que el modelo reintentara y repitiera su texto.
+            # ponytail: "30 m²" también deja pasar un 30 sin calcular; raro y se nota.
+            cantidad = block.input.get("cantidad_sugerida")
+            if (block.name == "show_product_card" and cantidad and "calculate" not in usadas
+                    and str(cantidad) not in re.findall(r"\d+", texto_usuario or "")):
                 raise ValueError("Usa `calculate` antes de dar cantidad_sugerida — no hagas la cuenta tú.")
             output = funcs[block.name](**block.input)
             if inspect.isawaitable(output):
@@ -1325,7 +1331,7 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
                    "historial": messages}
             return
 
-        results, new_cards, eventos = await _run_tools(message.content, funcs, usadas)
+        results, new_cards, eventos = await _run_tools(message.content, funcs, usadas, texto_usuario)
         usadas |= {b.name for b in message.content if b.type == "tool_use"}
         cards.extend(new_cards)
         if log_event:
