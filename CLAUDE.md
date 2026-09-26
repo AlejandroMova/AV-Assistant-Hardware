@@ -306,6 +306,9 @@ las mismas palabras y en el mismo orden, **un chip por opción**, más uno final
 el modelo juntó dos en un chip ("Para tuberías o cerámicas") y dejó "de contacto" sin chip —
 por eso `agent.MAX_CHIPS = 5` (hasta 4 tipos + "No estoy seguro / otro"). Si el cliente toca
 ese último, no se vuelve a preguntar: una card por opción. Medidas (m², metros) siguen sin chips.
+Muchas variantes del mismo producto (colores, más de 4): pregunta abierta ("¿De qué color la
+buscas?") y sin chips — no caben todas y un chip "otro" no ayuda. Distinto de los TIPOS de
+producto, donde con más de 4 se nombran los 4 con más productos.
 
 **Dos familias de tags, mismo mecanismo, un solo parser.** `<msg_1>`, `<msg_2>`... son las
 burbujas del propio agente (una idea por tag, ver `<multi_message>`); `<suggested_1..5>` son
