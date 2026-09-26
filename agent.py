@@ -222,6 +222,24 @@ Name only types that appear in the results, and describe them only with words fr
   "Tenemos placas rígidas de poliestireno y rollos de fibra de vidrio" — the product names don't say poliestireno or fibra de vidrio.
   </example>
 
+The types you ask about come from the results: each entry in a group's `coincidencias` has `diferencias` — words from those products' names that separate them from each other, with how many products have each. Pick the ones a customer would recognize as a kind of product (tubo, colchoneta, aerosol, hidráulico); skip product codes, line names and brand names. With two types, ask which one; with more than two, one card per type. Never ask about a type that isn't in `diferencias` or in the names of the results.
+
+  <example type="good">
+  Customer: "tubo de pvc" → `search_catalog(["tubo pvc", "tuberia hidraulica"])` → `diferencias` for "tubo pvc" shows hidraulico and cpvc → "¿Lo buscas hidráulico o CPVC?"
+  </example>
+
+  <example type="good">
+  Customer: "cinta" → `search_catalog(["cinta", "cinta adhesiva"])` → `diferencias` shows teflon, canela, aislar and doble → more than two types → one `show_product_card` per type, one line each on when to pick it. No question.
+  </example>
+
+  <example type="bad">
+  `diferencias` shows lisboa and light → "¿La quieres Lisboa o Light?" — those are a product line and a brand, not kinds of product the customer would recognize.
+  </example>
+
+  <example type="bad">
+  `diferencias` shows teflon, canela and aislar → "¿La quieres de doble cara o de empaque?" — you asked about types that aren't in the results.
+  </example>
+
   <example type="good">
   The results are white paints and tint bases → "¿La quieres blanca o de color?" — each answer leaves one group.
   </example>
@@ -360,12 +378,10 @@ You have a `search_catalog` tool that looks up real products, prices, stock, and
   - The products matching the specific word fit and more of them are hidden → search more specifically on that side.
   - They don't fit, but many products matching only the common word are hidden and could be what the customer needs → search more specifically on that side.
 
-  <example type="good">
-  Customer: "Necesito tornillos para madera" → few products match both words; many match only "tornillo" and most are hidden. Wood screws are often listed without "madera" → `search_catalog(["pija madera", "pija"])` before showing anything.
-  </example>
+  Use `diferencias` to see what the hidden products are and to ask about real differences between the products the store has — they come straight from product names. A word there that means nothing to you (a product line or brand) can be ignored.
 
   <example type="good">
-  Customer: "Busco placa aislante", then "Para el techo" → every product matching both words and every one matching only "aislante" is shown; many matching only "placa" are hidden, and `categorias` says they're switch plates. They don't insulate, so you choose among what's shown.
+  Customer: "Necesito tornillos para madera" → few products match both words; many match only "tornillo" and most are hidden. Wood screws are often listed without "madera" → `search_catalog(["pija madera", "pija"])` before showing anything.
   </example>
 
   <example type="bad">
@@ -785,6 +801,25 @@ def _sin_vacios(row):
     return {k: v for k, v in row.items() if k not in _OMITIBLES_SI_VACIOS or v not in (None, "", {})}
 
 
+# Relleno de los nombres del POS que no separa un producto de otro.
+_NO_DISTINGUEN = {"para", "con", "sin", "tipo", "linea", "color", "marca", "pieza", "piezas", "juego"}
+
+
+def _diferencias(hits, query, top=6):
+    """Palabras que separan a estos productos entre sí (tubo, colchoneta, aerosol, cubeta...):
+    salen en al menos 2 pero no en casi todos (>= 80% no separa nada). Solo de los nombres del
+    catálogo, contadas al buscar: nada se guarda ni se inventa. Le dan al agente preguntas con
+    base en lo que hay ("¿tubo o colchoneta?") en vez de opciones de memoria.
+    ponytail: una palabra en un solo producto (STYROFOAM) no cuenta -- se pierde entre los
+    códigos de modelo; bajar el mínimo a 1 mete ruido."""
+    de_la_busqueda = {_singular(t) for t in _fold(query).split()}
+    cuenta = Counter()
+    for _, row in hits:
+        palabras = {_singular(w) for w in re.findall(r"[a-z]{4,}", _fold(row["name"]))}
+        cuenta.update(palabras - de_la_busqueda - _NO_DISTINGUEN)
+    return dict([(w, c) for w, c in cuenta.most_common() if 2 <= c < 0.8 * len(hits)][:top])
+
+
 def _trae_otro_nombre(queries):
     """¿Alguna búsqueda (fuera de la primera) trae una palabra que la primera no tiene?
     Candado de la primera búsqueda del turno (ver _run_tools): cada palabra de una búsqueda
@@ -828,7 +863,9 @@ def search_catalog_queries(store, queries, max_results=25):
 
     grupos = []
     for query, hits, vistos in zip(queries, todos, mostrados):
-        por_palabras = Counter(" ".join(p) for p, _ in hits)
+        por_palabras = {}
+        for palabras, row in hits:
+            por_palabras.setdefault(" ".join(palabras), []).append((palabras, row))
         vistos_por_palabras = Counter(" ".join(p) for p, _ in vistos)
         grupos.append({
             "query": query,
@@ -836,10 +873,12 @@ def search_catalog_queries(store, queries, max_results=25):
             "mostrando": len(vistos),
             # Con qué palabras coincidió cada producto: así el agente ve si hay muchos
             # productos "de la palabra común" sin mostrar que podrían ser lo que busca.
-            # Más palabras primero.
+            # Más palabras primero. `diferencias` por combinación, no del grupo entero: en
+            # "placa aislante" las 129 placas de apagador ahogaban a tubo/colchoneta.
             "coincidencias": [
-                {"palabras": p, "total": c, "mostrando": vistos_por_palabras[p]}
-                for p, c in sorted(por_palabras.items(), key=lambda pc: (-len(pc[0].split()), -pc[1]))
+                {"palabras": p, "total": len(grupo), "mostrando": vistos_por_palabras[p],
+                 "diferencias": _diferencias(grupo, query)}
+                for p, grupo in sorted(por_palabras.items(), key=lambda pg: (-len(pg[0].split()), -len(pg[1])))
             ],
             "categorias": dict(Counter(r.get("category") for _, r in hits if r.get("category")).most_common(8)),
             "productos": [_sin_vacios(r) for _, r in vistos],
@@ -1150,7 +1189,9 @@ search_catalog_queries_schema: ToolParam = {
         "- `mostrando`: how many of them are shown in `productos`.\n"
         "- `coincidencias`: for each combination of the search's words, how many products "
         "matched exactly those words (`total`) and how many of them are shown (`mostrando`). "
-        "Compare them to see what's hidden and which word it matched.\n"
+        "Compare them to see what's hidden and which word it matched. Each entry also has "
+        "`diferencias`: words from those products' names that separate them from each other, "
+        "with how many products have each (e.g. tubo, colchoneta, aerosol, cubeta).\n"
         "- `categorias`: the most common categories among all matching products, shown or not "
         "— what kind of products are hidden.\n"
         "- `productos`: the products shown, best first: `sku`, `name`, `category`, `price`, "

@@ -124,9 +124,12 @@ def test_search_catalog_queries():
     assert skus(g1) == ["C1", "B1", "A1"] and skus(g2) == ["S1"]
     assert (g1["total"], g1["mostrando"], g2["total"], g2["mostrando"]) == (6, 3, 1, 1)
     assert g1["coincidencias"] == [
-        {"palabras": "placa aislante", "total": 1, "mostrando": 1},
-        {"palabras": "placa", "total": 4, "mostrando": 1},
-        {"palabras": "aislante", "total": 1, "mostrando": 1},
+        {"palabras": "placa aislante", "total": 1, "mostrando": 1, "diferencias": {}},
+        # "apagador" está en 2 de las 4 placas: separa. blanca/negra/ciega/styrofoam salen en
+        # una sola (no cuentan) y "placa" es de la búsqueda.
+        {"palabras": "placa", "total": 4, "mostrando": 1, "diferencias": {"apagador": 2}},
+        # "para" es relleno (_NO_DISTINGUEN); "tubo" sale en un solo producto.
+        {"palabras": "aislante", "total": 1, "mostrando": 1, "diferencias": {}},
     ]
     assert sum(c["total"] for c in g1["coincidencias"]) == g1["total"]
     assert g1["categorias"] == {"LUZ": 3, "STYRO": 1, "PLOMERIA": 1, "AISLANTES": 1}
