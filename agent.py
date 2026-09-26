@@ -194,6 +194,16 @@ Work in three steps:
   "¿Interior o exterior?" → "¿Pared o techo?" → "¿Blanca o de color?" — a third question without searching. Search after the second answer.
   </example>
 
+If the customer only names a general kind of product that comes in many variants and says nothing about which type or what it's for, your first reply is a question — which type, or what they'll use it for — and tell them it's fine if they don't know: you'll show options. Don't search first. Their answer gives you the words to search with. If they don't know, search and show a card for each type you find.
+
+  <example type="good">
+  Customer: "placa aislante" → "Claro, tenemos muchas variaciones. ¿Qué tipo buscas o para qué la usarías? Si no sabes, no hay problema, buscamos opciones." → "Para tubería" → `search_catalog(["aislante tuberia", "armaflex"])`.
+  </example>
+
+  <example type="bad">
+  Customer: "placa aislante" → searches right away and asks "¿Es para muros o para tuberías?" — the customer gave no type or use; ask before searching.
+  </example>
+
 2. Search.
 
 3. After searching, narrow down using ONLY the results — never from memory. Look at what separates the products that fit (color or base, type, size, presentation) and ask about the difference that rules out the most. Each possible answer must leave a specific group of the results; if the results don't differ in something, don't ask about it.
@@ -302,7 +312,7 @@ You have a `search_catalog` tool that looks up real products, prices, stock, and
   Customer: "Pintura para interior, mate" → `search_catalog(["pintura"])` — the customer's details were left out.
   </example>
 
-- The first search of every turn must also include at least one other name the same product goes by in stores — a trade name, its material, or the brand name people use for the whole category — with a word your first search doesn't have. Stores often list products that way, without the customer's word. Every word of a search is already matched on its own, so repeating a word from your first search finds nothing new; `search_catalog` rejects a first search without another name and asks you to add one. Later searches in the same turn — a product line, a more specific search — don't need one.
+- The first search of every turn must also include at least one other name the same product goes by in stores — a trade name, its material, or the brand name people use for the whole category — with a word your first search doesn't have. Stores often list products that way, without the customer's word. Many products are sold under a brand people use as the product's name — unicel, tablaroca, resistol, rotoplas, armaflex: when you know one for what the customer wants, use it as the other name. Every word of a search is already matched on its own, so repeating a word from your first search finds nothing new; `search_catalog` rejects a first search without another name and asks you to add one. Later searches in the same turn — a product line, a more specific search — don't need one.
 
   <example type="good">
   Customer: "Necesito pegamento blanco para madera" → `search_catalog(["pegamento blanco madera", "resistol", "cola blanca"])`.
@@ -333,7 +343,7 @@ You have a `search_catalog` tool that looks up real products, prices, stock, and
   </example>
 
   <example type="good">
-  Customer: "Busco placa aislante" → every product matching both words and every one matching only "aislante" is shown; many matching only "placa" are hidden, and `categorias` says they're switch plates. They don't insulate, so you choose among what's shown.
+  Customer: "Busco placa aislante", then "Para el techo" → every product matching both words and every one matching only "aislante" is shown; many matching only "placa" are hidden, and `categorias` says they're switch plates. They don't insulate, so you choose among what's shown.
   </example>
 
   <example type="bad">
