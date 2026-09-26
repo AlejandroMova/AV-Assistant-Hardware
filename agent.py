@@ -810,6 +810,105 @@ def _trae_otro_nombre(queries):
     return any(palabras(q) - primera for q in queries[1:])
 
 
+# --- Candados de las preguntas (ver responder_stream y CLAUDE.md) ------------------
+# El prompt ya pide chips = opciones de la pregunta y describir tipos solo con palabras
+# de los nombres; Haiku no lo cumplía (prueba en vivo 2026-09-26: "Tenemos placa aislante
+# de poliestireno", chips "De 1" o 2""). Estos dos lo revisan en código.
+
+CHIP_OTRO = "No estoy seguro / otro"
+# Lo que ve el modelo cuando un candado rechaza su pregunta (el cliente no lo ve).
+AVISO_CANDADOS = (
+    "(System check — the customer did not see your last reply.) It was not sent because:\n"
+)
+AVISO_CANDADOS_FIN = (
+    "\nRewrite your whole reply. Name products only with words from the product names in your "
+    "`search_catalog` results and `diferencias` — no material, feature or use the names don't say. "
+    "Each chip is exactly one of the options your question names, in the same words, then "
+    f'"{CHIP_OTRO}".'
+)
+# Palabras que no nombran un producto aunque salgan en algún nombre del catálogo, ni
+# cuentan al comparar un chip con la pregunta.
+_NO_NOMBRAN = _NO_DISTINGUEN | {
+    "este", "esto", "esta", "estos", "estas", "claro", "medida", "tamano", "modelo", "marca",
+    "seccion", "estoy", "seguro", "otro", "otra", "otros", "quiero", "necesito", "busco",
+    "tenemos", "tienda", "algo", "tambien", "varios", "diferente", "cual", "buscas",
+    "necesitas", "quieres", "desde", "hasta", "muchos", "opcion", "usos",
+    "tres", "cuatro", "cinco", "seis", "diez",  # "en tres grosores" ("TRES VIAS" es un nombre)
+    # medidas: el mensaje puede decir "en varios espesores" sin nombrar un producto
+    "pulgada", "metro", "litro", "kilo", "gramo", "espesor", "grosor", "grueso",
+    "por", "los", "las", "del", "una", "uno", "unos", "unas", "que", "mas",
+}
+
+
+def _clave(palabra):
+    """Misma palabra aunque cambie número o género: aislante/aislantes, cerámica/cerámico."""
+    s = _singular(palabra)
+    return s[:-1] if len(s) >= 5 and s[-1] in "aeo" else s
+
+
+def _claves(texto, largo=4):
+    """Palabras (de `largo` letras o más) y números/medidas ("1/2", "2") de un texto."""
+    t = _fold(texto)
+    palabras = {_clave(w) for w in re.findall(rf"[a-z]{{{largo},}}", t)}
+    return (palabras | set(re.findall(r"\d+(?:[/.]\d+)?", t))) - {_clave(w) for w in _NO_NOMBRAN}
+
+
+def _pedazos(texto, fino=True):
+    """Parte un texto en frases cortas: por puntuación y por " o ". `fino` (candado 2)
+    también parte por " y ", paréntesis y guiones; el candado 1 no, porque "para pisos y
+    cerámica" o "norma (para drenaje)" son UNA opción."""
+    if fino:
+        return [p for p in re.split(r"[,;:.?¿!¡()—]| (?:o|u|y|e) ", texto) if p.strip()]
+    return [p for p in re.split(r"[,;:.?¿!¡]| (?:o|u) ", texto) if p.strip()]
+
+
+def _es_chip_otro(chip):
+    return _fold(chip).startswith("no estoy seguro")
+
+
+def _chips_descuadrados(mensajes, chips):
+    """Candado 1: cada chip es UNA opción de lo que dice la respuesta, y si la pregunta
+    trae lista ("¿Cuál buscas: A, B o C?") cada opción tiene su chip. -> [problemas].
+    Por qué no se parte por " y " aquí: "para pisos y cerámica" es UNA opción."""
+    texto = " ".join(mensajes)
+    pedazos = [_claves(p, 3) for p in _pedazos(texto, fino=False)]
+    problemas = []
+    for chip in chips:
+        if _es_chip_otro(chip):
+            continue
+        c = _claves(chip, 3)
+        if not c or not any(c <= p for p in pedazos):
+            problemas.append(f'el chip "{chip}" no es una sola de las opciones que dice tu mensaje')
+    for pregunta in re.findall(r"¿([^?]*)\?", texto):
+        if ":" in pregunta:
+            for opcion in _pedazos(pregunta.split(":", 1)[1], fino=False):
+                o = _claves(opcion, 3)
+                if o and not any(_claves(ch, 3) and _claves(ch, 3) <= o for ch in chips if not _es_chip_otro(ch)):
+                    problemas.append(f'la opción "{opcion.strip()}" de tu pregunta no tiene chip')
+    return problemas
+
+
+def _frases_inventadas(mensajes, store, queries):
+    """Candado 2: lo que el mensaje dice que hay ("Tenemos placa aislante de poliestireno")
+    tiene que salir de los nombres que regresó search_catalog en el turno. Por frase, las
+    palabras que son de producto (salen en algún nombre del catálogo de la tienda) tienen
+    que ir JUNTAS en el nombre de un mismo producto de los resultados. -> [frases malas].
+    ponytail: una palabra inventada que no está en ningún nombre del catálogo se cuela, y
+    el vocabulario se arma en cada revisión (~9k nombres, decenas de ms, solo en preguntas
+    después de buscar) -- cachearlo por tienda si llega a pesar."""
+    vocabulario = set().union(*(_claves(r["name"]) for r in store.catalog))
+    resultados = [_claves(row["name"]) for q in queries for _, row in _ranked(store, q)]
+    # Prefijo en vez de igualdad: los POS abrevian ("ALTA DENSID" es "alta densidad").
+    esta = lambda w, nombre: any(w.startswith(n) or n.startswith(w) for n in nombre)
+    malas = []
+    for m in mensajes:
+        for frase in _pedazos(m):
+            de_producto = {w for w in _claves(frase) if w in vocabulario and not w[0].isdigit()}
+            if de_producto and not any(all(esta(w, r) for w in de_producto) for r in resultados):
+                malas.append(frase.strip())
+    return malas
+
+
 def search_catalog_queries(store, queries, max_results=25):
     """El tool `search_catalog`: varias búsquedas en una sola llamada, un grupo por búsqueda.
     Cerrado sobre `store` en tool_funcs() — el modelo solo pasa queries/max_results.
@@ -853,12 +952,14 @@ def search_catalog_queries(store, queries, max_results=25):
             "mostrando": len(vistos),
             # Con qué palabras coincidió cada producto: así el agente ve si hay muchos
             # productos "de la palabra común" sin mostrar que podrían ser lo que busca.
-            # Más palabras primero. `diferencias` por combinación, no del grupo entero: en
-            # "placa aislante" las 129 placas de apagador ahogaban a tubo/colchoneta.
+            # Más palabras primero; entre empatadas, la palabra más específica (menos
+            # productos) -- mismo criterio que _ranked. `diferencias` por combinación, no
+            # del grupo entero: en "placa aislante" las 129 placas de apagador ahogaban a
+            # tubo/colchoneta, y con el orden por cantidad salían antes que "aislante".
             "coincidencias": [
                 {"palabras": p, "total": len(grupo), "mostrando": vistos_por_palabras[p],
                  "diferencias": _diferencias(grupo, query)}
-                for p, grupo in sorted(por_palabras.items(), key=lambda pg: (-len(pg[0].split()), -len(pg[1])))
+                for p, grupo in sorted(por_palabras.items(), key=lambda pg: (-len(pg[0].split()), len(pg[1])))
             ],
             "categorias": dict(Counter(r.get("category") for _, r in hits if r.get("category")).most_common(8)),
             "productos": [_sin_vacios(r) for _, r in vistos],
@@ -1570,6 +1671,10 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
     cards = []
     textos = []  # texto de cada vuelta del turno — ver juntar_vueltas
     usadas = set()  # tools ya corridos en este turno — ver el candado de cantidad_sugerida
+    busquedas = []  # lo que buscó en este turno — el candado de "Tenemos..." compara contra eso
+    rechazo = None  # índice del intento que rechazaron los candados de preguntas (uno por turno)
+    # El intento rechazado y el aviso no se quedan en el historial de la sesión.
+    sin_rechazo = lambda: messages if rechazo is None else messages[:rechazo] + messages[rechazo + 2:]
 
     if log_event:
         await log_event("user_message", query=texto_usuario)
@@ -1617,12 +1722,31 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
             if cards:
                 # Con cards, los chips son fijos -- ver CHIPS_CON_TARJETAS.
                 sugeridos = CHIPS_CON_TARJETAS["es" if "Spanish" in store.language else "en"]
+            elif sugeridos and not handoff:
+                # Una pregunta: pasa por los candados de preguntas (ver _chips_descuadrados y
+                # _frases_inventadas). Si falla, un reintento; si falla otra vez, se manda.
+                if "Spanish" in store.language:
+                    sugeridos = [c for c in sugeridos if not _es_chip_otro(c)][:MAX_CHIPS - 1] + [CHIP_OTRO]
+                fallas = [("candado_chips", f) for f in _chips_descuadrados(mensajes, sugeridos)]
+                if busquedas:
+                    fallas += [("candado_tenemos", f'"{f}": ningún producto de los resultados dice eso')
+                               for f in _frases_inventadas(mensajes, store, busquedas)]
+                if fallas and log_event:
+                    for kind, falla in fallas:
+                        await log_event(kind, query=f"{texto_usuario} → {falla}")
+                if fallas and rechazo is None:
+                    rechazo = len(messages) - 1
+                    textos.clear()  # la respuesta se reescribe completa
+                    messages.append({"role": "user", "content": AVISO_CANDADOS + "\n".join(f"- {f}" for _, f in fallas) + AVISO_CANDADOS_FIN})
+                    continue
             yield {"messages": mensajes, "cards": cards, "suggestions": sugeridos,
-                   "historial": messages}
+                   "historial": sin_rechazo()}
             return
 
         results, new_cards, eventos = await _run_tools(message.content, funcs, usadas, texto_usuario)
         usadas |= {b.name for b in message.content if b.type == "tool_use"}
+        busquedas += [q for b in message.content if b.type == "tool_use" and b.name == "search_catalog"
+                      for q in b.input.get("queries", [])]
         cards.extend(new_cards)
         if log_event:
             for e in eventos:
@@ -1630,4 +1754,4 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
         messages.append({"role": "user", "content": results})
 
     yield {"messages": ["No pude completar la búsqueda. Pregúntale a alguien del piso."],
-           "cards": cards, "suggestions": [], "historial": messages}
+           "cards": cards, "suggestions": [], "historial": sin_rechazo()}

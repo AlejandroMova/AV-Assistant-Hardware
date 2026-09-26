@@ -310,6 +310,33 @@ Muchas variantes del mismo producto (colores, más de 4): pregunta abierta ("¿D
 buscas?") y sin chips — no caben todas y un chip "otro" no ayuda. Distinto de los TIPOS de
 producto, donde con más de 4 se nombran los 4 con más productos.
 
+**Candados de las preguntas** (`responder_stream`, 2026-09-26). El prompt ya pedía chips =
+opciones de la pregunta y describir tipos solo con palabras de los nombres; Haiku no lo cumplía
+("Tenemos placa aislante de poliestireno", chips "De 1" o 2"", "colchonetas aislantes para
+tubos"). Dos revisiones en código, solo cuando la respuesta es una pregunta (chips del modelo,
+sin cards, sin handoff):
+
+1. **Chips = pregunta** (`agent._chips_descuadrados`): cada chip cabe en UN pedazo del mensaje
+   (partido por puntuación y " o ", no por " y ": "para pisos y cerámica" es una opción), y si la
+   pregunta trae lista ("¿Cuál buscas: A, B o C?") cada opción tiene chip.
+2. **"Tenemos…" = catálogo** (`agent._frases_inventadas`, solo si hubo `search_catalog` en el
+   turno): por frase (partido también por " y ", paréntesis, guiones), las palabras de producto
+   — las que salen en algún nombre del catálogo de la tienda — tienen que ir juntas en el nombre
+   de UN producto de lo que regresó la búsqueda (`_ranked` de cada query del turno, no solo lo
+   mostrado). Comparación por prefijo porque los POS abrevian ("ALTA DENSID"). `_NO_NOMBRAN`:
+   palabras de conversación/medida que sí salen en nombres ("tres", "espesor", "usos") — un falso
+   rechazo nuevo = una palabra ahí.
+
+Si falla: el modelo recibe un aviso (`AVISO_CANDADOS`) con qué falló y reescribe UNA vez; el
+intento rechazado y el aviso no quedan en el historial; si vuelve a fallar se manda igual. Cada
+rechazo es un evento `candado_chips` / `candado_tenemos` (query = mensaje del cliente → falla).
+En preguntas en español el último chip siempre es `CHIP_OTRO` ("No estoy seguro / otro").
+Prueba en vivo con el catálogo piloto (25 turnos): chips descuadrados 10 → 3, "tenemos"
+inventado 12 → 3, pero hubo reintento en 19 de 25 turnos (una llamada más, ~2-4 s).
+Techos: una palabra inventada que no está en ningún nombre del catálogo se cuela; el texto de
+respuestas con cards no se revisa; que pregunte medida antes que tipo no lo cubre ninguno. No
+se espeja en `main.ipynb` (chips y `<msg_n>` son camino web).
+
 **Dos familias de tags, mismo mecanismo, un solo parser.** `<msg_1>`, `<msg_2>`... son las
 burbujas del propio agente (una idea por tag, ver `<multi_message>`); `<suggested_1..5>` son
 los chips en voz del CLIENTE (primera persona, como si él los fuera a mandar) — el canal por el

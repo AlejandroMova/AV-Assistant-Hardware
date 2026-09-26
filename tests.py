@@ -125,11 +125,12 @@ def test_search_catalog_queries():
     assert (g1["total"], g1["mostrando"], g2["total"], g2["mostrando"]) == (6, 3, 1, 1)
     assert g1["coincidencias"] == [
         {"palabras": "placa aislante", "total": 1, "mostrando": 1, "diferencias": {}},
+        # Entre las de una palabra, la más específica primero: "aislante" (1) antes que
+        # "placa" (4). "para" es relleno (_NO_DISTINGUEN); "tubo" sale en un solo producto.
+        {"palabras": "aislante", "total": 1, "mostrando": 1, "diferencias": {}},
         # "apagador" está en 2 de las 4 placas: separa. blanca/negra/ciega/styrofoam salen en
         # una sola (no cuentan) y "placa" es de la búsqueda.
         {"palabras": "placa", "total": 4, "mostrando": 1, "diferencias": {"apagador": 2}},
-        # "para" es relleno (_NO_DISTINGUEN); "tubo" sale en un solo producto.
-        {"palabras": "aislante", "total": 1, "mostrando": 1, "diferencias": {}},
     ]
     assert sum(c["total"] for c in g1["coincidencias"]) == g1["total"]
     assert g1["categorias"] == {"LUZ": 3, "STYRO": 1, "PLOMERIA": 1, "AISLANTES": 1}
@@ -1053,12 +1054,120 @@ def test_chips_fijos_con_cards():
     final = asyncio.run(correr(encadenado))
     assert final["cards"] and final["suggestions"] == agent.CHIPS_CON_TARJETAS["es"]
 
-    sin_card = [{"type": "text", "text": "<msg_1>¿De dónde viene el agua?</msg_1>"
-                                         "<suggested_1>Es lluvia</suggested_1>"
-                                         "<suggested_2>Es tubería</suggested_2>"
-                                         "<suggested_3>No sé</suggested_3>"}]
+    sin_card = [{"type": "text", "text": "<msg_1>¿Es de baño o cocina?</msg_1>"
+                                         "<suggested_1>Es para el baño</suggested_1>"
+                                         "<suggested_2>Es para la cocina</suggested_2>"
+                                         "<suggested_3>No estoy seguro / otro</suggested_3>"}]
     final = asyncio.run(correr(_turno(sin_card)))
-    assert not final["cards"] and final["suggestions"] == ["Es lluvia", "Es tubería", "No sé"]
+    assert not final["cards"] and final["suggestions"] == ["Es para el baño", "Es para la cocina",
+                                                           "No estoy seguro / otro"]
+
+
+def _store_aislantes():
+    fila = lambda sku, name: {"sku": sku, "name": name, "description": "", "category": "X", "brand": "",
+                              "price": 10.0, "stock": 1, "unit": "PZ", "image": "", "manual_url": None}
+    return _fake_store([
+        fila("P1", "PLACA AISLANTE 1'' 1.22 X 2.44 12KG BAJA DENSIDAD"),
+        fila("P2", "PLACA AISLANTE 1/2X1.22X2.44 ALTA DENSID"),
+        fila("C1", "R-13 COLCHONETA AISLANTE 4\" X 1.83"),
+        fila("T1", "AISLANTE PARA TUBO 1/2''"),
+        fila("T2", "AISLANTE PARA TUBO 1''"),
+        fila("K1", "CASETON POLIESTIRENO 10X50X60"),
+        fila("M1", "PC WOODY PEGAMENTO EPOXICO P/MADERA"),
+    ])
+
+
+def test_candados_de_preguntas():
+    """Candado 1 (_chips_descuadrados): cada chip es UNA opción de la pregunta y cada opción
+    de la lista tiene chip. Candado 2 (_frases_inventadas): lo que dice que hay sale de los
+    nombres de los resultados, con las palabras juntas en un mismo producto. Casos reales
+    de la prueba en vivo con "placa aislante" (2026-09-26)."""
+    st = _store_aislantes()
+    otro = agent.CHIP_OTRO
+    pregunta = ["¿Cuál buscas: placa aislante, colchoneta o aislante para tubo?"]
+
+    assert agent._chips_descuadrados(pregunta, ["Placa aislante", "Colchoneta", "Aislante para tubo", otro]) == []
+    # Chips en voz del cliente: "Es para el baño" es la opción "baño".
+    assert agent._chips_descuadrados(["¿Es de baño o cocina?"], ["Es para el baño", "Es para la cocina", otro]) == []
+    # "para pisos y cerámica" es UNA opción: la " y " no la parte.
+    assert agent._chips_descuadrados(["Tenemos para madera y para pisos y cerámica."], ["Para pisos y cerámica", otro]) == []
+    # Dos opciones en un chip.
+    malos = agent._chips_descuadrados(['¿De qué grosor: de 1/2", 1" o 2"?'], ['De 1/2"', 'De 1" o 2"', otro])
+    assert any('"De 1" o 2""' in m for m in malos), malos
+    # Un chip que la pregunta no dice, y una opción sin chip.
+    malos = agent._chips_descuadrados(pregunta, ["Placa aislante", "Placa rígida", otro])
+    assert any('"Placa rígida"' in m for m in malos) and any('"colchoneta"' in m for m in malos), malos
+
+    buscado = ["placa aislante", "poliestireno"]
+    assert agent._frases_inventadas(["Tenemos placa aislante, colchoneta y aislante para tubo."], st, buscado) == []
+    # Nombre abreviado del POS: "ALTA DENSID" es "alta densidad".
+    assert agent._frases_inventadas(["Hay de baja y alta densidad en varios espesores."], st, buscado) == []
+    # "poliestireno" sí salió en los resultados (casetón), pero no junto a "placa aislante".
+    assert agent._frases_inventadas(["Tenemos placa aislante de poliestireno."], st, buscado) == ["Tenemos placa aislante de poliestireno"]
+    # Dos tipos juntados en uno, y una palabra que ningún nombre dice ("rígida" no, "techo" sí
+    # es del catálogo pero no de los resultados -- aquí solo cuenta la que es de producto).
+    assert agent._frases_inventadas(["y también colchonetas aislantes para tubos"], st, buscado) == ["y también colchonetas aislantes para tubos"]
+
+
+def test_candado_de_preguntas_reintenta():
+    """responder_stream: una pregunta que no pasa los candados no se manda -- el modelo la
+    reescribe una vez; el intento rechazado y el aviso no quedan en el historial. Si el
+    segundo intento también falla, se manda (no se deja colgado al cliente)."""
+    st = _store_aislantes()
+    busca = [{"type": "tool_use", "id": "b1", "name": "search_catalog",
+              "input": {"queries": ["placa aislante", "unicel"]}}]
+    mala = [{"type": "text", "text": "<msg_1>Tenemos placa aislante de poliestireno.</msg_1>"
+                                     "<msg_2>¿De qué grosor la quieres?</msg_2>"
+                                     "<suggested_1>De 1 o 2 pulgadas</suggested_1>"
+                                     "<suggested_2>No estoy seguro</suggested_2>"}]
+    buena = [{"type": "text", "text": "<msg_1>¿Cuál buscas: placa aislante, colchoneta o aislante para tubo?</msg_1>"
+                                      "<suggested_1>Placa aislante</suggested_1>"
+                                      "<suggested_2>Colchoneta</suggested_2>"
+                                      "<suggested_3>Aislante para tubo</suggested_3>"
+                                      "<suggested_4>No estoy seguro / otro</suggested_4>"}]
+
+    def correr(guion):
+        stops = ["tool_use"] + ["end_turn"] * (len(guion) - 1)
+        vistos, eventos = [], []
+
+        async def fake(messages, store, modelo=None):
+            vistos.append(len(messages))
+            bloques, stop = guion.pop(0), stops.pop(0)
+            yield SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(**b) for b in bloques],
+                                  model_dump=lambda **kw: {"content": bloques})
+
+        async def log_event(kind, query=None, **kw):
+            eventos.append(kind)
+
+        async def run():
+            final = None
+            async for paso in agent.responder_stream([], "placa aislante", st, log_event):
+                if not isinstance(paso, str):
+                    final = paso
+            return final
+
+        real = agent._una_llamada
+        agent._una_llamada = fake
+        try:
+            return asyncio.run(run()), vistos, eventos
+        finally:
+            agent._una_llamada = real
+
+    final, vistos, eventos = correr([busca, mala, buena])
+    assert len(vistos) == 3, "no reintentó"
+    assert final["messages"] == ["¿Cuál buscas: placa aislante, colchoneta o aislante para tubo?"]
+    assert final["suggestions"] == ["Placa aislante", "Colchoneta", "Aislante para tubo", agent.CHIP_OTRO]
+    assert "candado_tenemos" in eventos and "candado_chips" in eventos
+    historial = json.dumps(final["historial"], ensure_ascii=False)
+    assert "poliestireno" not in historial and "System check" not in historial
+    roles = [m["role"] for m in final["historial"]]
+    assert all(a != b for a, b in zip(roles, roles[1:])), roles
+
+    # Dos veces mal: se manda el segundo, con "No estoy seguro / otro" completo.
+    final, vistos, _ = correr([busca, mala, json.loads(json.dumps(mala))])
+    assert len(vistos) == 3, "reintentó más de una vez"
+    assert final["messages"][0] == "Tenemos placa aislante de poliestireno."
+    assert final["suggestions"][-1] == agent.CHIP_OTRO
 
 
 def test_quoting_no_toca_al_asistente():
@@ -1167,6 +1276,8 @@ if __name__ == "__main__":
     test_split_reply()
     test_texto_de_todas_las_vueltas()
     test_chips_fijos_con_cards()
+    test_candados_de_preguntas()
+    test_candado_de_preguntas_reintenta()
     test_quoting_no_toca_al_asistente()
     test_quoting_line_toma_precio_del_catalogo()
     test_quoting_totales()
