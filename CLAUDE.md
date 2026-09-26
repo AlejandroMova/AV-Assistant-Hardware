@@ -208,28 +208,28 @@ sin decidirlo.
   comprar). Solo pregunta si la respuesta cambia QUÉ producto o CUÁNTO comprar, y una pregunta
   por mensaje (juntó "¿m²? ¿interior o exterior?" en uno y los chips solo contestaban una).
   Sin límite fijo de preguntas: un límite de dos dejó fuera el color de la pintura, que sí
-  cambia el SKU (blanca vs. base pastel/tint/deep). Tres pasos: (1) discovery antes de buscar,
-  hasta dos preguntas para entender qué quiere hacer el cliente (para qué, dónde va, qué
-  superficie) — sus respuestas dan las palabras para buscar; nunca atributos del producto de
-  memoria ("¿mate o satinada?"); se saltan si la petición ya lo dice; (2) buscar; (3) afinar
-  SOLO con los resultados: se pregunta por lo que distingue a los productos que sirven
-  (color/base, tipo, presentación), cada respuesta posible debe dejar un grupo concreto, y si
-  los resultados no difieren en algo, no se pregunta — así funciona para cualquier producto
-  sin una lista por categoría. En los tres
+  cambia el SKU (blanca vs. base pastel/tint/deep). Tres pasos: (1) antes de buscar, **máximo
+  una pregunta y solo sobre el uso** del cliente (para qué, dónde va, interior/exterior) — su
+  respuesta da las palabras para buscar; **nunca opciones de producto** (tipos, materiales,
+  colores, medidas) antes de llamar `search_catalog`, porque todavía no se sabe qué tiene la
+  tienda; se salta si la petición ya dice para qué es; (2) buscar; (3) afinar SOLO con los
+  resultados: primero tipo, material o uso, y la medida o presentación solo cuando el tipo ya
+  está decidido; se consideran todos los grupos de resultados que podrían servir, no solo los
+  que mejor coinciden por nombre; cada respuesta posible debe dejar un grupo concreto, y si los
+  resultados no difieren en algo, no se pregunta. Los tipos se nombran solo si están en los
+  resultados y se describen solo con palabras de sus nombres. **Con más de dos tipos, no se
+  pregunta:** una card por tipo (hasta 4) con una línea de cuándo conviene. En los tres
   pasos, siempre sobre el producto, nunca sobre la situación del cliente (eso es diagnosticar
   → vendedor). Los m² van al final (cambian cuánto, no cuál). Diferencias de gusto (acabado)
   no se preguntan: una card por opción.
-  **Producto genérico sin tipo ni uso** ("placa aislante" y nada más): la primera respuesta es
-  una pregunta — qué tipo o para qué lo usaría — con "si no sabes, no hay problema, buscamos
-  opciones", sin buscar antes. Salió en una prueba en vivo: buscaba directo y luego preguntaba
-  "¿muros o tuberías?" a alguien que pidió una placa. La respuesta del cliente da las palabras
-  para buscar ("para tubería" → `["aislante tuberia", "armaflex"]`); si no sabe, se busca y una
-  card por tipo. "Pegamento para madera" no aplica: ya dice para qué es.
-  **Paso 3, orden de las preguntas:** primero tipo, material o uso; la medida o presentación
-  solo cuando el tipo ya está decidido. Y se consideran todos los grupos de resultados que
-  podrían servir, no solo los que mejor coinciden por nombre. Salió en producción: con
-  "placa aislante" se quedó con las 3 PLACA AISLANTE (las que tienen las dos palabras) y
-  preguntó el grosor, descartando rollos y aislantes de tubo sin que el cliente eligiera tipo.
+  **Producto genérico sin tipo ni uso** ("placa aislante" y nada más): se busca de inmediato y
+  se pregunta por los tipos encontrados, con "si no sabes, no hay problema, te muestro
+  opciones". Por qué, en orden: (a) buscaba directo y preguntaba el grosor, descartando rollos
+  y aislantes de tubo; (b) se cambió a preguntar antes de buscar, y en producción la pregunta
+  salió de memoria ("¿para tuberías, muros o techo?") y la segunda también ("¿placa rígida de
+  poliestireno o rollo de fibra de vidrio?"), con materiales que el catálogo no dice — el paso
+  1 permitía dos preguntas de memoria. De ahí: una sola pregunta previa, solo de uso, y las
+  opciones de producto siempre después de `search_catalog`.
 - **Complejo (al vendedor, sin preguntar nada):** el cliente describe un problema o síntoma en
   vez de un producto ("tengo humedad", "gotea la llave"), o el trabajo necesita varios
   productos distintos. Se decide por lo que dice el cliente, no por contar preguntas. Respuesta: que hable con un vendedor en el mostrador, y que si ya
