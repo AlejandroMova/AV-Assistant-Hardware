@@ -909,6 +909,12 @@ def test_split_reply():
     assert mensajes == ["Checa el aireador.", "Puede ser la válvula."]
     assert chips == ["Es de baño", "Ya lo limpié", "Muéstrame llaves"]
 
+    # Un chip por tipo que nombra la pregunta (hasta 4) + "No estoy seguro / otro": pasan 5,
+    # un sexto se corta.
+    seis = "".join(f"<suggested_{i}>c{i}</suggested_{i}>" for i in range(1, 7))
+    _, chips = agent.split_reply("<msg_1>¿Cuál buscas?</msg_1>" + seis)
+    assert chips == ["c1", "c2", "c3", "c4", "c5"] and agent.MAX_CHIPS == 5
+
     # Sin <msg_n> (no debería pasar, pero por si acaso): todo el texto se manda
     # como un solo mensaje en vez de perderse.
     assert agent.split_reply("Hola") == (["Hola"], [])

@@ -70,7 +70,7 @@ Tres funciones, de adentro hacia afuera:
 
 Con `total`/`coincidencias` el agente sabe que hay más de lo que ve: `<tools>` le pide explorar lo que no se mostró **en las dos direcciones** — si lo de la palabra específica sirve y hay más, más específico de ese lado; si no sirve pero hay muchos de la palabra común que podrían servir, más específico de ese lado — antes de decir qué hay o qué no hay. `_run_tools` registra **un evento `search` por búsqueda** (`results_count` = `total`), así la analítica no cambió.
 
-**`diferencias`** (`agent._diferencias`), dentro de cada entrada de `coincidencias`: palabras de los nombres que separan a esos productos entre sí — salen en al menos 2 pero en menos del 80% (tubo, colchoneta, aerosol, cubeta, hidráulico) — sin las palabras de la búsqueda ni relleno del POS (`_NO_DISTINGUEN`). Por combinación de palabras, no del grupo entero: en "placa aislante" las 129 placas de apagador ahogaban a tubo/colchoneta. Se cuenta al buscar, nada se guarda (se descartó enriquecer el catálogo con LLM por errores permanentes). El paso 3 de `<simple_or_complex>` le pide sacar de ahí los tipos por los que pregunta — dos tipos: pregunta; más: una card por tipo; nunca un tipo que no esté en `diferencias` o en los nombres. Costo medido: ~+155 tokens por búsqueda, +101 en system+tools (≈ $0.70 USD por 1,000 conversaciones con caché). Techo: una palabra en un solo producto (STYROFOAM) no cuenta. Leer `diferencias` antes de cualquier pregunta sobre el producto es obligatorio en el paso 3, y todos los ejemplos de preguntas de tipo muestran la llamada a `search_catalog` y lo que trajo `diferencias` — un ejemplo que pregunta sin eso le enseña que es opcional.
+**`diferencias`** (`agent._diferencias`), dentro de cada entrada de `coincidencias`: palabras de los nombres que separan a esos productos entre sí — salen en al menos 2 pero en menos del 80% (tubo, colchoneta, aerosol, cubeta, hidráulico) — sin las palabras de la búsqueda ni relleno del POS (`_NO_DISTINGUEN`). Por combinación de palabras, no del grupo entero: en "placa aislante" las 129 placas de apagador ahogaban a tubo/colchoneta. Se cuenta al buscar, nada se guarda (se descartó enriquecer el catálogo con LLM por errores permanentes). El paso 3 de `<simple_or_complex>` le pide sacar de ahí los tipos por los que pregunta — pregunta por los tipos encontrados, hasta 4, con un chip por tipo; nunca un tipo que no esté en `diferencias` o en los nombres. Costo medido: ~+155 tokens por búsqueda, +101 en system+tools (≈ $0.70 USD por 1,000 conversaciones con caché). Techo: una palabra en un solo producto (STYROFOAM) no cuenta. Leer `diferencias` antes de cualquier pregunta sobre el producto es obligatorio en el paso 3, y todos los ejemplos de preguntas de tipo muestran la llamada a `search_catalog` y lo que trajo `diferencias` — un ejemplo que pregunta sin eso le enseña que es opcional.
 
 **Corrección de dedo: `cutoff=0.85`** en `_ranked`. Con 0.8, los sinónimos que el catálogo no usa caían en la palabra más parecida: "unicel" → "nickel" (0.83, traía monomandos) y "armaflex" → "traflex" (0.80). Los errores reales ("martilo", "espatla", "pintrua") y el catálogo mal escrito ("polisocianurato" → POLISOSIANURATO) quedan en 0.86–0.93. Margen chico: "pintrua" está en 0.86.
 
@@ -221,8 +221,9 @@ sin decidirlo.
   está decidido; se consideran todos los grupos de resultados que podrían servir, no solo los
   que mejor coinciden por nombre; cada respuesta posible debe dejar un grupo concreto, y si los
   resultados no difieren en algo, no se pregunta. Los tipos se nombran solo si están en los
-  resultados y se describen solo con palabras de sus nombres. **Con más de dos tipos, no se
-  pregunta:** una card por tipo (hasta 4) con una línea de cuándo conviene. En los tres
+  resultados y se describen solo con palabras de sus nombres. **Se pregunta por todos los tipos
+  encontrados (hasta 4), con un chip por tipo**; con más de 4, los 4 con más productos y "otro"
+  cubre el resto. En los tres
   pasos, siempre sobre el producto, nunca sobre la situación del cliente (eso es diagnosticar
   → vendedor). Los m² van al final (cambian cuánto, no cuál). Diferencias de gusto (acabado)
   no se preguntan: una card por opción.
@@ -297,13 +298,16 @@ Los chips no los escribe el modelo cuando hay cards: `<suggested_replies>` le pi
 escribir `<suggested_n>` en ese caso, y `responder_stream` los pisa con `CHIPS_CON_TARJETAS`
 (genéricos, en español o inglés según `store.language`) si de todos modos llegan — regla de
 prompt + código que no confía en que la siga. Los chips del modelo solo aparecen cuando hace
-una pregunta aclaratoria. La pregunta ofrece máximo dos opciones y los chips las repiten con las
-mismas palabras, más un tercero fijo "No estoy seguro / otro" (salió en producción: "¿manual o
-eléctrico?" con chips "Manual · Inalámbrico o de impacto · No estoy seguro"). Si el cliente toca
-ese tercero, no se vuelve a preguntar: una card por opción. Medidas (m², metros) siguen sin chips.
+una pregunta aclaratoria. La pregunta ofrece hasta cuatro opciones y los chips las repiten con
+las mismas palabras y en el mismo orden, **un chip por opción**, más uno final fijo "No estoy seguro
+/ otro" (salió en producción: "¿manual o eléctrico?" con chips "Manual · Inalámbrico o de impacto
+· No estoy seguro"). Antes eran máximo dos opciones y 3 chips; con "pegamento" (4 tipos reales)
+el modelo juntó dos en un chip ("Para tuberías o cerámicas") y dejó "de contacto" sin chip —
+por eso `agent.MAX_CHIPS = 5` (hasta 4 tipos + "No estoy seguro / otro"). Si el cliente toca
+ese último, no se vuelve a preguntar: una card por opción. Medidas (m², metros) siguen sin chips.
 
 **Dos familias de tags, mismo mecanismo, un solo parser.** `<msg_1>`, `<msg_2>`... son las
-burbujas del propio agente (una idea por tag, ver `<multi_message>`); `<suggested_1..3>` son
+burbujas del propio agente (una idea por tag, ver `<multi_message>`); `<suggested_1..5>` son
 los chips en voz del CLIENTE (primera persona, como si él los fuera a mandar) — el canal por el
 que pide un complemento que el agente solo nombró por tipo. `agent._extraer_tags()` es el regex
 compartido entre ambas familias (mismo contrato: un tag abierto sin cerrar por `max_tokens`
