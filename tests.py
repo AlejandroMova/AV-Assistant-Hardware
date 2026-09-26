@@ -155,6 +155,14 @@ def test_search_catalog_queries():
     assert len(buscar(st, ["placa", "placa", "a", "b", "c", "d"])) == agent.MAX_QUERIES
     assert sum(g["mostrando"] for g in buscar(st, ["placa", "aislante"], max_results=3)) == 3
 
+    # Corrección de dedo con cutoff 0.85: los errores reales se corrigen, pero un sinónimo que
+    # el catálogo no usa ya no cae en la palabra más parecida (con 0.8, "unicel" -> "nickel"
+    # traía monomandos).
+    st2 = _fake_store([fila("N1", "MONOMANDO NICKEL", "BANO"), fila("M1", "MARTILLO UÑA", "HERRAMIENTA")])
+    assert agent.search_catalog(st2, "unicel") == []
+    assert [r["sku"] for r in agent.search_catalog(st2, "martilo")] == ["M1"]
+    assert [r["sku"] for r in agent.search_catalog(st2, "nikel")] == ["N1"]
+
     # Espejo: el notebook regresa exactamente lo mismo sobre catalog.csv.
     queries = ["pintura impermeable", "martillo", "brocha"]
     assert NB["search_catalog_queries"](queries) == buscar(_fake_store(), queries)
