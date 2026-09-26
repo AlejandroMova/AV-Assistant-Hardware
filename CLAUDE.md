@@ -225,6 +225,11 @@ sin decidirlo.
   "¿muros o tuberías?" a alguien que pidió una placa. La respuesta del cliente da las palabras
   para buscar ("para tubería" → `["aislante tuberia", "armaflex"]`); si no sabe, se busca y una
   card por tipo. "Pegamento para madera" no aplica: ya dice para qué es.
+  **Paso 3, orden de las preguntas:** primero tipo, material o uso; la medida o presentación
+  solo cuando el tipo ya está decidido. Y se consideran todos los grupos de resultados que
+  podrían servir, no solo los que mejor coinciden por nombre. Salió en producción: con
+  "placa aislante" se quedó con las 3 PLACA AISLANTE (las que tienen las dos palabras) y
+  preguntó el grosor, descartando rollos y aislantes de tubo sin que el cliente eligiera tipo.
 - **Complejo (al vendedor, sin preguntar nada):** el cliente describe un problema o síntoma en
   vez de un producto ("tengo humedad", "gotea la llave"), o el trabajo necesita varios
   productos distintos. Se decide por lo que dice el cliente, no por contar preguntas. Respuesta: que hable con un vendedor en el mostrador, y que si ya
