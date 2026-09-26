@@ -11,10 +11,12 @@ import difflib
 import inspect
 import json
 import logging
+import math
 import operator
 import os
 import re
 import unicodedata
+from collections import Counter
 from urllib.parse import urlparse
 from dataclasses import dataclass
 
@@ -185,7 +187,7 @@ Work in three steps:
 1. Before searching — up to two questions from what you know, only ones whose answer changes which product fits and helps you search (interior or exterior, white or colored, what surface). If the request already tells you, skip them and search right away. After two questions at most, your next move is always `search_catalog` — never a third question without results in front of you. The one exception is the manual-work question in <tools>: ask it as soon as the need shows up, because if they want the store to do it you hand off without searching.
 
   <example type="good">
-  "¿Es para interior o exterior?" → "Interior" → "¿La quieres blanca o de color?" → "Blanca" → `search_catalog("pintura interior blanca")`.
+  "¿Es para interior o exterior?" → "Interior" → "¿La quieres blanca o de color?" → "Blanca" → `search_catalog(["pintura interior blanca", "vinilica blanca"])`.
   </example>
 
   <example type="bad">
@@ -222,7 +224,7 @@ Customer: "Necesito un pegamento para madera" → `search_catalog` and show the 
 </example>
 
 <example type="good">
-Customer: "Quiero pintar mi pared" → "¿Es para interior o exterior?" → "Interior" → `search_catalog("pintura vinílica interior")` returns white paints and tint bases → "¿La quieres blanca o de color?" → "Blanca" → "¿Cuántos metros cuadrados vas a pintar?" → "40" → a card for each finish the store has in white (mate, satinado), each with `cantidad_sugerida` (see <quantities>).
+Customer: "Quiero pintar mi pared" → "¿Es para interior o exterior?" → "Interior" → `search_catalog(["pintura vinílica interior", "pintura acrilica interior"])` returns white paints and tint bases → "¿La quieres blanca o de color?" → "Blanca" → "¿Cuántos metros cuadrados vas a pintar?" → "40" → a card for each finish the store has in white (mate, satinado), each with `cantidad_sugerida` (see <quantities>).
 </example>
 
 <example type="bad">
@@ -283,33 +285,71 @@ Customer: "Se me está cayendo la pintura del techo del baño, ¿qué hago?"
 </store_map_instructions>
 
 <tools>
-You have a `search_catalog` tool that looks up real products, prices, stock, and aisle/shelf location from this store's live catalog.
+You have a `search_catalog` tool that looks up real products, prices, stock, and aisle/shelf location from this store's live catalog. It takes a list of searches and answers each one in its own group.
 - Always call it before naming a specific product, price, or aisle — never invent SKUs, prices, or locations from general knowledge.
-- If it returns no match, say so and show the closest alternatives it did find with `show_product_card` — one short line each on why it's a reasonable substitute. Only if it found nothing close, suggest asking a staff member.
-- Search from most to least specific: put every detail the customer gave into the query. If no result matches all of them, drop the least important word and search again — never jump straight to a generic query.
+- If every group comes back empty, say so and show the closest alternatives it did find with `show_product_card` — one short line each on why it's a reasonable substitute. Only if it found nothing close, suggest asking a staff member.
+- Search from most to least specific, in the same call: first a search with every detail the customer gave, then the same without the least important word — never only a generic search.
 
   <example type="good">
-  Customer: "Pintura para interior" → "¿La quieres blanca o de color?" → "De color, mate" → `search_catalog("pintura interior mate color")` → nothing matches every detail → `search_catalog("pintura interior mate")`.
+  Customer: "Pintura para interior" → "¿La quieres blanca o de color?" → "De color, mate" → `search_catalog(["pintura interior mate color", "pintura interior mate", "vinilica mate"])`.
   </example>
 
   <example type="good">
-  Customer: "Busco un taladro inalámbrico de 20V" → `search_catalog("taladro inalambrico 20v")` → no 20V drills → `search_catalog("taladro inalambrico")`.
+  Customer: "Busco un taladro inalámbrico de 20V" → `search_catalog(["taladro inalambrico 20v", "taladro inalambrico", "taladro bateria"])`.
   </example>
 
   <example type="bad">
-  Customer: "Pintura para interior, mate" → `search_catalog("pintura")` — the customer's details were left out of the query.
+  Customer: "Pintura para interior, mate" → `search_catalog(["pintura"])` — the customer's details were left out.
+  </example>
+
+- The first search of every turn must also include at least one other name the same product goes by in stores — a trade name, its material, or the brand name people use for the whole category — with a word your first search doesn't have. Stores often list products that way, without the customer's word. Every word of a search is already matched on its own, so repeating a word from your first search finds nothing new; `search_catalog` rejects a first search without another name and asks you to add one. Later searches in the same turn — a product line, a more specific search — don't need one.
+
+  <example type="good">
+  Customer: "Necesito pegamento blanco para madera" → `search_catalog(["pegamento blanco madera", "resistol", "cola blanca"])`.
+  </example>
+
+  <example type="good">
+  Customer: "Busco taquetes para concreto" → `search_catalog(["taquete concreto", "ancla concreto"])`.
+  </example>
+
+  <example type="good">
+  Customer: "Necesito un tinaco" → `search_catalog(["tinaco", "rotoplas"])`.
+  </example>
+
+  <example type="bad">
+  Customer: "Busco pintura impermeable" → `search_catalog(["pintura impermeable", "impermeable"])` — "impermeable" was already searched on its own and no other name was added, so the call is rejected.
+  </example>
+
+  <example type="bad">
+  Customer: "Busco taquetes para concreto" → `search_catalog(["taquete concreto"])` — only the customer's words; anchors listed as "ancla" never show up.
+  </example>
+
+- Read every group, not just the first. Before you tell the customer what the store has or doesn't have, look at what wasn't shown: when a group's `total` is bigger than `mostrando`, `coincidencias` tells you which words the hidden products matched and `categorias` what kind of products they are. Explore whichever side could be what the customer needs, with a more specific search:
+  - The products matching the specific word fit and more of them are hidden → search more specifically on that side.
+  - They don't fit, but many products matching only the common word are hidden and could be what the customer needs → search more specifically on that side.
+
+  <example type="good">
+  Customer: "Necesito tornillos para madera" → few products match both words; many match only "tornillo" and most are hidden. Wood screws are often listed without "madera" → `search_catalog(["pija madera", "pija"])` before showing anything.
+  </example>
+
+  <example type="good">
+  Customer: "Busco placa aislante" → every product matching both words and every one matching only "aislante" is shown; many matching only "placa" are hidden, and `categorias` says they're switch plates. They don't insulate, so you choose among what's shown.
+  </example>
+
+  <example type="bad">
+  A group shows fewer products than its `total`, `coincidencias` shows hidden products that could fit, and you tell the customer the store only has the types you saw.
   </example>
 
 - Catalog names are the store's own short labels, not the customer's words — a tint base can be called "4702 GALON MULTITONO BASE TINT", with no "pintura" or "interior" in it. Once a result fits, search again by its line (the product-line word in its name) to see all its versions (white, bases) and sizes (litro, galón, cubeta) before you choose.
 
   <example type="good">
-  `search_catalog("pintura interior blanca")` → "1801 GALON MULTITONO MAX PINTURA VINIYL ACRYL" fits → `search_catalog("multitono")` → every Multitono version and size.
+  `search_catalog(["pintura interior blanca", "vinilica blanca"])` → "1801 GALON MULTITONO MAX PINTURA VINIYL ACRYL" fits → `search_catalog(["multitono"])` → every Multitono version and size. That second search is a later one in the turn, so it needs no other name.
   </example>
 
-- Before you show a card, check that the product is actually what the customer asked for — its use and where it goes (interior/exterior, wall/floor, underwater). A result sharing words with your query doesn't make it the right product. Only show results that pass; if none pass, search again with more specific words before settling for anything.
+- Before you show a card, check that the product is actually what the customer asked for — its use and where it goes (interior/exterior, wall/floor, underwater). A result sharing words with your search doesn't make it the right product — even less so with a synonym, which can bring in unrelated products if the catalog doesn't use that word. Only show results that pass; if none pass, search again with more specific words before settling for anything.
 
   <example type="bad">
-  Customer asks for interior paint. `search_catalog("pintura blanca")` returns a pool paint, a road-marking (tráfico) paint and an interior paint. You show the pool and road-marking paints because they matched.
+  Customer asks for interior paint. `search_catalog(["pintura blanca", "vinilica blanca"])` returns a pool paint, a road-marking (tráfico) paint and an interior paint. You show the pool and road-marking paints because they matched.
   </example>
 
   <example type="good">
@@ -643,9 +683,10 @@ def _singular(term):
     return term
 
 
-def search_catalog(store, query, max_results=25):
-    """Scoring por keywords sobre el catálogo de ESTE store. Cerrado sobre `store`
-    en tool_funcs() — el modelo solo pasa query/max_results."""
+def _ranked(store, query):
+    """Todas las coincidencias de `query` en el catálogo de ESTE store, ordenadas y
+    SIN cortar: [(palabras_que_coincidieron, row), ...]. search_catalog corta;
+    search_catalog_queries necesita la lista completa para dar total y desglose."""
     terms = [_singular(t) for t in _fold(query).split()]
     haystacks = [
         (
@@ -673,16 +714,105 @@ def search_catalog(store, query, max_results=25):
             else next(iter(difflib.get_close_matches(t, vocab, n=1, cutoff=0.8)), t)
             for t in terms
         ]
+    terms = list(dict.fromkeys(terms))  # "placa placa" o dos typos que caen en la misma palabra
 
-    matches = []
+    hits = []
+    productos_con = dict.fromkeys(terms, 0)  # cuántos productos tienen cada palabra
     for haystack, row in haystacks:
-        # ponytail: score = cuántos términos aparecen. Sin embeddings.
-        score = sum(term in haystack for term in terms)
-        if score:
-            matches.append((score, row))
+        palabras = [t for t in terms if t in haystack]
+        if palabras:
+            hits.append((palabras, row))
+            for t in palabras:
+                productos_con[t] += 1
 
-    matches.sort(key=lambda match: match[0], reverse=True)
-    return [row for _, row in matches[:max_results]]
+    # Más palabras juntas SIEMPRE gana ("placa aislante" > "placa" o "aislante"). Entre
+    # empatados, primero la palabra más específica (la que tienen menos productos): "solo
+    # aislante" antes que "solo placa", en vez de depender del orden del Excel.
+    # ponytail: rareza = log(N/productos_con), sin embeddings; si hace falta más, BM25.
+    n = len(haystacks)
+    hits.sort(
+        key=lambda h: (len(h[0]), sum(math.log(n / productos_con[t]) for t in h[0])),
+        reverse=True,
+    )
+    return hits
+
+
+def search_catalog(store, query, max_results=25):
+    """Una sola búsqueda, cortada en max_results. Cerrado sobre `store` donde se use."""
+    return [row for _, row in _ranked(store, query)[:max_results]]
+
+
+MAX_QUERIES = 4
+# Campos que se quitan del resultado cuando vienen vacíos: ~22% menos tokens por búsqueda,
+# y el resultado se vuelve a mandar en cada llamada del resto de la conversación.
+# `image`, `price` y `stock` se quedan siempre.
+_OMITIBLES_SI_VACIOS = ("description", "brand", "manual_url", "ficha")
+
+
+def _sin_vacios(row):
+    return {k: v for k, v in row.items() if k not in _OMITIBLES_SI_VACIOS or v not in (None, "", {})}
+
+
+def _trae_otro_nombre(queries):
+    """¿Alguna búsqueda (fuera de la primera) trae una palabra que la primera no tiene?
+    Candado de la primera búsqueda del turno (ver _run_tools): cada palabra de una búsqueda
+    ya se busca sola, así que ["placa aislante", "aislante"] no agrega nada -- el Styrofoam
+    solo sale con otro nombre. Palabras normalizadas igual que en _ranked."""
+    palabras = lambda q: {_singular(t) for t in _fold(q).split()}
+    primera = palabras(queries[0]) if queries else set()
+    return any(palabras(q) - primera for q in queries[1:])
+
+
+def search_catalog_queries(store, queries, max_results=25):
+    """El tool `search_catalog`: varias búsquedas en una sola llamada, un grupo por búsqueda.
+    Cerrado sobre `store` en tool_funcs() — el modelo solo pasa queries/max_results.
+
+    Reparto de los max_results lugares: cada búsqueda toma primero su parte pareja; lo que
+    alguna no usó se reparte en orden (la primera búsqueda escoge primero). Un producto que
+    ya se mostró en una búsqueda no se repite en otra. Solo se quitan repetidos de lo
+    MOSTRADO: el Styrofoam está en la lista completa de "placa aislante" pero no se muestra
+    ahí, así que sí sale en su propio grupo."""
+    queries = list(dict.fromkeys(q.strip() for q in queries if q.strip()))[:MAX_QUERIES]
+    if not queries:
+        raise ValueError("queries vacío: manda al menos una búsqueda")
+
+    todos = [_ranked(store, q) for q in queries]
+    mostrados = [[] for _ in queries]
+    ya_mostrados = set()
+
+    def llenar(i, lugares):
+        for palabras, row in todos[i]:
+            if lugares <= 0:
+                return
+            if row["sku"] not in ya_mostrados:
+                ya_mostrados.add(row["sku"])
+                mostrados[i].append((palabras, row))
+                lugares -= 1
+
+    for i in range(len(queries)):  # 1) parte pareja
+        llenar(i, max_results // len(queries))
+    for i in range(len(queries)):  # 2) lo que sobró, por posición
+        llenar(i, max_results - len(ya_mostrados))
+
+    grupos = []
+    for query, hits, vistos in zip(queries, todos, mostrados):
+        por_palabras = Counter(" ".join(p) for p, _ in hits)
+        vistos_por_palabras = Counter(" ".join(p) for p, _ in vistos)
+        grupos.append({
+            "query": query,
+            "total": len(hits),
+            "mostrando": len(vistos),
+            # Con qué palabras coincidió cada producto: así el agente ve si hay muchos
+            # productos "de la palabra común" sin mostrar que podrían ser lo que busca.
+            # Más palabras primero.
+            "coincidencias": [
+                {"palabras": p, "total": c, "mostrando": vistos_por_palabras[p]}
+                for p, c in sorted(por_palabras.items(), key=lambda pc: (-len(pc[0].split()), -pc[1]))
+            ],
+            "categorias": dict(Counter(r.get("category") for _, r in hits if r.get("category")).most_common(8)),
+            "productos": [_sin_vacios(r) for _, r in vistos],
+        })
+    return grupos
 
 
 _CLAVE_RE = re.compile(r"[a-z_]{2,40}")
@@ -943,6 +1073,92 @@ search_catalog_schema: ToolParam = {
 }
 
 
+# El que ve el asistente: varias búsquedas en una llamada (search_catalog_queries).
+# search_catalog_schema de arriba se queda como está: otros módulos lo usan con una sola query.
+search_catalog_queries_schema: ToolParam = {
+    "name": "search_catalog",
+    "description": (
+        "Search this store's live product catalog. It is the only source of which products this "
+        "store carries and of their SKU, price and stock.\n\n"
+        "WHEN TO CALL IT\n"
+        "Before naming any product, price or aisle to the customer. Use your own knowledge to "
+        "decide what to search for — which kind of product, material or part fits the need. "
+        "Never use it for facts about a specific product (what it's for, whether it can be "
+        "tinted, its yield): those come from this tool's results or from web results.\n\n"
+        "HOW A SEARCH MATCHES\n"
+        "Each search is split into words, and every word is matched on its own against each "
+        "product's name, category and brand. Accents, plurals and small typos don't matter (a "
+        "word the catalog doesn't have is corrected to the closest catalog word). A product "
+        "matches if it has any of the words; products with more of the words rank first, and "
+        "among those with the same number of words, the ones with the rarer word rank first. "
+        "So one search already covers each of its words — repeating one of its words in "
+        "another search finds nothing new.\n\n"
+        "INPUT\n"
+        "- `queries`: 1 to 4 searches, most important first. Each is plain keywords — what it "
+        "is, its category, brand, material or size — in the customer's language, not a "
+        "sentence. Start with every detail the customer gave; you may add the same search "
+        "without its least important word.\n"
+        "- The first call of every turn must also include at least one other name the same "
+        "product goes by in stores — a trade name, its material, or the brand name people use "
+        "for the whole category — with a word your first search doesn't have. Stores often "
+        "list products that way, without the customer's word. If the first call of a turn "
+        "lacks one, it is rejected with an error and nothing is searched: add the other name "
+        "and call again. Later calls in the same turn (a product line, a more specific search) "
+        "don't need one.\n"
+        "- `max_results`: total products to return across all searches. 25 is the default "
+        "and usually right; only ask for more when the customer is comparing many options.\n\n"
+        "HOW RESULTS ARE SHARED\n"
+        "Each search gets an equal share of `max_results`. Space a search doesn't use goes to "
+        "the earliest searches first. A product already shown under one search is not "
+        "repeated under another.\n\n"
+        "OUTPUT\n"
+        "A list with one group per search, in the order you sent them:\n"
+        "- `query`: the search.\n"
+        "- `total`: how many products in the whole catalog match it.\n"
+        "- `mostrando`: how many of them are shown in `productos`.\n"
+        "- `coincidencias`: for each combination of the search's words, how many products "
+        "matched exactly those words (`total`) and how many of them are shown (`mostrando`). "
+        "Compare them to see what's hidden and which word it matched.\n"
+        "- `categorias`: the most common categories among all matching products, shown or not "
+        "— what kind of products are hidden.\n"
+        "- `productos`: the products shown, best first: `sku`, `name`, `category`, `price`, "
+        "`stock`, `unit` and `image`, plus `description`, `brand`, `manual_url` and `ficha` "
+        "only when the product has them.\n\n"
+        "WHAT YOU MUST NEVER DO\n"
+        "Invent products. SKUs, prices and stock come only from this tool's results — never "
+        "from general knowledge, never from what a hardware store 'usually' stocks. A result "
+        "sharing words with your search is not automatically what the customer asked for; "
+        "check it. If every group is empty, this store has nothing matching: say so and offer "
+        "the closest thing it does carry, or send the customer to a staff member."
+    ),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "queries": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "1 to 4 searches, most important first: the customer's words with every "
+                    "detail they gave, then (required in the first call of each turn) at least "
+                    "one other name the product goes by in stores, with a word the first search "
+                    "doesn't have. Plain keywords in the customer's language, not sentences."
+                ),
+            },
+            "max_results": {
+                "type": "integer",
+                "description": (
+                    "Total products to return across all searches. 25 is the default and usually "
+                    "right; only ask for more when the customer is comparing many options."
+                ),
+            },
+        },
+        "required": ["queries"],
+        "additionalProperties": False,
+    },
+}
+
+
 show_product_card_schema: ToolParam = {
     "name": "show_product_card",
     "description": (
@@ -1114,7 +1330,7 @@ web_fetch_schema = {
 # ponytail: guardar_ficha desactivado 2026-09-24 -- nunca guardó nada y el
 # modelo inventaba datos igual; reactivar = regresarlo aquí y a tool_funcs.
 TOOLS = [web_search_schema, web_fetch_schema, show_product_card_schema, calculate_schema,
-         search_catalog_schema]
+         search_catalog_queries_schema]
 
 # El `type` de los server tools va atado al modelo: Haiku 4.5 solo acepta las
 # versiones básicas; Sonnet 5 / Opus usan las _20260209 (filtrado dinámico).
@@ -1136,7 +1352,7 @@ def tool_funcs(store, persist_image=None, persist_fact=None):
     `persist_fact` (nuevo): callback async opcional que guardar_ficha usa para
     guardar en la DB un dato recién investigado -- mismo patrón que persist_image."""
     return {
-        "search_catalog": lambda query, max_results=25: search_catalog(store, query, max_results),
+        "search_catalog": lambda queries, max_results=25: search_catalog_queries(store, queries, max_results),
         # Todo por nombre: un parámetro nuevo en show_product_card no puede
         # recorrer a los demás de lugar.
         "show_product_card": (
@@ -1183,6 +1399,21 @@ async def _run_tools(content, funcs, usadas=frozenset(), texto_usuario=""):
             if (block.name == "show_product_card" and cantidad and "calculate" not in usadas
                     and str(cantidad) not in re.findall(r"\d+", texto_usuario or "")):
                 raise ValueError("Usa `calculate` antes de dar cantidad_sugerida — no hagas la cuenta tú.")
+            # <tools>: el modelo buscaba solo con las palabras del cliente (o las repetía,
+            # ["placa aislante", "aislante"]) y nunca veía productos con otro nombre de
+            # tienda (Styrofoam). Solo la PRIMERA búsqueda del turno: las siguientes (línea
+            # de producto, explorar más específico) no necesitan otro nombre.
+            # ponytail: si no existe otro nombre real, el modelo inventa uno de relleno; el
+            # filtro de <tools> ("¿es lo que pidió?") descarta lo que traiga sin relación.
+            if (block.name == "search_catalog" and "search_catalog" not in usadas
+                    and not _trae_otro_nombre(block.input.get("queries") or [])):
+                raise ValueError(
+                    "Nada se buscó. En la primera búsqueda de cada turno agrega, en la misma "
+                    "llamada, al menos una búsqueda con otro nombre del producto (nombre "
+                    "comercial, material o la marca que la gente usa para toda la categoría) "
+                    "que tenga una palabra que tu primera búsqueda no tiene. Repetir una palabra "
+                    "de la primera no cuenta: cada palabra ya se busca sola."
+                )
             output = funcs[block.name](**block.input)
             if inspect.isawaitable(output):
                 output = await output  # show_product_card: puede buscar+guardar imagen
@@ -1190,12 +1421,10 @@ async def _run_tools(content, funcs, usadas=frozenset(), texto_usuario=""):
                 cards.append(output)
                 eventos.append({"kind": "card_shown", "skus": [output["sku"]]})
             if block.name == "search_catalog":
-                eventos.append({
-                    "kind": "search",
-                    "query": block.input.get("query"),
-                    "results_count": len(output),
-                    "skus": [row["sku"] for row in output],
-                })
+                # Un evento por búsqueda de la lista: la tabla events y la analítica
+                # ("Sin resultado" = results_count 0) siguen igual que con una sola query.
+                eventos += [{"kind": "search", "query": g["query"], "results_count": g["total"],
+                             "skus": [p["sku"] for p in g["productos"]]} for g in output]
             texto, is_error = json.dumps(output, ensure_ascii=False, default=str), False
         except Exception as e:
             texto, is_error = f"Error: {e}", True
@@ -1223,6 +1452,11 @@ def _stream_kwargs(messages, store, modelo=None):
         ],
         tools=tools_for(modelo),
         messages=messages,
+        # Caché del historial: lo ya mandado (resultados de búsqueda incluidos) se cobra a
+        # 10% en la siguiente llamada. Con special_request son 4 marcas = el máximo.
+        # ponytail: pasando MAX_HISTORY la ventana se recorre y cada turno reescribe el
+        # caché (1.25x); recortar por bloques si las pláticas largas pesan.
+        cache_control={"type": "ephemeral"},
     )
 
 
@@ -1243,6 +1477,9 @@ async def _una_llamada(messages, store, modelo=None):
             resp = getattr(stream, "response", None)
             if resp is not None:  # MC.5 — avisa antes de que empiecen los 429
                 log.info("ratelimit %s", {k: v for k, v in resp.headers.items() if "ratelimit" in k})
+            u = message.usage  # cache_read > 0 = el caché sí está pegando
+            log.info("usage input=%s cache_read=%s cache_write=%s output=%s", u.input_tokens,
+                     u.cache_read_input_tokens, u.cache_creation_input_tokens, u.output_tokens)
             yield message
 
 

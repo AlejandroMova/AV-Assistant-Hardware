@@ -94,10 +94,85 @@ def test_search_catalog():
     assert len(search_catalog("pintura", max_results=1)) == 1
 
 
+def test_search_catalog_queries():
+    """Varias búsquedas en una llamada: reparto de lugares, repetidos, desglose por
+    palabras y desempate. Catálogo chico a mano para que el orden sea exacto."""
+    def fila(sku, name, category):
+        return {"sku": sku, "name": name, "description": "", "category": category, "brand": "",
+                "price": 10.0, "stock": 1, "unit": "PZ", "image": "", "manual_url": None}
+    # En orden de catálogo: S1 y las A van ANTES que B1, para probar que el desempate
+    # no depende del orden del Excel.
+    st = _fake_store([
+        fila("S1", "STYROFOAM PLACA", "STYRO"),
+        fila("A1", "PLACA APAGADOR BLANCA", "LUZ"),
+        fila("A2", "PLACA APAGADOR NEGRA", "LUZ"),
+        fila("A3", "PLACA CIEGA", "LUZ"),
+        fila("B1", "AISLANTE PARA TUBO", "PLOMERIA"),
+        fila("C1", "PLACA AISLANTE", "AISLANTES"),
+    ])
+    buscar = agent.search_catalog_queries
+    skus = lambda grupo: [p["sku"] for p in grupo["productos"]]
+
+    # Desempate: las dos palabras siempre arriba; entre los de una palabra, primero
+    # "aislante" (2 productos) que "placa" (5), aunque B1 esté más abajo en el catálogo.
+    assert [r["sku"] for r in agent.search_catalog(st, "placa aislante")] == ["C1", "B1", "S1", "A1", "A2", "A3"]
+
+    # Reparto: 4 lugares / 2 búsquedas = 2 cada una; styrofoam usa 1 y el que sobra va a la
+    # primera. S1 está en la lista completa de "placa aislante" pero se muestra en su propio
+    # grupo, y no se repite en el primero.
+    g1, g2 = buscar(st, ["placa aislante", "styrofoam"], max_results=4)
+    assert skus(g1) == ["C1", "B1", "A1"] and skus(g2) == ["S1"]
+    assert (g1["total"], g1["mostrando"], g2["total"], g2["mostrando"]) == (6, 3, 1, 1)
+    assert g1["coincidencias"] == [
+        {"palabras": "placa aislante", "total": 1, "mostrando": 1},
+        {"palabras": "placa", "total": 4, "mostrando": 1},
+        {"palabras": "aislante", "total": 1, "mostrando": 1},
+    ]
+    assert sum(c["total"] for c in g1["coincidencias"]) == g1["total"]
+    assert g1["categorias"] == {"LUZ": 3, "STYRO": 1, "PLOMERIA": 1, "AISLANTES": 1}
+
+    # Lo que ya se mostró en la primera búsqueda no se repite en la segunda, y el lugar
+    # que la segunda no pudo usar regresa a la primera.
+    g1, g2 = buscar(st, ["placa aislante", "aislante"], max_results=4)
+    assert skus(g1) == ["C1", "B1", "S1", "A1"] and skus(g2) == []
+    assert (g2["total"], g2["mostrando"]) == (2, 0)
+
+    # Campos vacíos fuera; image y price se quedan siempre.
+    producto = g1["productos"][0]
+    assert "description" not in producto and "brand" not in producto and "manual_url" not in producto
+    assert producto["image"] == "" and producto["price"] == 10.0
+
+    # Entrada: vacías/duplicadas fuera, máximo MAX_QUERIES, max_results se respeta.
+    for vacia in ([], ["", "  "]):
+        try:
+            buscar(st, vacia)
+            assert False, "una lista sin búsquedas debe regresar error al modelo"
+        except ValueError:
+            pass
+    assert len(buscar(st, ["placa", "placa", "a", "b", "c", "d"])) == agent.MAX_QUERIES
+    assert sum(g["mostrando"] for g in buscar(st, ["placa", "aislante"], max_results=3)) == 3
+
+    # Espejo: el notebook regresa exactamente lo mismo sobre catalog.csv.
+    queries = ["pintura impermeable", "martillo", "brocha"]
+    assert NB["search_catalog_queries"](queries) == buscar(_fake_store(), queries)
+
+
+def test_cache_del_historial():
+    """El historial también se cachea (marca general en la llamada), sin pasar el máximo
+    de 4 marcas aunque la tienda tenga special_request (3 en el system)."""
+    st = _fake_store()
+    st.special_request = "Todo se pide en el mostrador."
+    kw = agent._stream_kwargs([], st)
+    assert kw["cache_control"] == {"type": "ephemeral"}
+    marcas = (sum("cache_control" in b for b in kw["system"])
+              + sum("cache_control" in t for t in kw["tools"]) + 1)
+    assert marcas <= 4, f"{marcas} marcas de caché: la API regresa 400 con más de 4"
+
+
 def test_orden_de_tools():
     """chat() le pone cache_control al último tool: ese tiene que ser el custom,
     no el server tool. Si alguien reordena TOOLS, truena aquí y no en producción."""
-    assert NB["TOOLS"][-1] is NB["search_catalog_schema"]
+    assert NB["TOOLS"][-1] is NB["search_catalog_queries_schema"]
 
 
 def test_show_product_card():
@@ -244,6 +319,49 @@ def test_cantidad_sin_calculate_se_rechaza():
     assert otro[0]["is_error"]
 
 
+def test_primera_busqueda_exige_otro_nombre():
+    """<tools>: la PRIMERA búsqueda del turno tiene que traer otro nombre del producto con
+    una palabra que la primera búsqueda no tiene (el modelo buscaba solo con las palabras
+    del cliente y nunca veía el Styrofoam). Repetir una palabra no cuenta: cada palabra ya
+    se busca sola. Las búsquedas siguientes del turno no lo necesitan. Espejo en el notebook."""
+    funcs = agent.tool_funcs(_fake_store())
+
+    def buscar(queries, usadas=frozenset()):
+        bloque = [SimpleNamespace(type="tool_use", id="t1", name="search_catalog",
+                                  input={"queries": queries})]
+        results, _, eventos = asyncio.run(agent._run_tools(bloque, funcs, usadas))
+        return results[0], eventos
+
+    for sin_otro in (["placa aislante"], ["placa aislante", "aislante"], ["Pintura", "pintúras"]):
+        resultado, eventos = buscar(sin_otro)
+        assert resultado["is_error"] and "otro nombre" in resultado["content"], sin_otro
+        assert eventos == [], "una búsqueda rechazada no se registra"
+
+    resultado, eventos = buscar(["pintura impermeable", "impermeabilizante"])
+    assert not resultado["is_error"] and len(eventos) == 2
+
+    # Segunda búsqueda del turno (ya hubo search_catalog en una vuelta anterior): pasa sola.
+    resultado, _ = buscar(["multitono"], usadas={"search_catalog"})
+    assert not resultado["is_error"]
+
+    # Notebook: mismo candado en run_conversation.
+    guion = [
+        SimpleNamespace(stop_reason="tool_use", content=[
+            SimpleNamespace(type="tool_use", id="t1", name="search_catalog",
+                            input={"queries": ["placa aislante", "aislante"]})]),
+        SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text="ok")]),
+    ]
+
+    def correr(vistos):
+        messages = []
+        NB["add_user_message"](messages, "placa aislante")
+        NB["run_conversation"](messages)
+        return messages
+
+    resultado = _con_chat_falso(guion, correr)[2]["content"][0]
+    assert resultado["is_error"] and "otro nombre" in resultado["content"]
+
+
 def test_con_imagenes_viejas():
     """db._con_imagenes_viejas: preserva la imagen ya encontrada por búsqueda
     perezosa cuando el CSV nuevo la trae vacía -- bug real, sin esto
@@ -308,7 +426,7 @@ def test_loop_despacha_el_tool():
     guion = [
         SimpleNamespace(stop_reason="tool_use", content=[
             SimpleNamespace(type="tool_use", id="t1", name="search_catalog",
-                            input={"query": "pintura impermeable"})]),
+                            input={"queries": ["pintura impermeable", "impermeabilizante"]})]),
         SimpleNamespace(stop_reason="end_turn", content=[
             SimpleNamespace(type="text", text="Pasillo de pintura.")]),
     ]
@@ -475,10 +593,10 @@ def test_error_no_corrompe_historial():
             yield SimpleNamespace(
                 stop_reason="tool_use",
                 content=[SimpleNamespace(type="tool_use", id="t1", name="search_catalog",
-                                         input={"query": "pintura"})],
+                                         input={"queries": ["pintura"]})],
                 model_dump=lambda **kw: {"content": [
                     {"type": "tool_use", "id": "t1", "name": "search_catalog",
-                     "input": {"query": "pintura"}}]},
+                     "input": {"queries": ["pintura"]}}]},
             )
             return
         resp = httpx.Response(429, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
@@ -601,9 +719,13 @@ def test_dos_stores_responden_de_su_propio_catalogo():
         output = agent.tool_funcs(store)[name](**inp)
         return asyncio.run(output) if inspect.isawaitable(output) else output
 
-    assert [r["sku"] for r in call(a, "search_catalog", {"query": "martillo"})] == ["A-1"]
-    assert call(a, "search_catalog", {"query": "taladro"}) == []
-    assert [r["sku"] for r in call(b, "search_catalog", {"query": "taladro"})] == ["B-9"]
+    def skus(store, query):
+        grupo, = call(store, "search_catalog", {"queries": [query]})
+        return [r["sku"] for r in grupo["productos"]]
+
+    assert skus(a, "martillo") == ["A-1"]
+    assert skus(a, "taladro") == []
+    assert skus(b, "taladro") == ["B-9"]
     # show_product_card se cierra sobre el store correcto
     assert call(b, "show_product_card", {"sku": "B-9", "texto": "x"})["nombre"] == "taladro"
     try:
@@ -628,10 +750,10 @@ def test_eventos_se_registran():
             yield SimpleNamespace(
                 stop_reason="tool_use",
                 content=[SimpleNamespace(type="tool_use", id="t1", name="search_catalog",
-                                         input={"query": "pintura impermeable"})],
+                                         input={"queries": ["pintura impermeable", "martillo"]})],
                 model_dump=lambda **kw: {"content": [
                     {"type": "tool_use", "id": "t1", "name": "search_catalog",
-                     "input": {"query": "pintura impermeable"}}]},
+                     "input": {"queries": ["pintura impermeable", "martillo"]}}]},
             )
             return
         if len(messages) < 5:  # 2o paso: muestra la card de un producto
@@ -663,13 +785,16 @@ def test_eventos_se_registran():
     # El conteo/skus esperados salen del tool real, no de un literal fijo — así
     # el test no depende del contenido exacto de catalog.csv (ver test_search_catalog
     # para el equivalente que sí lo fija, y por qué puede desfasarse con el CSV).
-    esperado = agent.search_catalog(st, "pintura impermeable")
+    # Una llamada con dos búsquedas = dos eventos 'search', uno por búsqueda, así la
+    # analítica ("Sin resultado", "más buscado") sigue contando por query.
+    esperado = agent.search_catalog_queries(st, ["pintura impermeable", "martillo"])
 
     assert vistos[0] == ("user_message", "¿tienen pintura?", None, None)
-    kind, query, count, skus = vistos[1]
-    assert kind == "search" and query == "pintura impermeable"
-    assert count == len(esperado) and skus == [r["sku"] for r in esperado]
-    assert vistos[2] == ("card_shown", None, None, ["PT-2001"])
+    for evento, grupo in zip(vistos[1:3], esperado):
+        kind, query, count, skus = evento
+        assert kind == "search" and query == grupo["query"]
+        assert count == grupo["total"] and skus == [r["sku"] for r in grupo["productos"]]
+    assert vistos[3] == ("card_shown", None, None, ["PT-2001"])
 
 
 # --- M3: subir CSV ---
@@ -854,7 +979,7 @@ def test_texto_de_todas_las_vueltas():
     guion_nb = [
         SimpleNamespace(stop_reason="tool_use", content=[
             SimpleNamespace(type="text", text="Primero esto."),
-            SimpleNamespace(type="tool_use", id="t1", name="search_catalog", input={"query": "pintura"})]),
+            SimpleNamespace(type="tool_use", id="t1", name="search_catalog", input={"queries": ["pintura"]})]),
         SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text="Y esto.")]),
     ]
 
@@ -929,7 +1054,7 @@ def test_quoting_no_toca_al_asistente():
 
     assert agent.show_product_card_schema not in quoting_agent.TOOLS
     assert quoting_agent.SYSTEM_QUOTING != agent.SYSTEM_GENERIC
-    assert agent.TOOLS[-1] is agent.search_catalog_schema      # agent.py intacto
+    assert agent.TOOLS[-1] is agent.search_catalog_queries_schema  # agent.py intacto
     assert quoting_agent.TOOLS[-1] is quoting_agent.submit_quote_schema
 
     # El `type` del server tool va atado al modelo: el asistente corre en Haiku 4.5
@@ -997,10 +1122,13 @@ def test_orden_toma_precio_del_catalogo():
 if __name__ == "__main__":
     test_catalogo()
     test_search_catalog()
+    test_search_catalog_queries()
+    test_cache_del_historial()
     test_orden_de_tools()
     test_show_product_card()
     test_guardar_ficha()
     test_cantidad_sin_calculate_se_rechaza()
+    test_primera_busqueda_exige_otro_nombre()
     test_con_imagenes_viejas()
     test_calculate()
     test_loop_despacha_el_tool()
