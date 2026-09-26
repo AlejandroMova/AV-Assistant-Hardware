@@ -255,7 +255,8 @@ preguntas antes de buscar). Si no (solo la base, el rollo completo), busca y car
 handoff. Si sí, handoff puro: "pasa al mostrador" + `<handoff/>`, **sin card y sin calcular
 cantidad** — el mostrador resuelve las dos cosas. Antes mostraba la card del producto y salió
 en producción que eso empujaba al modelo a presentar una pintura que no es base como "lista
-para tintar" (la 1801 VINIYL ACRYL, justo el ejemplo "bad" de `<grounding>`).
+para tintar" (la 1801 VINIYL ACRYL; era el ejemplo "bad" de `<grounding>`, quitado el
+2026-09-26 porque la tienda piloto vende Multitono y el ejemplo se podía copiar).
 
 **Nombres del POS ≠ palabras del cliente.** "4702 GALON MULTITONO BASE TINT" no dice "pintura"
 ni "interior", así que `search_catalog("pintura interior color")` nunca la trae. `<tools>` le
@@ -338,6 +339,15 @@ hacer; el ejemplo va aparte, en XML, justo debajo de la regla que ilustra.
 (`<m²>`, `<rendimiento>`). Salió en producción: el prompt traía "20 m² × 2 manos ÷ 10 m²/L =
 4 L → 1 galón", el cliente dijo "unos 20 metros" y el bot contestó exactamente 4 L y un galón,
 sin buscar ni calcular. Un número en un ejemplo pesa más que la regla que dice "no de memoria".
+
+**Ejemplos `bad` con marcadores, nunca con productos reales** (`<tipo A>`, `<uso A>`,
+`<material>`). Salió en producción (2026-09-26): "placa aislante" → el bot contestó "placas
+rígidas de poliestireno y rollos de fibra de vidrio" con chips "Placa rígida · Rollo" — copia
+casi literal de dos ejemplos `bad` del paso 3, con tipos que los nombres del catálogo no dicen.
+La etiqueta `type="bad"` no protege: si el cliente escribe las mismas palabras que un ejemplo,
+Haiku copia el ejemplo. `SYSTEM_GENERIC` abre con un aviso de que los ejemplos son forma, no
+contenido, pero el aviso solo no alcanza — lo que lo arregla es que el ejemplo malo no traiga
+nada concreto que copiar.
 
 ## `agent.py` es una copia de `main.ipynb`, no un import
 
