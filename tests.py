@@ -1035,8 +1035,13 @@ def test_preguntar_valida_contra_el_catalogo():
     falla(turno_con(["placa aislante", "poliestireno"]), ["placa de poliestireno", "tubo"], "tipo",
           "don't appear together")
     falla(turno, ["tubo aislante"], "tipo", "With one option")
+    # "pulgadas" no se valida (el POS escribe 1''), el número sí: 1 existe, 3 no.
+    turno["aviso_orden"] = True  # aquí solo se prueba la validación, no el orden tipo -> medida
+    assert agent.preguntar(st, turno, ["placa 1 pulgada", "placa 2 pulgadas"], "medida")["messages"]
+    falla(turno, ["placa 3 pulgadas", "placa 1 pulgada"], "medida", '"placa 3 pulgadas"')
+    turno["aviso_orden"] = False
     falla(agent.nuevo_turno(), ["tubo", "colchoneta"], "tipo", "Call `search_catalog`")
-    assert turno["rechazos"] == 2  # los de este turno: poliestireno y placa colchoneta
+    assert turno["rechazos"] == 3  # los de este turno: poliestireno, placa colchoneta y 3 pulgadas
 
     # preguntar_cantidad también necesita una búsqueda en el turno (pidió m² sin saber qué pintura).
     try:

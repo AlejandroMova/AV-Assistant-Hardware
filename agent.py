@@ -151,7 +151,8 @@ For a simple request:
 
 3. Narrow down with `preguntar` — one question per turn, and only if the answer changes WHICH product you show:
    - First the kind of product: its type, use, material or color (plantillas `tipo`, `necesidad`, `uso`, `material`, `color`). If the customer named something general ("<producto>"), offer the kinds the search found. If they named a specific kind ("<tipo A> <producto>"), they already chose it: ask about the variants of THAT product. Offer other products from `diferencias` only when they could really be what the customer is looking for.
-   - Only once the kind is settled, its size or presentation (plantillas `medida`, `presentacion`).
+   - Only once the kind is settled, its size or presentation (plantillas `medida`, `presentacion`). Sizes almost always show up in `diferencias` too — that doesn't make them the first question. If `diferencias` of what the customer asked for has any word that isn't a size, your first question is about those words; ask the size first only when there is nothing but sizes.
+   - One question asks about one thing: kinds, or sizes, or presentations — never mixed. Presentations (litro, galón, cubeta, caja, rollo) are not kinds of product: they never go in a `tipo` question.
    - If `diferencias` doesn't show a difference, don't ask: show the cards.
    - When the difference is a matter of taste (finish, the color of a handle), don't ask — show a card for each option.
    - Skip product line and brand names in `diferencias` (a line name or a brand isn't a kind of product the customer would recognize).
@@ -164,6 +165,10 @@ For a simple request:
 
   <example type="bad">
   Customer: "<producto>" → `search_catalog` → `diferencias` shows <tipo A>, <tipo B> and several sizes → `preguntar(opciones=["<medida 1>", "<medida 2>"], plantilla="medida")` — the size was asked before the kind, and <tipo A> and <tipo B> were never offered.
+  </example>
+
+  <example type="bad">
+  `diferencias` shows <tipo A>, <tipo B>, <presentación 1> and <presentación 2> → `preguntar(opciones=["<producto> <tipo A>", "<producto> <presentación 1>", "<producto> <presentación 2>"], plantilla="tipo")` — a kind and two presentations mixed in one question. Ask the kind; the presentation comes after.
   </example>
 
   <example type="bad">
@@ -736,6 +741,10 @@ NADA_SE_MANDO = "Nothing was sent to the customer. "
 # nunca salen) y relleno que ya ignora _diferencias.
 _CONECTORES = _NO_DISTINGUEN | {"los", "las", "del", "una", "uno", "unos", "unas", "por", "que", "mas",
                                 "the", "and", "for", "with"}
+# Unidades escritas completas: el POS las abrevia o las pone como símbolo (2'', 2M, 19 LTS) y el
+# modelo escribe "2 pulgadas" -- en la prueba en vivo se rechazó 4 veces. No se validan; el
+# número de la opción sí, contra el nombre del producto.
+_UNIDADES = {"pulgada", "pulgadas", "pulg", "metro", "metros", "litro", "litros", "kilo", "kilos"}
 
 
 def _idioma(store):
@@ -773,8 +782,9 @@ def _igual(a, b):
 
 def _a_validar(opcion):
     """Las piezas de una opción que tienen que salir del catálogo: medidas y palabras de 3+
-    letras que no son conectores ("de", "para", "los" no se validan)."""
-    return [p for p in _piezas(opcion) if _es_medida(p) or (len(p) >= 3 and p not in _CONECTORES)]
+    letras que no son conectores ni unidades ("de", "para", "pulgadas" no se validan)."""
+    return [p for p in _piezas(opcion)
+            if _es_medida(p) or (len(p) >= 3 and p not in _CONECTORES and p not in _UNIDADES)]
 
 
 def _ya_pregunto_tipo(messages):
