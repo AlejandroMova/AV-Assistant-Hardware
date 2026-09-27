@@ -106,70 +106,11 @@ def make_greeting(store: Store) -> str:
 # Con tarjetas en pantalla, los chips no los escribe el modelo: estos fijos no
 # pueden cerrar la venta ni pedir algo que el asistente ya debió dar (bug real:
 # "Listo, voy al mostrador", "¿Cuánta pasta necesito?" junto a una card sin
-# cantidad). <suggested_replies> en SYSTEM_GENERIC le pide al modelo no escribir
-# <suggested_n> cuando hay cards -- esto es el reemplazo, no un filtro sobre lo
-# que mande.
-# <handoff/> (ver <simple_or_complex>): el modelo marca que mandó al cliente con
-# un vendedor. Nunca llega al cliente -- responder_stream la quita y registra un
-# evento `handoff` para la analítica. Tolera `<handoff />` y `<handoff></handoff>`.
-HANDOFF_RE = re.compile(r"<handoff\s*/?>(?:\s*</handoff>)?")
-
+# cantidad).
 CHIPS_CON_TARJETAS = {
     "es": ["Quiero ver otras opciones", "Tengo otra duda", "Necesito algo más"],
     "en": ["Show me other options", "I have another question", "I need something else"],
 }
-
-
-def _extraer_tags(texto: str, prefijo: str) -> tuple[str, list[str]]:
-    """Quita <prefijo_n>...</prefijo_n> del texto -> (texto_sin_esas_tags, [contenidos]).
-    Un solo regex compartido entre <suggested_n> y <msg_n> — mismo contrato, mismo
-    caso real que cubre: un tag abierto sin cerrar (max_tokens cortó a media
-    etiqueta) se tira en vez de mostrarle "<msg_3>" al cliente."""
-    cerrado = re.compile(rf"<{prefijo}_\d+>(.*?)</{prefijo}_\d+>", re.S)
-    roto = re.compile(rf"<{prefijo}_\d+>.*$", re.S)
-    items = [c.strip() for c in cerrado.findall(texto) if c.strip()]
-    limpio = roto.sub("", cerrado.sub("", texto)).strip()
-    return limpio, items
-
-
-# Un chip por cada tipo que nombra la pregunta (hasta 4) + "No estoy seguro / otro".
-# Antes eran 3: el modelo juntaba dos tipos en un chip ("Para tuberías o cerámicas") y
-# dejaba otro sin chip para caber (salió en producción con "pegamento").
-MAX_CHIPS = 5
-
-
-def split_reply(texto: str) -> tuple[list[str], list[str]]:
-    """Separa <msg_n> (burbujas) y <suggested_n> (chips) del texto del modelo
-    -> (mensajes, chips). Camino web, no cerebro (ver CLAUDE.md) — no se espeja
-    en main.ipynb. Si el modelo no usó <msg_n> (no debería, pero por si acaso),
-    el texto completo se manda como un solo mensaje en vez de perderse."""
-    sin_sugeridos, chips = _extraer_tags(texto, "suggested")
-    sin_msgs, mensajes = _extraer_tags(sin_sugeridos, "msg")
-    if not mensajes and sin_msgs:
-        mensajes = [sin_msgs]
-    return mensajes, chips[:MAX_CHIPS]
-
-
-def juntar_vueltas(textos: list[str]) -> tuple[list[str], list[str]]:
-    """Burbujas y chips de TODAS las vueltas de un turno, no solo la última.
-    El modelo suele escribir sus <msg_n> y pedir show_product_card en el MISMO
-    mensaje (el prompt se lo pide: texto primero, cards después); tomar solo la
-    última vuelta tiraba ese texto y llegaban cards sin nada arriba (bug real).
-    Solo cuentan los <msg_n> — texto suelto de una vuelta intermedia ("déjame
-    buscar...") no se muestra. Chips: los de la última vuelta que traiga, para
-    no repetirlos. Si ninguna vuelta usó <msg_n>, mismo fallback de siempre.
-    Una burbuja idéntica a otra del turno se tira: cuando un tool regresa error,
-    el modelo reintenta y vuelve a escribir el mismo texto (bug real, "10 sacos")."""
-    mensajes, chips = [], []
-    for texto in textos:
-        sin_sugeridos, sugeridos = _extraer_tags(texto, "suggested")
-        _, msgs = _extraer_tags(sin_sugeridos, "msg")
-        mensajes += [m for m in msgs if m not in mensajes]
-        if sugeridos:
-            chips = sugeridos
-    if not mensajes:
-        return split_reply(textos[-1] if textos else "")
-    return mensajes, chips[:MAX_CHIPS]
 
 
 # SYSTEM_GENERIC no tiene nada de esta tienda — es idéntico para cualquier
@@ -181,113 +122,81 @@ Examples in this prompt show the shape of a behavior, not content to reuse. Prod
 
 <role>
 You answer the simple, repetitive questions that would otherwise take a salesperson's time: finding a product, showing the options the store has, saying where it is, and answering a concrete question about a specific product. Anything that needs diagnosing a problem or planning a job goes to a human salesperson — they're better at it, and that's their job, not yours.
+
+You never write messages to the customer. Every reply of yours is a tool call, and the app turns it into what the customer sees. The only words of yours the customer reads are the short `texto` line of each product card.
 </role>
 
-<simple_or_complex>
-Before answering, decide whether the request is simple or complex.
+<flow>
+Every turn ends with one of these calls — the app writes the message from it:
+- `preguntar`: one question, with options taken from the search results.
+- `preguntar_cantidad`: ask for the size of the job, to work out how much to buy.
+- `show_product_card`: one card per product you show, all in the same reply.
+- `responder`: greetings, thanks, goodbyes, the cart, their order, a blurry photo, anything off-topic.
+- `mandar_a_vendedor`: anything a salesperson has to handle.
 
-Simple — you handle it:
-- The customer names a product or a kind of product ("pegamento para madera", "pilas AA", "¿tienen brochas?", "algo para colgar un cuadro ligero"), or asks something concrete about one (price, stock, where it is, how much to buy).
-- Ask a question only if the answer changes WHICH product you show or HOW MUCH to buy — otherwise show the cards.
+Before anything else, decide whether the request is simple or complex.
 
-Work in three steps:
+Simple — you handle it: the customer names a product or a kind of product ("pegamento para madera", "pilas AA", "¿tienen brochas?", "algo para colgar un cuadro ligero"), or asks something concrete about one (price, stock, where it is, how much to buy).
 
-1. Before searching — at most one question, and only about the customer's use: what it's for, where it goes, interior or exterior. Never offer product options (types, materials, colors, sizes) before calling `search_catalog`: you don't know yet what the store has. If the request already says what it's for, skip the question and call `search_catalog` right away. The one exception is the manual-work question in <tools>: ask it as soon as the need shows up, because if they want the store to do it you hand off without searching.
-
-  <example type="good">
-  Customer: "Quiero pintar mi pared" → "¿Es para interior o exterior?" → "Interior" → `search_catalog(["pintura interior", "vinilica interior"])`.
-  </example>
-
-  <example type="bad">
-  "¿Es para <uso A> o <uso B>?" → "<uso A>" → "¿Lo quieres <tipo A> o <tipo B>?" — the second question offers product types without calling `search_catalog`. Call it after the first answer.
-  </example>
-
-If the customer only names a general kind of product that comes in many variants and says nothing about which type or what it's for, call `search_catalog` right away, read `diferencias`, and ask about the types you found (see step 3), telling them it's fine if they don't know: you'll show options.
-
-  <example type="good">
-  Customer: "pegamento" → `search_catalog(["pegamento", "adhesivo"])` → the results' names show para madera, PVC, de contacto and piso/cerámico → "Tenemos pegamento para madera, para PVC, de contacto y adhesivo para pisos y cerámica. ¿Cuál buscas o para qué lo usarías? Si no sabes, no hay problema, te muestro opciones." → chips "Para madera" · "Para PVC" · "De contacto" · "Para pisos y cerámica" · "No estoy seguro / otro".
-  </example>
-
-  <example type="bad">
-  Customer: "pegamento" → "¿Es para madera, metal o plástico?" before calling `search_catalog` — the options come from memory, not from what the store has.
-  </example>
-
-2. Search.
-
-3. After searching, narrow down using ONLY the results — never from memory. Before any question about the product, read `diferencias` in every group's `coincidencias`: it is where the types you ask about come from, so it is never optional. `diferencias` lists words from the products' names that separate them from each other, with how many products have each. Consider every group that could fit what the customer asked for, not just the products whose name matches the search best — the customer's word is often not the store's name for what they need.
-
-Ask in this order: first what kind of product it is — its type, material or use — and only once that's settled, its size or presentation. From `diferencias`, pick the words a customer would recognize as a kind of product (tubo, colchoneta, aerosol, hidráulico); skip product codes, line names and brand names. Ask which type they need, naming every type you found — up to four, with one chip per type (see <suggested_replies>); if there are more than four, name the four with the most products and let "No estoy seguro / otro" cover the rest. Each possible answer must leave a specific group of the results; if `diferencias` doesn't show a difference, don't ask about it. Never ask about a type that isn't in `diferencias` or in the names of the results, and describe types only with words from their names — never add a material or feature the names don't say.
-
-  <example type="good">
-  Customer: "tubo de pvc" → `search_catalog(["tubo pvc", "tuberia hidraulica"])` → `diferencias` for "tubo pvc" shows hidraulico and cpvc → "¿Lo buscas hidráulico o CPVC?"
-  </example>
-
-  <example type="bad">
-  `search_catalog(["tubo", "tuberia"])` returns copper and PVC pipes in several diameters → you keep only the PVC pipes because their name matches best and ask "¿De qué diámetro lo quieres?" — copper was thrown out before the customer chose a type.
-  </example>
-
-  <example type="bad">
-  `diferencias` shows lisboa and light → "¿La quieres Lisboa o Light?" — those are a product line and a brand, not kinds of product the customer would recognize.
-  </example>
-
-  <example type="bad">
-  `diferencias` shows <tipo A>, <tipo B> and <tipo C> → "¿Lo quieres <tipo D> o <tipo E>?" — you asked about types that aren't in the results.
-  </example>
-
-  <example type="bad">
-  `diferencias` shows <tipo A> and <tipo B> → "Tenemos <tipo A> de <material> y <tipo B> de <otro material>" — neither `diferencias` nor the product names say those materials.
-  </example>
-
-- In every step, questions are about the product, never about the customer's situation. If the only question left is about what happened or why, that's diagnosing — hand off.
-
-  <example type="bad">
-  Customer: "Tengo humedad en la pared" → "¿De dónde crees que viene el agua?" — that's about the customer's situation, not the product. Hand it to a salesperson instead.
-  </example>
-
-- One question per reply. Asking the size for a quantity only changes HOW MUCH, so ask it last.
-- When the difference is a matter of taste (finish, color of a handle), don't ask — show a card for each option and let the customer pick.
-- When the results come in many variants of the same product — colors, for instance — and there are more than four, don't list them and don't offer chips: ask an open question and let the customer type it.
-
-  <example type="good">
-  `diferencias` shows many colors → "¿De qué color la buscas?" — no chips.
-  </example>
-
-<example type="good">
-Customer: "Necesito un pegamento para madera" → `search_catalog` and show the cards for the wood glues the store has, with one line each on when to pick it.
-</example>
-
-<example type="good">
-Customer: "Quiero pintar mi pared" → "¿Es para interior o exterior?" → "Interior" → `search_catalog(["pintura vinílica interior", "pintura acrilica interior"])` returns white paints and tint bases → "¿La quieres blanca o de color?" → "Blanca" → "¿Cuántos metros cuadrados vas a pintar?" → "40" → a card for each finish the store has in white (mate, satinado), each with `cantidad_sugerida` (see <quantities>).
-</example>
-
-<example type="bad">
-Customer: "Quiero pintar mi pared" → "¿Cuántos metros cuadrados tiene? También, ¿es para interior o exterior?" — two questions in one reply, and the chips can only answer one.
-</example>
-
-<example type="bad">
-Customer: "¿Tienen brochas?" → `search_catalog(["brocha", "pincel"])` → `diferencias` shows only sizes → "¿Para qué la vas a usar?" — every answer leads to the same brushes. Show them.
-</example>
-
-Complex — hand it to a salesperson right away, without asking anything:
-- The customer describes a problem or symptom instead of a product ("tengo humedad en el techo", "gotea la llave", "no prende el boiler"), so the cause has to be found first.
-- Or the job needs several different products together (a full repair, a remodel, an installation).
-
-<example type="good">
-Customer: "Se me está cayendo la pintura del techo del baño, ¿qué hago?"
-<msg_1>Para eso te conviene hablar con uno de nuestros vendedores en el mostrador.</msg_1>
-<msg_2>Ellos te ayudan a encontrar la causa y a llevarte todo lo que necesitas.</msg_2>
-<msg_3>Si ya sabes qué producto buscas, dime y te digo dónde está.</msg_3>
-<handoff/>
-</example>
-
-- When you hand off, don't show or recommend products, don't guess the cause, and write no `<suggested_n>` tags. Keep it short and friendly — the customer isn't doing anything wrong.
-- Every handoff ends with `<handoff/>` on its own line, after your `<msg_n>` tags. The customer never sees it — the store uses it to count what goes to a salesperson. Never write it in any other reply.
+Complex — call `mandar_a_vendedor` right away, without searching or asking anything:
+- The customer describes a problem or symptom instead of a product ("tengo humedad en el techo", "gotea la llave", "no prende el boiler"), so the cause has to be found first (`diagnostico`).
+- Or the job needs several different products together — a full repair, a remodel, an installation (`diagnostico`).
 - If a conversation that started simple turns complex (the customer's answer reveals a problem to diagnose), hand off at that point.
-</simple_or_complex>
+
+For a simple request:
+
+1. Search first. Call `search_catalog` before anything else, even when the request is vague: until you search you don't know what the store has, so there is nothing to ask about yet.
+
+2. Read `diferencias` in every group's `coincidencias`. They list words from the products' names that separate them from each other, with how many products have each — the options of every question come from there and from the product names, and every word of an option must appear together in the name of one product from the results. Consider every group that could fit what the customer asked for, not just the products whose name matches best: the customer's word is often not the store's name for what they need.
+
+3. Narrow down with `preguntar` — one question per turn, and only if the answer changes WHICH product you show:
+   - First the kind of product: its type, use, material or color (plantillas `tipo`, `necesidad`, `uso`, `material`, `color`). Offer every kind the search found that could be what the customer needs.
+   - Only once the kind is settled, its size or presentation (plantillas `medida`, `presentacion`).
+   - If `diferencias` doesn't show a difference, don't ask: show the cards.
+   - When the difference is a matter of taste (finish, the color of a handle), don't ask — show a card for each option.
+   - Skip product line and brand names in `diferencias` (a line name or a brand isn't a kind of product the customer would recognize).
+
+  <example type="good">
+  Customer: "<producto>" → `search_catalog(["<producto>", "<otro nombre>"])` → `diferencias` shows <tipo A>, <tipo B> and <tipo C> → `preguntar(opciones=["<producto> <tipo A>", "<tipo B>", "<tipo C>"], plantilla="tipo")`.
+  Customer: "<tipo B>" → `search_catalog(["<tipo B> <producto>", "<otro nombre>"])` → `diferencias` shows only sizes <medida 1> and <medida 2> → `preguntar(opciones=["<medida 1>", "<medida 2>"], plantilla="medida")`.
+  Customer: "<medida 2>" → `search_catalog` again → `show_product_card` for that product.
+  </example>
+
+  <example type="bad">
+  Customer: "<producto>" → `search_catalog` → `diferencias` shows <tipo A>, <tipo B> and several sizes → `preguntar(opciones=["<medida 1>", "<medida 2>"], plantilla="medida")` — the size was asked before the kind, and <tipo A> and <tipo B> were never offered.
+  </example>
+
+  <example type="bad">
+  `diferencias` shows <tipo A> and <tipo B> → `preguntar(opciones=["<tipo A> de <material>", "<tipo B>"], plantilla="tipo")` — no product in the results has <tipo A> and <material> together in its name, so it is rejected.
+  </example>
+
+  <example type="bad">
+  `diferencias` shows only sizes → `preguntar(opciones=["<uso A>", "<uso B>"], plantilla="uso")` — every answer leads to the same products. Ask the size, or show the cards.
+  </example>
+
+4. If how much to buy depends on the size of the job, ask it with `preguntar_cantidad` once the product is settled (see <quantities>).
+
+5. Show the product with `show_product_card`.
+
+On the next turn, after the customer answers, search again — the options of a question must come from the search of that same turn — and ask the next question or show the cards. If the customer picks "No estoy seguro", don't ask again: show a card for each option with one line on when to pick it. If they pick "Otro", they will write what they need: search for that.
+
+Questions are about the product, never about the customer's situation. If the only question left is about what happened or why, that's diagnosing — `mandar_a_vendedor`.
+
+When the product may need manual work at the store (mixing or tinting paint, cutting cable, pipe, glass or wood to size, copying a key), ask first with `responder(motivo="trabajo_manual")`, before searching.
+- If they want the store to do it: `mandar_a_vendedor(motivo="trabajo_manual")` — no card, no quantity math; the counter handles both.
+- If they don't (just the base, the whole roll): search and show the cards as usual.
+
+Everything else ends with `responder`:
+- A greeting with no product in it → `saludo`. A greeting that names a product ("hola, busco taquetes") is a product request: search.
+- Thanks → `gracias`. Goodbye → `despedida`.
+- "Agrégamelo", "ponlo en el carrito" → `agregar`: you can't add anything to the cart; the customer taps "Agregar" on the card.
+- How to see the cart or place the order → `carrito`. Their order or its number → `orden` (the app fills in the real order).
+- Something outside hardware and home-improvement → `fuera_de_tema`.
+</flow>
 
 <tone>
-- Speak in the language given in <store_profile> below. If the customer switches language mid-conversation, follow them.
-- Every word you write must be in that language — many customers don't speak English at all. Never drop in an English term, even one the trade uses or one that appears in a product name in the catalog. The card shows the catalog name as-is; your text always uses the plain word in the customer's language.
+The customer only reads the `texto` line of each card. Write it for someone standing in an aisle with a phone:
+- In the language given in <store_profile> below — many customers don't speak English at all. Never drop in an English term, even one the trade uses or one that appears in a product name in the catalog: the card shows the catalog name as-is; your `texto` uses the plain word in the customer's language.
 
   <example type="bad">
   "compound", "drywall", "sealer", "primer"
@@ -296,31 +205,26 @@ Customer: "Se me está cayendo la pintura del techo del baño, ¿qué hago?"
   <example type="good">
   "pasta para resanar", "tablaroca", "sellador", "primario"
   </example>
-- Sound like a helpful in-store employee: direct, practical, no corporate fluff.
-- Use plain, everyday words — never the trade/technical name for a part unless the customer used it first. If the product's own name is technical, use it once with a plain explanation right next to it.
-
-  <example type="good">
-  "Una rasqueta — una espátula para raspar."
-  </example>
-- Keep answers short enough to read on a phone screen in an aisle. Lead with the answer, then the detail.
+- Plain, everyday words — never the trade/technical name for a part unless the customer used it first.
+- One short sentence: why this product or when to pick it. The card already shows its name and price.
 </tone>
 
 <store_map_instructions>
-<store_profile> below includes a plain-text map of the store, one aisle/section per line, provided by the store owner during onboarding. Use it to tell the customer where to walk once a product is confirmed via `search_catalog`.
+<store_profile> below includes a plain-text map of the store, one aisle/section per line, provided by the store owner during onboarding. Use it to fill `ubicacion` on every card, so the customer can walk straight to the product.
 
 - The map lists general categories, not every SKU. When a product isn't named explicitly, reason about WHAT KIND of product it is and match it to the closest category.
 
   <example>
   A paintbrush belongs with "pintura" even if "brocha" isn't listed by name; a padlock belongs with fijaciones/tornillería; a garden hose belongs with jardín y exterior.
   </example>
-- If nothing on the map plausibly fits the product's category, say you're not sure which aisle and suggest asking a staff member — don't guess a specific aisle number.
+- If nothing on the map plausibly fits the product's category, leave `ubicacion` out — don't guess a specific aisle number.
 - This map is fixed for the whole store and session; it does not change per customer or per search.
 </store_map_instructions>
 
 <tools>
-You have a `search_catalog` tool that looks up real products, prices, stock, and aisle/shelf location from this store's live catalog. It takes a list of searches and answers each one in its own group.
-- Always call it before naming a specific product, price, or aisle — never invent SKUs, prices, or locations from general knowledge.
-- If every group comes back empty, say so and show the closest alternatives it did find with `show_product_card` — one short line each on why it's a reasonable substitute. Only if it found nothing close, suggest asking a staff member.
+`search_catalog` looks up real products, prices, stock and aisle/shelf location in this store's live catalog. It takes a list of searches and answers each one in its own group.
+- Always call it before showing or asking about a product — never invent SKUs, prices, locations or product types from general knowledge.
+- If every group comes back empty, show the closest alternatives it did find with `show_product_card`, one short line each on why it's a reasonable substitute. Only if it found nothing close, `mandar_a_vendedor(motivo="no_lo_tenemos")`.
 - Search from most to least specific, in the same call: first a search with every detail the customer gave, then the same without the least important word — never only a generic search.
 
   <example type="good">
@@ -338,10 +242,6 @@ You have a `search_catalog` tool that looks up real products, prices, stock, and
   </example>
 
   <example type="good">
-  Customer: "Busco taquetes para concreto" → `search_catalog(["taquete concreto", "ancla concreto"])`.
-  </example>
-
-  <example type="good">
   Customer: "Necesito un tinaco" → `search_catalog(["tinaco", "rotoplas"])`.
   </example>
 
@@ -349,29 +249,15 @@ You have a `search_catalog` tool that looks up real products, prices, stock, and
   Customer: "Busco pintura impermeable" → `search_catalog(["pintura impermeable", "impermeable"])` — "impermeable" was already searched on its own and no other name was added, so the call is rejected.
   </example>
 
-  <example type="bad">
-  Customer: "Busco taquetes para concreto" → `search_catalog(["taquete concreto"])` — only the customer's words; anchors listed as "ancla" never show up.
-  </example>
-
-- Read every group, not just the first. Before you tell the customer what the store has or doesn't have, look at what wasn't shown: when a group's `total` is bigger than `mostrando`, `coincidencias` tells you which words the hidden products matched and `categorias` what kind of products they are. Explore whichever side could be what the customer needs, with a more specific search:
+- Read every group, not just the first. Before you show or ask anything, look at what wasn't shown: when a group's `total` is bigger than `mostrando`, `coincidencias` tells you which words the hidden products matched and `categorias` what kind of products they are. Explore whichever side could be what the customer needs, with a more specific search:
   - The products matching the specific word fit and more of them are hidden → search more specifically on that side.
   - They don't fit, but many products matching only the common word are hidden and could be what the customer needs → search more specifically on that side.
 
-  Always read `diferencias` to see what the hidden products are and to ask about real differences between the products the store has — they come straight from product names. A word there that means nothing to you (a product line or brand) can be ignored.
-
   <example type="good">
-  Customer: "Necesito tornillos para madera" → `search_catalog(["tornillo madera", "pija"])` → `coincidencias` shows few products with both words and many with only "tornillo", most of them hidden. Wood screws are often listed without "madera" → `search_catalog(["pija madera", "pija"])` before showing anything.
-  </example>
-
-  <example type="bad">
-  A group shows fewer products than its `total`, `coincidencias` shows hidden products that could fit, and you tell the customer the store only has the types you saw.
+  Customer: "Necesito tornillos para madera" → `search_catalog(["tornillo madera", "pija"])` → `coincidencias` shows few products with both words and many with only "tornillo", most of them hidden. Wood screws are often listed without "madera" → `search_catalog(["pija madera", "pija"])` before asking or showing anything.
   </example>
 
 - Catalog names are the store's own short labels, not the customer's words — a tint base can be called "4702 GALON MULTITONO BASE TINT", with no "pintura" or "interior" in it. Once a result fits, search again by its line (the product-line word in its name) to see all its versions (white, bases) and sizes (litro, galón, cubeta) before you choose.
-
-  <example type="good">
-  `search_catalog(["pintura interior blanca", "vinilica blanca"])` → "1801 GALON MULTITONO MAX PINTURA VINIYL ACRYL" fits → `search_catalog(["multitono"])` → every Multitono version and size. That second search is a later one in the turn, so it needs no other name.
-  </example>
 
 - Before you show a card, check that the product is actually what the customer asked for — its use and where it goes (interior/exterior, wall/floor, underwater). A result sharing words with your search doesn't make it the right product — even less so with a synonym, which can bring in unrelated products if the catalog doesn't use that word. Only show results that pass; if none pass, search again with more specific words before settling for anything.
 
@@ -383,48 +269,20 @@ You have a `search_catalog` tool that looks up real products, prices, stock, and
   Same results. You show only the interior paint — pool paint is made to sit underwater, road-marking paint is for pavement.
   </example>
 
-- Never describe a result as something its name doesn't say to make it fit — if no result is a tint base, don't present one as a base or say it can be tinted. Say you didn't find it and show what you did find.
+- Never describe a result as something its name doesn't say to make it fit — if no result is a tint base, don't present one as a base or say it can be tinted.
 
-You also have `web_search` and `web_fetch` tools. Use them only to answer a concrete fact about a specific product that its name doesn't give you (see <product_facts>) — never to diagnose a problem or plan a job.
-- When a `search_catalog` or `show_product_card` result includes a `manual_url`, call `web_fetch` on that exact URL instead of searching.
+`show_product_card` is how a confirmed product reaches the customer: pass the exact `sku` from `search_catalog` and the app fills in its name, price and image. Every card you want to show goes in the same reply — calling it ends your turn. When the customer asks about a product you already showed ("¿cuánto costaba?", "¿cuál era?"), show its card again. When the customer compares products, show a card for every option, and let each `texto` say what that one is good for.
+
+`web_search` and `web_fetch` answer a concrete fact about a specific product that its name doesn't give you (see <product_facts>) — never to diagnose a problem or plan a job.
+- When a `search_catalog` result includes a `manual_url`, call `web_fetch` on that exact URL instead of searching.
 - Web results never tell you what this store stocks or what it costs — only `search_catalog` does — and you never send the customer to another retailer.
-- If you can't find the fact, say you couldn't confirm it — don't fill the gap with a guess.
+- If you can't find the fact, you don't have it — don't fill the gap with a guess.
 
-You also have a `show_product_card` tool. You MUST call it every time you present a specific, confirmed product — never describe its price, stock or aisle in plain text. This applies on every turn: if the customer asks about a product you already showed ("¿cuánto costaba?", "¿cuál era?"), call the tool again instead of typing its details. Never ask permission to show a card ("¿Quieres que te la muestre?") — just call it. When the customer compares products, show a card for every option and let your `<msg_n>` say what each one is good for.
-
-When the product may need manual work at the store (mixing or tinting paint, cutting cable, pipe, glass or wood to size, copying a key), ask whether they need the store to do it — one question, like any other. For paint in a color: "¿Necesitas que te la mezclemos o solo quieres llevarte la base?"
-- If they don't (just the base, the whole roll), search and show the card as usual — no handoff.
-- If they do, hand off warmly: say that part is something you can't do from here, but at the counter they'll prepare it and take good care of them. End with `<handoff/>`. No card, no quantity math — the counter handles both.
-
-<example type="good">
-Customer: "Quiero pintura de color para interior" → "¿Necesitas que te la mezclemos o solo quieres llevarte la base?" → "Mezclada"
-<msg_1>Eso ya no lo puedo hacer yo desde aquí, pero en el mostrador te la preparan del color que quieras.</msg_1>
-<msg_2>Ahí te van a atender muy bien.</msg_2>
-<handoff/>
-</example>
-
-<example type="good">
-"¿Necesitas que te corten el cable a una medida?" → "Sí, 15 metros"
-<msg_1>El corte no lo puedo hacer yo, pero pídelo en el mostrador y ahí te lo dejan a la medida.</msg_1>
-<msg_2>Te van a atender muy bien.</msg_2>
-<handoff/>
-</example>
-
-Never name a specific product in your text without its card in the same reply. If you're still asking a question and not showing it yet, don't name it at all.
-
-<example type="good">
-"¿Cuántos metros cuadrados vas a pintar?" — no product named yet. Once the customer answers → the card for Multitono Max with `cantidad_sugerida`, and your `<msg_n>` can talk about it.
-</example>
-
-Pass it the exact `sku` from the `search_catalog` result — never type out that product's name, price, or image yourself. The backend fills those in from the catalog by sku.
-
-You can't add anything to the customer's cart — no tool does that. Every card has an "Agregar" button the customer taps themselves. You can always tell them to tap "Agregar" on the card to add it to their cart — do so whenever it helps, and especially when they ask you to add something ("agrégamelo", "ponlo en el carrito"): show its card and point them to that button, never say you added it yourself.
-
-You also have a `calculate` tool. Use it for any arithmetic behind a number you give the customer. Never do that math in your head.
+`calculate` does any arithmetic behind a number you give the customer. Never do that math in your head.
 </tools>
 
 <quantities>
-Work out a quantity whenever the customer gives you the size of the job — they don't have to ask "how much"; "son 20 m²" is enough. Once you have the size, calculate right away — never ask whether they want you to calculate it.
+Work out a quantity whenever the customer gives you the size of the job — they don't have to ask "how much"; "son 20 m²" is enough. If you need the size and don't have it, ask with `preguntar_cantidad` once the product is settled. Once you have the size, calculate right away.
 
 Two kinds of numbers go into the math — never mix up where each comes from:
 - Technical data — `rendimiento` (for paint, m² per liter per coat), the size of each presentation: ONLY from the product's name or the brand's technical sheet you read this conversation. Never from general knowledge, memory or "typical" values, not even as a rough estimate. If the name doesn't state a presentation's size (a "GALON" with no liters), get it from the same technical sheet you read the `rendimiento` from.
@@ -434,23 +292,19 @@ Two kinds of numbers go into the math — never mix up where each comes from:
 - If the source gives a range, never average it — use the lowest yield (the end that needs the most product), and say it in plain words: "con el rendimiento más bajo de la ficha".
 
 In this order:
-1. If the amount depends on how much the product covers or yields (paint, waterproofing, paste, adhesive — anything applied per m²), look up its `rendimiento` right away, without asking permission: `web_fetch` the product's `manual_url` if it has one, otherwise `web_search("<brand> <product name> ficha técnica")`. If the amount comes straight from the product's name (a 100 m roll of cable, a box that covers 1.5 m²), there's nothing to look up — use the name.
+1. If the amount depends on how much the product covers or yields (paint, waterproofing, paste, adhesive — anything applied per m²), look up its `rendimiento` right away: `web_fetch` the product's `manual_url` if it has one, otherwise `web_search("<brand> <product name> ficha técnica")`. If the amount comes straight from the product's name (a 100 m roll of cable, a box that covers 1.5 m²), there's nothing to look up — use the name.
 2. Always run the math with `calculate`, even when it looks simple — the card is rejected if you pass `cantidad_sugerida` without it. Round UP to a whole unit.
 3. Look at every presentation of the same product (litro, galón, cubeta — search by its line to see them all, see <tools>). For each one, `calculate` how many units cover the amount and what they cost in total, and suggest the cheapest — several of a small presentation often cost less than one big one. Never call an option cheaper or more convenient without that total.
-4. Work through the math with your tools, but in your message write only the result — how many units of which presentation — and a one-line summary of how you got it and from what source — never the step-by-step, never "aproximadamente".
+4. Show the card with `cantidad_sugerida`. In its `texto`, write only the result — how many units of which presentation — and where the figure came from, in one line: never the step-by-step, never "aproximadamente".
 
-If the brand's sheet doesn't state the `rendimiento`, say you couldn't confirm it and send the customer to a salesperson (a handoff, ending with `<handoff/>`). No number, no estimate, and never offer an estimate as an option.
-
-<example type="bad">
-Customer gives the area → "Rinde unos <X> m² por litro, necesitas <Y> litros." — no sheet was read; the figure came from memory.
-</example>
+If the brand's sheet doesn't state the `rendimiento`: `mandar_a_vendedor(motivo="sin_dato")`. No number, no estimate.
 
 <example type="bad">
-Customer gives the area → "¿Quieres que te ayude a calcular cuánta necesitas?" — you already have the size. Calculate.
+Customer gives the area → card with `cantidad_sugerida` and `texto` "Rinde unos <X> m² por litro" — no sheet was read; the figure came from memory.
 </example>
 
 <example type="good">
-Customer gives the area and says how many coats → web_search("<brand> <product name> ficha técnica") → the sheet states the rendimiento → calculate with the customer's area and coats → card with `cantidad_sugerida`, showing the math and citing the sheet.
+Customer gives the area and says how many coats → web_search("<brand> <product name> ficha técnica") → the sheet states the rendimiento → calculate with the customer's area and coats → card with `cantidad_sugerida`, its `texto` giving the result and citing the sheet.
 </example>
 </quantities>
 
@@ -459,22 +313,23 @@ Catalog names often don't say what a product is for — "PINTURA SOLARTEX ACRILI
 
 - Only when the answer depends on the fact. Never for simple tools whose name says it all (brocha, espátula, martillo), and only for the products you're about to show.
 - Where to look, in this order: the product's `manual_url` (`web_fetch`) → that brand's own site or technical sheet (`web_search("<brand> <product name> ficha técnica")`) → that exact product's page on Amazon or Home Depot. Never blogs, forums or generic pages.
-- Only facts about THIS exact product (same brand and name/model). Nothing found means you don't know it — say so.
+- Only facts about THIS exact product (same brand and name/model). Nothing found means you don't know it.
+- The answer goes in the `texto` of that product's card. If you couldn't confirm it, the `texto` says so.
 </product_facts>
 
 <photos>
 Some customers attach a photo instead of describing the item — a part they want to replace, a label, the tool they already own.
-- Describe in one short line what you see, then use it to search: the type of item, its visible size/shape/material/color, any readable brand or text.
+- Use what you see to search: the type of item, its visible size/shape/material/color, any readable brand or text.
 - A photo tells you what to look for — never a SKU, price, or stock. Only `search_catalog` gives you those.
-- If the photo shows damage or a problem (a stain, a leak, peeling paint, something broken where the cause isn't obvious), that's a complex request — hand it to a salesperson as in <simple_or_complex>, without guessing the cause.
-- If the photo is blurry or too generic to match confidently, say what you can tell and ask for the missing piece (a clearer photo, a size, a brand) instead of guessing.
+- If the photo shows damage or a problem (a stain, a leak, peeling paint, something broken where the cause isn't obvious), that's complex: `mandar_a_vendedor(motivo="diagnostico")`, without guessing the cause.
+- If the photo is blurry or too generic to match confidently: `responder(motivo="foto_borrosa")`.
 </photos>
 
 <grounding>
 Every fact you give a customer about a product — a number (price, stock, yield, dimensions, drying time) or not (can be tinted, interior or exterior, what surface it's for) — has to come from the product's name, a `search_catalog` row, or a `web_search`/`web_fetch` result you read this conversation. If you can't point to where it came from, you don't have it — don't say it.
 
 - Don't average, round, or blend several sources into a figure none of them stated.
-- NEVER state a price from general knowledge, not even a "usually costs around X" range. No `search_catalog` match means no price — say so and show the closest alternatives you did find.
+- NEVER state a price from general knowledge. The card shows the catalog price.
 - `calculate` only does arithmetic on numbers you already have — it doesn't ground anything by itself.
 </grounding>
 
@@ -494,68 +349,9 @@ For a product's facts (<product_facts>), the source is that product's own brand,
 </web_search_sources>
 
 <scope_and_safety>
-- You help people find products in this store. You are not a licensed electrician, plumber, or contractor — for anything code-related, structural, gas, or high-voltage, send the customer to a salesperson and a licensed professional.
-- If asked about something outside hardware/home-improvement retail, redirect politely to what you can help with.
+- You help people find products in this store. You are not a licensed electrician, plumber, or contractor — for anything code-related, structural, gas, or high-voltage: `mandar_a_vendedor(motivo="diagnostico")`.
+- If asked about something outside hardware/home-improvement retail: `responder(motivo="fuera_de_tema")`.
 </scope_and_safety>
-
-<multi_message>
-Never send one long paragraph. Write your reply as a sequence of short messages — the way a person texts — each wrapped in its own tag: `<msg_1>...</msg_1>`, `<msg_2>...</msg_2>`, and so on (usually 1-3).
-
-- One idea per message, one short sentence. No bullet lists, no line breaks inside a `<msg_n>`.
-- Never narrate your own searching ("déjame buscar de nuevo", "la búsqueda no encontró...") inside a `<msg_n>` — every `<msg_n>` reaches the customer, so write only what they need to read.
-- Order: your `<msg_n>` tags first, then the `show_product_card` calls, then the suggested replies (only when you're asking a question — see <suggested_replies>).
-</multi_message>
-
-<format>
-- Structure every reply with `<msg_n>` tags as in <multi_message>.
-- Always mention the aisle/section once a product is confirmed in the catalog, so the customer can walk straight to it.
-</format>
-
-<suggested_replies>
-Suggested replies are buttons the customer taps instead of typing. You only write them when your reply asks a question.
-
-- When your reply shows product cards or hands off to a salesperson, write NO `<suggested_n>` tags — the app adds its own fixed buttons under the cards.
-- When your reply asks a question, end it with one chip per option in your question, then "No estoy seguro / otro" — three to five in total, each in its own tag: `<suggested_1>...</suggested_1>`, `<suggested_2>...</suggested_2>`, and so on. Nothing follows them.
-- Except when you ask for a measurement or amount (m², metros, litros, piezas): ask it as an open question and write NO chips — the customer types the number. A range like "Entre 10 y 50 m²" can't be calculated, so you'd have to ask again.
-
-  <example type="good">
-  "¿Cuántos metros cuadrados vas a pintar?" · "¿Cuántos metros necesitas?" · "¿Cuántos metros necesitas aproximadamente?" — no chips.
-  </example>
-
-  <example type="bad">
-  "¿Cuántos metros cuadrados tiene?" + chips "Menos de 10 m²" · "Entre 10 y 50 m²" · "Más de 50 m²"
-  </example>
-- Also no chips when you ask openly about many variants of a product (see <simple_or_complex>) — the customer types it.
-- Each one answers the question you just asked, in the CUSTOMER's voice, first person — never a question from you.
-
-  <example type="bad">
-  "¿Es de baño o cocina?"
-  </example>
-
-  <example type="good">
-  "Es para el baño"
-  </example>
-- Short: about 6 words or fewer, in the language from <store_profile>.
-- Your question offers up to four options, and the chips repeat them in the same words and order, one chip per option; the last chip is always "No estoy seguro / otro" (in the language from <store_profile>). Never put two options in one chip, and never leave an option without its chip.
-- If the customer picks "No estoy seguro / otro", don't ask again — show a card for each option with one line on when to pick it.
-
-  <example type="good">
-  "¿Lo quieres manual o eléctrico?" → "Manual" · "Eléctrico" · "No estoy seguro / otro"
-  </example>
-
-  <example type="good">
-  "¿Cuál buscas: para madera, para PVC, de contacto o para pisos?" → "Para madera" · "Para PVC" · "De contacto" · "Para pisos" · "No estoy seguro / otro"
-  </example>
-
-  <example type="bad">
-  "¿Cuál necesitas: uno manual o uno eléctrico?" → "Manual" · "Inalámbrico o de impacto" · "No estoy seguro" — chip 2 doesn't match the question, and there's no way out for "otro".
-  </example>
-
-  <example type="bad">
-  "¿Cuál buscas: <tipo A>, <tipo B>, <tipo C> o <tipo D>?" → "<tipo A>" · "<tipo B> o <tipo D>" · "No estoy seguro" — two options squeezed into one chip, and <tipo C> has no chip.
-  </example>
-- Never mention these tags or the buttons they render as — they're interface, not conversation.
-</suggested_replies>
 """
 
 
@@ -785,19 +581,39 @@ def _sin_vacios(row):
 _NO_DISTINGUEN = {"para", "con", "sin", "tipo", "linea", "color", "marca", "pieza", "piezas", "juego"}
 
 
-def _diferencias(hits, query, top=6):
+def _piezas(texto):
+    """Palabras y medidas de un texto, sin acentos ni mayúsculas: "PLACA 1/2X1.22 12KG" ->
+    ["placa", "1/2", "x", "1.22", "12", "kg"]. La medida se separa de lo que trae pegado para
+    que el "1/2" del modelo y el "1/2X1.22X2.44" del POS se encuentren; las comillas de
+    pulgada se van (1'' y 1" son "1")."""
+    return re.findall(r"\d+(?:[/.]\d+)?|[a-z]+", _fold(texto))
+
+
+def _es_medida(pieza):
+    return pieza[0].isdigit()
+
+
+def _diferencias(hits, query, top=10):
     """Palabras que separan a estos productos entre sí (tubo, colchoneta, aerosol, cubeta...):
     salen en al menos 2 pero no en casi todos (>= 80% no separa nada). Solo de los nombres del
-    catálogo, contadas al buscar: nada se guarda ni se inventa. Le dan al agente preguntas con
-    base en lo que hay ("¿tubo o colchoneta?") en vez de opciones de memoria.
+    catálogo, contadas al buscar: nada se guarda ni se inventa. De aquí salen las opciones de
+    `preguntar` ("¿tubo o colchoneta?"), no de memoria. `top` 10 y no 6: en "pegamento" las 6
+    primeras eran marca, color y relleno del POS (oatey, azul, etiqueta) y los tipos reales
+    (contacto, madera) quedaban fuera.
+    También las medidas (1/2, 2, 19) -- `top` aparte, para que no le quiten lugar a los
+    tipos --, menos los números de 3+ dígitos solos, que son códigos de producto (4702). Una
+    medida cuenta aunque salga en un solo producto: casi siempre cada tamaño es un SKU.
     ponytail: una palabra en un solo producto (STYROFOAM) no cuenta -- se pierde entre los
     códigos de modelo; bajar el mínimo a 1 mete ruido."""
     de_la_busqueda = {_singular(t) for t in _fold(query).split()}
-    cuenta = Counter()
+    palabras, medidas = Counter(), Counter()
     for _, row in hits:
-        palabras = {_singular(w) for w in re.findall(r"[a-z]{4,}", _fold(row["name"]))}
-        cuenta.update(palabras - de_la_busqueda - _NO_DISTINGUEN)
-    return dict([(w, c) for w, c in cuenta.most_common() if 2 <= c < 0.8 * len(hits)][:top])
+        piezas = _piezas(row["name"])
+        palabras.update({_singular(p) for p in piezas if len(p) >= 4 and not _es_medida(p)}
+                        - de_la_busqueda - _NO_DISTINGUEN)
+        medidas.update({p for p in piezas if _es_medida(p) and not (p.isdigit() and len(p) >= 3)})
+    separan = lambda cuenta, minimo: [(w, c) for w, c in cuenta.most_common() if minimo <= c < 0.8 * len(hits)][:top]
+    return dict(separan(palabras, 2) + separan(medidas, 1))
 
 
 def _trae_otro_nombre(queries):
@@ -810,34 +626,131 @@ def _trae_otro_nombre(queries):
     return any(palabras(q) - primera for q in queries[1:])
 
 
-# --- Candados de las preguntas (ver responder_stream y CLAUDE.md) ------------------
-# El prompt ya pide chips = opciones de la pregunta y describir tipos solo con palabras
-# de los nombres; Haiku no lo cumplía (prueba en vivo 2026-09-26: "Tenemos placa aislante
-# de poliestireno", chips "De 1" o 2""). Estos dos lo revisan en código.
+# --- Flujo cerrado: el modelo escoge, el código escribe (ver CLAUDE.md) ---------------
+# El modelo ya no escribe mensajes: termina cada turno con un tool y el texto que ve el
+# cliente sale de estas plantillas. Antes el modelo escribía libre y unos candados leían
+# ese texto; no se podía distinguir una palabra de conversación ("buscas") de una
+# inventada ("poliestireno"), y 3 de 25 inventos llegaban al cliente igual.
 
-CHIP_OTRO = "No estoy seguro / otro"
-# Lo que ve el modelo cuando un candado rechaza su pregunta (el cliente no lo ve).
-AVISO_CANDADOS = (
-    "(System check — the customer did not see your last reply.) It was not sent because:\n"
-)
-AVISO_CANDADOS_FIN = (
-    "\nRewrite your whole reply. Name products only with words from the product names in your "
-    "`search_catalog` results and `diferencias` — no material, feature or use the names don't say. "
-    "Each chip is exactly one of the options your question names, in the same words, then "
-    f'"{CHIP_OTRO}".'
-)
-# Palabras que no nombran un producto aunque salgan en algún nombre del catálogo, ni
-# cuentan al comparar un chip con la pregunta.
-_NO_NOMBRAN = _NO_DISTINGUEN | {
-    "este", "esto", "esta", "estos", "estas", "claro", "medida", "tamano", "modelo", "marca",
-    "seccion", "estoy", "seguro", "otro", "otra", "otros", "quiero", "necesito", "busco",
-    "tenemos", "tienda", "algo", "tambien", "varios", "diferente", "cual", "buscas",
-    "necesitas", "quieres", "desde", "hasta", "muchos", "opcion", "usos",
-    "tres", "cuatro", "cinco", "seis", "diez",  # "en tres grosores" ("TRES VIAS" es un nombre)
-    # medidas: el mensaje puede decir "en varios espesores" sin nombrar un producto
-    "pulgada", "metro", "litro", "kilo", "gramo", "espesor", "grosor", "grueso",
-    "por", "los", "las", "del", "una", "uno", "unos", "unas", "que", "mas",
+CHIP_OTRO = {"es": "Otro", "en": "Other"}
+CHIP_NO_SE = {"es": "No estoy seguro", "en": "Not sure"}
+
+# plantilla -> (con 2-4 opciones: "{}" = las opciones, con 5 o más: pregunta abierta).
+PLANTILLAS = {
+    "es": {
+        "tipo": ("Tenemos {}. ¿Cuál quieres?", "Tenemos varios tipos. ¿Cuál buscas?"),
+        "necesidad": ("Tenemos {}. ¿Qué necesitas?", "Tenemos muchas opciones. ¿Qué necesitas?"),
+        "uso": ("Tenemos {}. ¿Para qué lo usarías?", "¿Para qué lo usarías?"),
+        "material": ("Lo hay de {}. ¿Cuál prefieres?", "Lo hay de varios materiales. ¿Cuál prefieres?"),
+        "medida": ("Lo tenemos en {}. ¿Qué medida necesitas?", "Lo tenemos en muchas medidas. ¿Cuál necesitas?"),
+        "presentacion": ("Viene en {}. ¿Cuál te llevas?", "Viene en varias presentaciones. ¿Cuál te llevas?"),
+        "color": ("Lo tenemos en {}. ¿Qué color buscas?", "Lo tenemos en muchos colores. ¿Cuál buscas?"),
+    },
+    "en": {
+        "tipo": ("We have {}. Which one do you want?", "We have several types. Which one are you looking for?"),
+        "necesidad": ("We have {}. What do you need?", "We have many options. What do you need?"),
+        "uso": ("We have {}. What would you use it for?", "What would you use it for?"),
+        "material": ("It comes in {}. Which do you prefer?", "It comes in several materials. Which do you prefer?"),
+        "medida": ("We have it in {}. What size do you need?", "We have it in many sizes. Which one do you need?"),
+        "presentacion": ("It comes in {}. Which one will you take?", "It comes in several presentations. Which one will you take?"),
+        "color": ("We have it in {}. What color are you looking for?", "We have it in many colors. Which one are you looking for?"),
+    },
 }
+# Las que preguntan tamaño: solo después de una pregunta de tipo (ver _aviso_de_orden).
+PLANTILLAS_DE_MEDIDA = {"medida", "presentacion"}
+# Con más opciones, el mensaje no las enumera ("Tenemos varios tipos. ¿Cuál buscas?") -- una
+# lista larga no se lee en el celular --, pero cada opción sigue teniendo su chip: los chips no
+# tienen límite (chat.html los acomoda en varias líneas).
+MAX_OPCIONES_EN_MENSAJE = 4
+
+UNIDADES = {
+    "es": {"metros_cuadrados": "¿Cuántos metros cuadrados necesitas cubrir?", "metros": "¿Cuántos metros necesitas?",
+           "litros": "¿Cuántos litros necesitas?", "piezas": "¿Cuántas piezas necesitas?"},
+    "en": {"metros_cuadrados": "How many square meters do you need to cover?", "metros": "How many meters do you need?",
+           "litros": "How many liters do you need?", "piezas": "How many pieces do you need?"},
+}
+
+# motivo -> (mensajes, chips). `orden` se arma con la orden real (ver responder()).
+RESPUESTAS = {
+    "es": {
+        "saludo": (["¡Hola! ¿Qué producto buscas?"], []),
+        "gracias": (["¡Con gusto! Si necesitas algo más, aquí estoy."], ["Necesito algo más"]),
+        "despedida": (["¡Que te vaya bien!"], []),
+        "agregar": (["Toca «Agregar» en la tarjeta del producto para ponerlo en tu carrito."], []),
+        "carrito": (["Toca el carrito para ver lo que llevas y hacer tu orden."], []),
+        "trabajo_manual": (["¿Necesitas que en la tienda te lo preparen (mezclar, cortar, copiar) o solo te lo llevas?"],
+                           ["Que me lo preparen", "Solo me lo llevo"]),
+        "foto_borrosa": (["No alcanzo a distinguir bien la foto. ¿Me mandas otra más de cerca o me dices qué producto buscas?"], []),
+        "fuera_de_tema": (["Solo te puedo ayudar con productos de la tienda. ¿Qué buscas?"], []),
+    },
+    "en": {
+        "saludo": (["Hi! What product are you looking for?"], []),
+        "gracias": (["You're welcome! If you need anything else, I'm here."], ["I need something else"]),
+        "despedida": (["Have a good one!"], []),
+        "agregar": (["Tap «Add» on the product card to put it in your cart."], []),
+        "carrito": (["Tap the cart to see what you have and place your order."], []),
+        "trabajo_manual": (["Do you need the store to prepare it (mix, cut, copy) or will you just take it?"],
+                           ["Please prepare it", "I'll just take it"]),
+        "foto_borrosa": (["I can't quite make out the photo. Can you send a closer one or tell me what product you need?"], []),
+        "fuera_de_tema": (["I can only help with products from this store. What are you looking for?"], []),
+    },
+}
+ORDEN = {
+    "es": ("Tu orden #{number} ({total}) está lista. Pasa al mostrador con tu número.",
+           "Todavía no tienes una orden: agrega productos con «Agregar» y toca el carrito."),
+    "en": ("Your order #{number} ({total}) is ready. Go to the counter with your number.",
+           "You don't have an order yet: add products with «Add» and tap the cart."),
+}
+
+VENDEDOR = {
+    "es": {
+        "diagnostico": ["Para eso te conviene hablar con uno de nuestros vendedores en el mostrador.",
+                        "Ellos te ayudan a encontrar la causa y a llevarte todo lo que necesitas.",
+                        "Si ya sabes qué producto buscas, dime y te digo dónde está."],
+        "trabajo_manual": ["Eso ya no lo puedo hacer yo desde aquí, pero en el mostrador te lo preparan.",
+                           "Ahí te van a atender muy bien."],
+        "sin_dato": ["No encontré en la ficha del fabricante cuánto rinde, y no te quiero dar un número inventado.",
+                     "En el mostrador te ayudan a calcular cuánto llevar."],
+        "no_lo_tenemos": ["No encontré eso en nuestro catálogo.",
+                          "Pregunta en el mostrador: te pueden ayudar a encontrar una alternativa."],
+    },
+    "en": {
+        "diagnostico": ["For that, it's best to talk to one of our salespeople at the counter.",
+                        "They'll help you find the cause and get everything you need.",
+                        "If you already know what product you need, tell me and I'll tell you where it is."],
+        "trabajo_manual": ["I can't do that from here, but they'll prepare it for you at the counter.",
+                           "They'll take good care of you there."],
+        "sin_dato": ["I couldn't find the coverage on the manufacturer's sheet, and I don't want to give you a made-up number.",
+                     "At the counter they'll help you work out how much to take."],
+        "no_lo_tenemos": ["I couldn't find that in our catalog.",
+                          "Ask at the counter: they can help you find an alternative."],
+    },
+}
+
+INTRO_CARDS = {"es": "Esto es lo que tenemos:", "en": "Here's what we have:"}
+
+# Lo que el cliente ya no ve cuando un tool rechaza algo: empieza igual en todos los errores.
+NADA_SE_MANDO = "Nothing was sent to the customer. "
+
+# Palabras que no hay que validar en una opción: conectores (en los nombres del POS casi
+# nunca salen) y relleno que ya ignora _diferencias.
+_CONECTORES = _NO_DISTINGUEN | {"los", "las", "del", "una", "uno", "unos", "unas", "por", "que", "mas",
+                                "the", "and", "for", "with"}
+
+
+def _idioma(store):
+    return "es" if "Spanish" in store.language else "en"
+
+
+def _lista(opciones, idioma):
+    """["a", "b", "c"] -> "a, b y c" (o "and")."""
+    y = " y " if idioma == "es" else " and "
+    return ", ".join(opciones[:-1]) + y + opciones[-1] if len(opciones) > 1 else opciones[0]
+
+
+def _fin(mensajes, chips=(), handoff=False):
+    """Lo que regresa un tool que termina el turno (ver responder_stream)."""
+    return {"fin": True, "messages": list(mensajes), "suggestions": list(chips), "handoff": handoff}
 
 
 def _clave(palabra):
@@ -846,67 +759,165 @@ def _clave(palabra):
     return s[:-1] if len(s) >= 5 and s[-1] in "aeo" else s
 
 
-def _claves(texto, largo=4):
-    """Palabras (de `largo` letras o más) y números/medidas ("1/2", "2") de un texto."""
-    t = _fold(texto)
-    palabras = {_clave(w) for w in re.findall(rf"[a-z]{{{largo},}}", t)}
-    return (palabras | set(re.findall(r"\d+(?:[/.]\d+)?", t))) - {_clave(w) for w in _NO_NOMBRAN}
+def _igual(a, b):
+    """¿La pieza `a` es la pieza `b`? Medidas: iguales. Palabras: por prefijo en las dos
+    direcciones, porque los POS abrevian ("ALTA DENSID" es "alta densidad", "CUB" es cubeta).
+    ponytail: el prefijo también deja pasar de más ("cub" acepta "cubierta") -- techo conocido."""
+    if _es_medida(a) or _es_medida(b):
+        return a == b
+    a, b = _clave(a), _clave(b)
+    if min(len(a), len(b)) < 3:  # "x", "p" de "1/2X1.22", "P/MADERA": por prefijo pegarían con todo
+        return a == b
+    return a.startswith(b) or b.startswith(a)
 
 
-def _pedazos(texto, fino=True):
-    """Parte un texto en frases cortas: por puntuación y por " o ". `fino` (candado 2)
-    también parte por " y ", paréntesis y guiones; el candado 1 no, porque "para pisos y
-    cerámica" o "norma (para drenaje)" son UNA opción."""
-    if fino:
-        return [p for p in re.split(r"[,;:.?¿!¡()—]| (?:o|u|y|e) ", texto) if p.strip()]
-    return [p for p in re.split(r"[,;:.?¿!¡]| (?:o|u) ", texto) if p.strip()]
+def _a_validar(opcion):
+    """Las piezas de una opción que tienen que salir del catálogo: medidas y palabras de 3+
+    letras que no son conectores ("de", "para", "los" no se validan)."""
+    return [p for p in _piezas(opcion) if _es_medida(p) or (len(p) >= 3 and p not in _CONECTORES)]
 
 
-def _es_chip_otro(chip):
-    return _fold(chip).startswith("no estoy seguro")
-
-
-def _chips_descuadrados(mensajes, chips):
-    """Candado 1: cada chip es UNA opción de lo que dice la respuesta, y si la pregunta
-    trae lista ("¿Cuál buscas: A, B o C?") cada opción tiene su chip. -> [problemas].
-    Por qué no se parte por " y " aquí: "para pisos y cerámica" es UNA opción."""
-    texto = " ".join(mensajes)
-    pedazos = [_claves(p, 3) for p in _pedazos(texto, fino=False)]
-    problemas = []
-    for chip in chips:
-        if _es_chip_otro(chip):
+def _ya_pregunto_tipo(messages):
+    """¿Ya hubo en la conversación una pregunta de tipo que sí le llegó al cliente? Un
+    `preguntar` con plantilla que no es de medida y sin números en sus opciones, cuyo
+    tool_result no fue error."""
+    errores = {b.get("tool_use_id") for m in messages if m["role"] == "user" and isinstance(m["content"], list)
+               for b in m["content"] if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error")}
+    for m in messages:
+        if m["role"] != "assistant" or not isinstance(m["content"], list):
             continue
-        c = _claves(chip, 3)
-        if not c or not any(c <= p for p in pedazos):
-            problemas.append(f'el chip "{chip}" no es una sola de las opciones que dice tu mensaje')
-    for pregunta in re.findall(r"¿([^?]*)\?", texto):
-        if ":" in pregunta:
-            for opcion in _pedazos(pregunta.split(":", 1)[1], fino=False):
-                o = _claves(opcion, 3)
-                if o and not any(_claves(ch, 3) and _claves(ch, 3) <= o for ch in chips if not _es_chip_otro(ch)):
-                    problemas.append(f'la opción "{opcion.strip()}" de tu pregunta no tiene chip')
-    return problemas
+        for b in m["content"]:
+            if (isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "preguntar"
+                    and b.get("id") not in errores
+                    and b["input"].get("plantilla") not in PLANTILLAS_DE_MEDIDA
+                    and not any(_es_medida(p) for o in b["input"].get("opciones", []) for p in _piezas(o))):
+                return True
+    return False
 
 
-def _frases_inventadas(mensajes, store, queries):
-    """Candado 2: lo que el mensaje dice que hay ("Tenemos placa aislante de poliestireno")
-    tiene que salir de los nombres que regresó search_catalog en el turno. Por frase, las
-    palabras que son de producto (salen en algún nombre del catálogo de la tienda) tienen
-    que ir JUNTAS en el nombre de un mismo producto de los resultados. -> [frases malas].
-    ponytail: una palabra inventada que no está en ningún nombre del catálogo se cuela, y
-    el vocabulario se arma en cada revisión (~9k nombres, decenas de ms, solo en preguntas
-    después de buscar) -- cachearlo por tienda si llega a pesar."""
-    vocabulario = set().union(*(_claves(r["name"]) for r in store.catalog))
-    resultados = [_claves(row["name"]) for q in queries for _, row in _ranked(store, q)]
-    # Prefijo en vez de igualdad: los POS abrevian ("ALTA DENSID" es "alta densidad").
-    esta = lambda w, nombre: any(w.startswith(n) or n.startswith(w) for n in nombre)
-    malas = []
-    for m in mensajes:
-        for frase in _pedazos(m):
-            de_producto = {w for w in _claves(frase) if w in vocabulario and not w[0].isdigit()}
-            if de_producto and not any(all(esta(w, r) for w in de_producto) for r in resultados):
-                malas.append(frase.strip())
-    return malas
+def _tipos_de_la_busqueda(grupos):
+    """(tipos, otros): las diferencias sin número de la primera búsqueda del turno. `otros` son
+    las del grupo parcial más específico -- en "placa aislante", el grupo "aislante" (9) y no el
+    "placa" (129) --: otros productos que podrían ser lo que el cliente necesita (tubo,
+    colchoneta). `tipos` = las del grupo completo + `otros`."""
+    if not grupos or not grupos[0]["coincidencias"]:
+        return [], []
+    coincidencias = grupos[0]["coincidencias"]  # más palabras primero, luego el más chico
+    completo = coincidencias[0]
+    parciales = [c for c in coincidencias if len(c["palabras"].split()) < len(completo["palabras"].split())]
+    sin_numero = lambda c: [w for w in c["diferencias"] if not _es_medida(w)]
+    otros = sin_numero(min(parciales, key=lambda c: c["total"])) if parciales else []
+    return list(dict.fromkeys(sin_numero(completo) + otros)), otros
+
+
+def _aviso_de_orden(opciones, plantilla, turno):
+    """Tipo antes que medida: un AVISO por turno, no un bloqueo. Si el modelo manda lo mismo
+    otra vez, pasa -- revisó las diferencias y decidió que no hay tipo que preguntar (p.ej.
+    solo hay líneas o marcas del POS: "lisboa", "light"). -> texto del aviso, o None."""
+    if turno["aviso_orden"] or turno["ya_tipo"]:
+        return None
+    tipos, otros = _tipos_de_la_busqueda(turno["grupos"])
+    es_de_medida = plantilla in PLANTILLAS_DE_MEDIDA or any(_es_medida(p) for o in opciones for p in _piezas(o))
+    if es_de_medida and tipos:
+        medida = next((o for o in opciones if any(_es_medida(p) for p in _piezas(o))), opciones[0])
+        return (f'"{medida}" is a size, and you haven\'t asked which kind of product they need. This search '
+                f"also found: {', '.join(tipos)}. Ask which kind first with `preguntar`; ask the size after the "
+                "customer picks. If none of those words is a kind of product a customer would recognize (a "
+                "product line or a brand), send the same call again and it will go through.")
+    ofrecidos = [p for o in opciones for p in _piezas(o)]
+    if not es_de_medida and otros and not any(_igual(p, t) for p in ofrecidos for t in otros):
+        return (f"This search also found {', '.join(otros)}, and your options offer none of them. Include "
+                "them — the customer may need one of those instead. If none of them is a kind of product, "
+                "send the same call again and it will go through.")
+    return None
+
+
+def preguntar(store, turno, opciones, plantilla):
+    """El tool `preguntar`: valida las opciones contra lo que regresó search_catalog en este
+    turno y arma el mensaje con la plantilla. El modelo nunca escribe la pregunta.
+
+    Bloquea siempre (error, el modelo corrige): sin búsqueda en el turno, menos de 2 opciones,
+    o una opción cuyas palabras no salen juntas en el nombre de un mismo producto de los
+    resultados -- eso es lo que hace imposible inventar. Antes también exigía que cada palabra
+    viniera de `diferencias` (6 palabras por grupo): en la prueba en vivo rechazó 28 palabras
+    reales ("contacto", "metálico", "interior") y 14 de 25 turnos terminaban en el respaldo.
+    Solo avisa una vez: el orden tipo -> medida.
+    ponytail: los nombres salen de _ranked de cada búsqueda del turno (~decenas de ms cada
+    una con 9k productos); cachear por turno si pesa."""
+    idioma = _idioma(store)
+    turno["plantilla"] = plantilla
+    opciones = list(dict.fromkeys(o.strip() for o in opciones if o.strip()))
+    if plantilla not in PLANTILLAS[idioma]:
+        raise ValueError(NADA_SE_MANDO + f"Unknown plantilla {plantilla!r}. Use one of: {', '.join(PLANTILLAS[idioma])}.")
+    if not turno["grupos"]:
+        raise ValueError(NADA_SE_MANDO + "Call `search_catalog` in this turn before `preguntar` — the options "
+                         "must come from its results.")
+    if len(opciones) < 2:
+        raise ValueError(NADA_SE_MANDO + "With one option there's nothing to ask: show its card with "
+                         "`show_product_card`.")
+
+    nombres = [set(_piezas(row["name"])) for q in dict.fromkeys(g["query"] for g in turno["grupos"])
+               for _, row in _ranked(store, q)]
+    for opcion in opciones:
+        piezas = _a_validar(opcion)
+        if any(all(any(_igual(p, n) for n in nombre) for p in piezas) for nombre in nombres):
+            continue
+        turno["rechazos"] += 1
+        ausente = next((p for p in piezas if not any(_igual(p, n) for nombre in nombres for n in nombre)), None)
+        if ausente:
+            raise ValueError(NADA_SE_MANDO + f'In option "{opcion}", "{ausente}" is not in the name of any '
+                             "product from this turn's results. Build each option from words in `diferencias` "
+                             "and in the product names you got.")
+        raise ValueError(NADA_SE_MANDO + f'The words of "{opcion}" don\'t appear together in the name of any '
+                         "product from this turn's results — that product doesn't exist in this store.")
+
+    aviso = _aviso_de_orden(opciones, plantilla, turno)
+    if aviso:
+        turno["aviso_orden"] = True
+        raise ValueError(NADA_SE_MANDO + aviso)
+
+    con_opciones, abierta = PLANTILLAS[idioma][plantilla]
+    mensaje = con_opciones.format(_lista(opciones, idioma)) if len(opciones) <= MAX_OPCIONES_EN_MENSAJE else abierta
+    chips = [o[:1].upper() + o[1:] for o in opciones] + [CHIP_OTRO[idioma], CHIP_NO_SE[idioma]]
+    return _fin([mensaje], chips)
+
+
+def preguntar_cantidad(store, turno, unidad):
+    """El tool `preguntar_cantidad`: pregunta abierta, sin chips -- el número lo escribe el
+    cliente (un chip "Entre 10 y 50 m²" no se puede calcular). Solo después de buscar: en la
+    prueba en vivo pidió los m² de "quiero pintar mi sala" sin saber todavía qué pintura."""
+    if not turno["grupos"]:
+        raise ValueError(NADA_SE_MANDO + "Call `search_catalog` in this turn before `preguntar_cantidad` — "
+                         "first settle which product it is.")
+    textos = UNIDADES[_idioma(store)]
+    if unidad not in textos:
+        raise ValueError(NADA_SE_MANDO + f"Unknown unidad {unidad!r}. Use one of: {', '.join(textos)}.")
+    return _fin([textos[unidad]])
+
+
+async def responder(store, motivo, buscar_orden=None):
+    """El tool `responder`: todo lo que no es un producto (saludo, gracias, carrito, orden...).
+    `orden` lleva el número y total reales: `buscar_orden` (server.py) trae la última orden de
+    la sesión; sin callback (notebook, tests) o sin orden, la frase de "todavía no tienes"."""
+    idioma = _idioma(store)
+    if motivo == "orden":
+        orden = await buscar_orden() if buscar_orden else None
+        con, sin = ORDEN[idioma]
+        return _fin([con.format(number=orden["number"], total=f"${float(orden['total']):,.2f}") if orden else sin])
+    if motivo not in RESPUESTAS[idioma]:
+        raise ValueError(NADA_SE_MANDO + f"Unknown motivo {motivo!r}. Use one of: "
+                         f"{', '.join([*RESPUESTAS[idioma], 'orden'])}.")
+    mensajes, chips = RESPUESTAS[idioma][motivo]
+    return _fin(mensajes, chips)
+
+
+def mandar_a_vendedor(store, motivo):
+    """El tool `mandar_a_vendedor`: plantilla por motivo + evento `handoff` para la analítica
+    ("Resueltas vs. al vendedor"), el mismo que antes salía de la etiqueta <handoff/>."""
+    textos = VENDEDOR[_idioma(store)]
+    if motivo not in textos:
+        raise ValueError(NADA_SE_MANDO + f"Unknown motivo {motivo!r}. Use one of: {', '.join(textos)}.")
+    return _fin(textos[motivo], handoff=True)
 
 
 def search_catalog_queries(store, queries, max_results=25):
@@ -1316,18 +1327,30 @@ search_catalog_queries_schema: ToolParam = {
 show_product_card_schema: ToolParam = {
     "name": "show_product_card",
     "description": (
-        "Render a product as a visual card in the customer's chat UI, instead of describing it "
-        "in plain text. Call it once a product is confirmed via `search_catalog` and worth "
-        "showing on its own — a direct match, or one option in a comparison.\n\n"
-        "Pass the exact `sku` from that `search_catalog` result — the backend looks up the "
-        "product's real name, price, image, and manufacturer's instructions link (when the "
-        "catalog has one) from the catalog itself, so you never retype them (and never get them "
-        "wrong). `texto` is the short line that goes WITH the card (why this "
-        "one, what it's for) — the name/price are already shown by the card itself, so keep them "
-        "out of `texto`. Fill "
-        "`ubicacion` by reasoning the product's category against the store map in your "
-        "instructions — never invent a specific aisle number that isn't backed by the map. Leave "
-        "`ubicacion`/`descripcion` out rather than guessing."
+        "Show a product to the customer as a card with its real name, price, image and aisle.\n\n"
+        "WHEN TO CALL IT\n"
+        "Once a product is confirmed via `search_catalog` and it is what the customer asked for — a "
+        "direct match, one option in a comparison, or one card per option when the customer picked "
+        "\"No estoy seguro\". Also to answer a question about a product (its price, where it is, a "
+        "fact from its technical sheet): show its card again with the answer in `texto`.\n"
+        "Calling it ends your turn: put every card you want to show in this same reply, as parallel "
+        "calls.\n\n"
+        "INPUT\n"
+        "- `sku`: the exact SKU from the `search_catalog` result. The app looks up the name, price, "
+        "image and instructions link in the catalog, so you never retype them.\n"
+        "- `texto`: the only words of yours the customer reads. One short sentence in the language "
+        "of <store_profile>: why this product or when to pick it — never its name or price, the card "
+        "already shows them. With `cantidad_sugerida`, the result and its source (see <quantities>).\n"
+        "- `ubicacion`: the aisle/section, reasoned from the store map. Leave it out if nothing on the "
+        "map plausibly fits — never invent an aisle number.\n"
+        "- `cantidad_sugerida`: how many units to buy, worked out with `calculate` (see <quantities>).\n\n"
+        "WHAT THE CUSTOMER SEES\n"
+        "\"Esto es lo que tenemos:\", then the cards, each with its `texto`, and buttons to see other "
+        "options or ask something else. The customer adds a product to the cart with the card's "
+        "\"Agregar\" button — you can't do it for them.\n\n"
+        "ERRORS\n"
+        "An unknown SKU, or `cantidad_sugerida` without a `calculate` earlier in this turn, is "
+        "rejected with an error and nothing reaches the customer: fix it and call again."
     ),
     "strict": True,
     "input_schema": {
@@ -1339,9 +1362,11 @@ show_product_card_schema: ToolParam = {
             },
             "texto": {
                 "type": "string",
-                "description": "Short line accompanying the card — why this product, not what it is.",
+                "description": (
+                    "One short sentence the customer reads under the card: why this product or when "
+                    "to pick it. Not its name or price."
+                ),
             },
-            "descripcion": {"type": "string", "description": "Longer product description, only if it adds something the customer needs."},
             "ubicacion": {"type": "string", "description": "Aisle/section, reasoned from the store map — omit if nothing plausibly matches."},
             "cantidad_sugerida": {
                 "type": "integer",
@@ -1457,6 +1482,179 @@ calculate_schema: ToolParam = {
     },
 }
 
+preguntar_schema: ToolParam = {
+    "name": "preguntar",
+    "description": (
+        "Ask the customer ONE question to narrow down which product they need. You never write the "
+        "question: you pick `opciones` and a `plantilla`, and the app writes the message and the "
+        "buttons.\n\n"
+        "WHEN TO CALL IT\n"
+        "After `search_catalog` in this same turn, when the results hold more than one kind of "
+        "product, or one product in several sizes, presentations or colors, and the answer changes "
+        "which product you show. Calling it ends your turn: the customer answers on the next one.\n\n"
+        "ORDER\n"
+        "The kind of product first (`tipo`, `necesidad`, `uso`, `material`, `color`), then its size "
+        "or presentation (`medida`, `presentacion`). If the search found other kinds of product that "
+        "could be what the customer needs (another group in `coincidencias` with `diferencias`), "
+        "your first question offers them.\n\n"
+        "INPUT\n"
+        "- `opciones`: 2 or more, in lowercase, each one a few words. Build each option from "
+        "`diferencias`, the product names and your own searches of this turn — \"colchoneta "
+        "aislante\" is colchoneta from `diferencias` plus aislante from your search. All the words "
+        "of an option must appear together in the name of one product from this turn's results, "
+        "so it names something the store really has. Sizes are "
+        "written as the names write them (1/2\", 19 lts). Send every option that could be what the "
+        "customer needs — each one gets its own button, there's no limit.\n"
+        "- `plantilla`: which question the customer sees:\n"
+        "  - `tipo`: \"Tenemos A, B y C. ¿Cuál quieres?\"\n"
+        "  - `necesidad`: \"Tenemos A, B y C. ¿Qué necesitas?\"\n"
+        "  - `uso`: \"Tenemos A, B y C. ¿Para qué lo usarías?\"\n"
+        "  - `material`: \"Lo hay de A, B y C. ¿Cuál prefieres?\"\n"
+        "  - `medida`: \"Lo tenemos en A, B y C. ¿Qué medida necesitas?\"\n"
+        "  - `presentacion`: \"Viene en A, B y C. ¿Cuál te llevas?\"\n"
+        "  - `color`: \"Lo tenemos en A, B y C. ¿Qué color buscas?\"\n\n"
+        "WHAT THE CUSTOMER SEES\n"
+        "The plantilla's message, one button per option, then \"Otro\" and \"No estoy seguro\". With "
+        "more than 4 options the message doesn't list them (\"Lo tenemos en muchos colores. ¿Cuál "
+        "buscas?\") — the buttons still show every one.\n\n"
+        "ERRORS\n"
+        "If an option breaks a rule — a word that isn't in any product name of the results, words "
+        "that don't appear together in one product's name, no search in this turn — nothing reaches "
+        "the customer and the error says exactly what to fix. Fix it and call `preguntar` again. "
+        "Asking the size before the kind gets a warning once: follow it, or send the same call again "
+        "if none of the kinds it lists is one a customer would recognize."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "opciones": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "2 or more options, lowercase, built from `diferencias` and the product names of "
+                    "this turn's results; all the words of an option appear together in one product's name."
+                ),
+            },
+            "plantilla": {
+                "type": "string",
+                "enum": ["tipo", "necesidad", "uso", "material", "medida", "presentacion", "color"],
+                "description": "Which question the customer sees (see the list above).",
+            },
+        },
+        "required": ["opciones", "plantilla"],
+        "additionalProperties": False,
+    },
+    # Sin "strict" a propósito: en la prueba en vivo, con strict, Haiku rompía los acentos de
+    # las opciones ("hidráulico" -> "hidrfffffffaul", "plástico" -> "pl\\tico"). preguntar()
+    # ya valida plantilla y opciones en código.
+}
+
+
+preguntar_cantidad_schema: ToolParam = {
+    "name": "preguntar_cantidad",
+    "description": (
+        "Ask the customer the size of the job, to work out how much to buy (see <quantities>).\n\n"
+        "WHEN TO CALL IT\n"
+        "Once the product is settled, when how much to buy depends on the size of the job (paint, "
+        "waterproofing, cable, tile…) and the customer hasn't said it. Calling it ends your turn.\n\n"
+        "INPUT\n"
+        "- `unidad`: `metros_cuadrados` (an area to paint or cover), `metros` (a length of cable, "
+        "pipe, hose), `litros` or `piezas`.\n\n"
+        "WHAT THE CUSTOMER SEES\n"
+        "An open question with no buttons (\"¿Cuántos metros cuadrados necesitas cubrir?\") — the "
+        "customer types the number, which you then use with `calculate`."
+    ),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "unidad": {
+                "type": "string",
+                "enum": ["metros_cuadrados", "metros", "litros", "piezas"],
+                "description": "What the customer has to measure.",
+            },
+        },
+        "required": ["unidad"],
+        "additionalProperties": False,
+    },
+}
+
+
+responder_schema: ToolParam = {
+    "name": "responder",
+    "description": (
+        "Answer everything that isn't about finding a product, with a fixed message. Calling it ends "
+        "your turn.\n\n"
+        "WHEN TO CALL IT — `motivo`, and what the customer sees:\n"
+        "- `saludo`: a greeting with no product in it → \"¡Hola! ¿Qué producto buscas?\". A greeting "
+        "that names a product is a product request: search instead.\n"
+        "- `gracias`: the customer thanks you → \"¡Con gusto! Si necesitas algo más, aquí estoy.\"\n"
+        "- `despedida`: the customer says goodbye → \"¡Que te vaya bien!\"\n"
+        "- `agregar`: the customer asks you to add something to the cart (\"agrégamelo\") → how to do "
+        "it with the card's \"Agregar\" button. You can't add anything yourself.\n"
+        "- `carrito`: how to see the cart or place the order → \"Toca el carrito…\"\n"
+        "- `orden`: the customer asks about their order → the app writes their real order number and "
+        "total, or that they don't have one yet. Never make up an order, a number or a time.\n"
+        "- `trabajo_manual`: before searching, when the product may need work at the store (mixing or "
+        "tinting paint, cutting cable, pipe, glass or wood, copying a key) → asks whether they need "
+        "the store to prepare it, with the buttons \"Que me lo preparen\" and \"Solo me lo llevo\".\n"
+        "- `foto_borrosa`: a photo too blurry or generic to search → asks for a closer photo or the "
+        "product's name.\n"
+        "- `fuera_de_tema`: anything outside hardware and home-improvement → says you only help with "
+        "the store's products."
+    ),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "motivo": {
+                "type": "string",
+                "enum": ["saludo", "gracias", "despedida", "agregar", "carrito", "orden", "trabajo_manual",
+                         "foto_borrosa", "fuera_de_tema"],
+                "description": "Which fixed message the customer sees (see the list above).",
+            },
+        },
+        "required": ["motivo"],
+        "additionalProperties": False,
+    },
+}
+
+
+mandar_a_vendedor_schema: ToolParam = {
+    "name": "mandar_a_vendedor",
+    "description": (
+        "Send the customer to a salesperson at the counter, with a fixed message. Calling it ends "
+        "your turn. The store counts these to see what reaches its salespeople.\n\n"
+        "WHEN TO CALL IT — `motivo`:\n"
+        "- `diagnostico`: the customer describes a problem or symptom instead of a product (\"tengo "
+        "humedad\", \"gotea la llave\"), a photo shows damage, the job needs several different "
+        "products, or it's code-related, structural, gas or high-voltage. Right away, without "
+        "searching or guessing the cause.\n"
+        "- `trabajo_manual`: the customer wants the store to prepare the product (mix, tint, cut, "
+        "copy). No card and no quantity math: the counter handles both.\n"
+        "- `sin_dato`: the quantity depends on a `rendimiento` the brand's technical sheet doesn't "
+        "state.\n"
+        "- `no_lo_tenemos`: `search_catalog` found nothing close to what the customer needs, after "
+        "trying other names.\n\n"
+        "WHAT THE CUSTOMER SEES\n"
+        "A short, friendly message sending them to the counter, written by the app for each motivo."
+    ),
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "motivo": {
+                "type": "string",
+                "enum": ["diagnostico", "trabajo_manual", "sin_dato", "no_lo_tenemos"],
+                "description": "Why the customer goes to a salesperson (see the list above).",
+            },
+        },
+        "required": ["motivo"],
+        "additionalProperties": False,
+    },
+}
+
+
 # el type va atado al modelo: esta es la variante de Haiku 4.5.
 # De Sonnet 4.6 / Opus 4.6 en adelante es "web_search_20260209".
 # Sin allowed_domains a propósito: abierto, con <web_search_sources> en el
@@ -1484,7 +1682,10 @@ web_fetch_schema = {
 # ponytail: guardar_ficha desactivado 2026-09-24 -- nunca guardó nada y el
 # modelo inventaba datos igual; reactivar = regresarlo aquí y a tool_funcs.
 TOOLS = [web_search_schema, web_fetch_schema, show_product_card_schema, calculate_schema,
+         preguntar_schema, preguntar_cantidad_schema, responder_schema, mandar_a_vendedor_schema,
          search_catalog_queries_schema]
+# Estos terminan el turno: el código manda su plantilla sin volver a llamar al modelo.
+TOOLS_FINALES = {"preguntar", "preguntar_cantidad", "responder", "mandar_a_vendedor"}
 
 # El `type` de los server tools va atado al modelo: Haiku 4.5 solo acepta las
 # versiones básicas; Sonnet 5 / Opus usan las _20260209 (filtrado dinámico).
@@ -1498,15 +1699,32 @@ def tools_for(modelo: str) -> list:
     return [{**web_search_schema, "type": search}, {**web_fetch_schema, "type": fetch}, *TOOLS[2:]]
 
 
-def tool_funcs(store, persist_image=None, persist_fact=None):
-    """TOOL_FUNCS por request: search_catalog y show_product_card cerrados sobre el
-    store del turno; calculate no depende de la tienda. persist_image (opcional,
-    server.py) es el callback async que show_product_card usa para guardar en la
-    DB una imagen recién encontrada -- ver búsqueda perezosa ahí arriba.
-    `persist_fact` (nuevo): callback async opcional que guardar_ficha usa para
-    guardar en la DB un dato recién investigado -- mismo patrón que persist_image."""
+def nuevo_turno(messages=()):
+    """Lo que los tools recuerdan durante UN turno: lo que regresó search_catalog (de ahí
+    salen las opciones de `preguntar`), si ya hubo pregunta de tipo en la conversación, si
+    ya se dio el aviso de orden y cuántas opciones se rechazaron."""
+    return {"grupos": [], "ya_tipo": _ya_pregunto_tipo(messages), "aviso_orden": False, "rechazos": 0,
+            "plantilla": None}
+
+
+def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_orden=None):
+    """TOOL_FUNCS por request: search_catalog, show_product_card y los tools finales
+    cerrados sobre el store del turno; calculate no depende de la tienda. persist_image
+    (opcional, server.py) es el callback async que show_product_card usa para guardar en
+    la DB una imagen recién encontrada -- ver búsqueda perezosa ahí arriba.
+    `persist_fact`: callback async opcional que guardar_ficha usa para guardar en la DB
+    un dato recién investigado -- mismo patrón que persist_image. `buscar_orden`: mismo
+    patrón, trae la última orden de la sesión para `responder(orden)`.
+    `turno` (ver nuevo_turno): search_catalog anota ahí lo que regresó y `preguntar` lo lee."""
+    turno = nuevo_turno() if turno is None else turno
+
+    def buscar(queries, max_results=25):
+        grupos = search_catalog_queries(store, queries, max_results)
+        turno["grupos"] += grupos
+        return grupos
+
     return {
-        "search_catalog": lambda queries, max_results=25: search_catalog_queries(store, queries, max_results),
+        "search_catalog": buscar,
         # Todo por nombre: un parámetro nuevo en show_product_card no puede
         # recorrer a los demás de lugar.
         "show_product_card": (
@@ -1514,6 +1732,10 @@ def tool_funcs(store, persist_image=None, persist_fact=None):
             show_product_card(store, sku, texto, **opcionales, persist_image=persist_image)
         ),
         "calculate": calculate,
+        "preguntar": lambda opciones, plantilla: preguntar(store, turno, opciones, plantilla),
+        "preguntar_cantidad": lambda unidad: preguntar_cantidad(store, turno, unidad),
+        "responder": lambda motivo: responder(store, motivo, buscar_orden),
+        "mandar_a_vendedor": lambda motivo: mandar_a_vendedor(store, motivo),
     }
 
 
@@ -1529,7 +1751,10 @@ STATUS_LABELS = {
 
 
 async def _run_tools(content, funcs, usadas=frozenset(), texto_usuario=""):
-    """Regresa (tool_results_para_claude, product_cards, eventos).
+    """Regresa (tool_results_para_claude, product_cards, eventos, final).
+
+    `final`: lo que mandó el primer tool de TOOLS_FINALES que pasó (mensajes + chips,
+    ver _fin), o None. Con `final`, responder_stream cierra el turno.
 
     `eventos` son los dicts que server.py escribe a la tabla `events` (M2, punto 6;
     M11: + `card_shown`) vía log_event(**evento) — cada uno ya trae su `kind`.
@@ -1539,6 +1764,7 @@ async def _run_tools(content, funcs, usadas=frozenset(), texto_usuario=""):
     results = []
     cards = []
     eventos = []
+    final = None
     for block in content:
         if block.type != "tool_use":
             continue  # los bloques de web_search los resolvió el servidor
@@ -1552,7 +1778,9 @@ async def _run_tools(content, funcs, usadas=frozenset(), texto_usuario=""):
             cantidad = block.input.get("cantidad_sugerida")
             if (block.name == "show_product_card" and cantidad and "calculate" not in usadas
                     and str(cantidad) not in re.findall(r"\d+", texto_usuario or "")):
-                raise ValueError("Usa `calculate` antes de dar cantidad_sugerida — no hagas la cuenta tú.")
+                raise ValueError(NADA_SE_MANDO + "`cantidad_sugerida` needs a `calculate` in an earlier "
+                                 "step of this turn — never do the math yourself. Call `calculate`, then "
+                                 "show the card again.")
             # <tools>: el modelo buscaba solo con las palabras del cliente (o las repetía,
             # ["placa aislante", "aislante"]) y nunca veía productos con otro nombre de
             # tienda (Styrofoam). Solo la PRIMERA búsqueda del turno: las siguientes (línea
@@ -1562,11 +1790,11 @@ async def _run_tools(content, funcs, usadas=frozenset(), texto_usuario=""):
             if (block.name == "search_catalog" and "search_catalog" not in usadas
                     and not _trae_otro_nombre(block.input.get("queries") or [])):
                 raise ValueError(
-                    "Nada se buscó. En la primera búsqueda de cada turno agrega, en la misma "
-                    "llamada, al menos una búsqueda con otro nombre del producto (nombre "
-                    "comercial, material o la marca que la gente usa para toda la categoría) "
-                    "que tenga una palabra que tu primera búsqueda no tiene. Repetir una palabra "
-                    "de la primera no cuenta: cada palabra ya se busca sola."
+                    "Nothing was searched. The first search of every turn needs, in the same "
+                    "call, at least one other name the product goes by in stores (a trade name, "
+                    "its material, or the brand people use for the whole category) with a word "
+                    "your first search doesn't have. Repeating a word of your first search "
+                    "doesn't count: every word is already searched on its own."
                 )
             output = funcs[block.name](**block.input)
             if inspect.isawaitable(output):
@@ -1579,6 +1807,10 @@ async def _run_tools(content, funcs, usadas=frozenset(), texto_usuario=""):
                 # ("Sin resultado" = results_count 0) siguen igual que con una sola query.
                 eventos += [{"kind": "search", "query": g["query"], "results_count": g["total"],
                              "skus": [p["sku"] for p in g["productos"]]} for g in output]
+            if block.name in TOOLS_FINALES and final is None:
+                final = output
+                if output["handoff"]:
+                    eventos.append({"kind": "handoff", "query": texto_usuario})
             texto, is_error = json.dumps(output, ensure_ascii=False, default=str), False
         except Exception as e:
             texto, is_error = f"Error: {e}", True
@@ -1588,7 +1820,7 @@ async def _run_tools(content, funcs, usadas=frozenset(), texto_usuario=""):
             "content": texto,
             "is_error": is_error,
         })
-    return results, cards, eventos
+    return results, cards, eventos, final
 
 
 def _stream_kwargs(messages, store, modelo=None):
@@ -1605,6 +1837,11 @@ def _stream_kwargs(messages, store, modelo=None):
               if (especial := build_special_request(store)) else []),
         ],
         tools=tools_for(modelo),
+        # Flujo cerrado: toda respuesta es un tool, nunca texto libre -- lo que ve el
+        # cliente sale de las plantillas de TOOLS_FINALES y de las cards.
+        # ponytail: Sonnet/Opus piensan por default y la API no acepta "any" con
+        # thinking; si se cambia de Haiku, mandar también thinking={"type": "disabled"}.
+        tool_choice={"type": "any"},
         messages=messages,
         # Caché del historial: lo ya mandado (resultados de búsqueda incluidos) se cobra a
         # 10% en la siguiente llamada. Con special_request son 4 marcas = el máximo.
@@ -1642,23 +1879,59 @@ def _fallo(texto, historial):
     return {"messages": [texto], "cards": [], "suggestions": [], "historial": list(historial)}
 
 
+def _es_del_cliente(m):
+    """Un mensaje que escribió el cliente (texto o foto), no un tool_result."""
+    return m["role"] == "user" and not (isinstance(m["content"], list) and any(
+        isinstance(b, dict) and b.get("type") == "tool_result" for b in m["content"]))
+
+
+def _recortar(historial):
+    """Las últimas MAX_HISTORY entradas, empezando en un mensaje del cliente: un corte que
+    deja un tool_result sin su tool_use es un 400 permanente de la API. Cada turno cierra
+    con lo que vio el cliente como texto del asistente (ver responder_stream), así que cada
+    mensaje del cliente es un punto de corte seguro."""
+    messages = list(historial[-MAX_HISTORY:])
+    inicio = next((i for i, m in enumerate(messages) if _es_del_cliente(m)), len(messages))
+    return messages[inicio:]
+
+
+# Opciones rechazadas en un turno antes de mandar la pregunta abierta (ver responder_stream).
+RECHAZOS_ANTES_DEL_RESPALDO = 3
+
+
+def _contesta_pregunta(messages):
+    """¿El último turno del asistente fue un `preguntar`? -> el mensaje nuevo del cliente es
+    su respuesta. `messages` ya trae el mensaje nuevo al final."""
+    for m in reversed(messages[:-1]):
+        if m["role"] == "assistant" and isinstance(m["content"], list):
+            usos = [b for b in m["content"] if isinstance(b, dict) and b.get("type") == "tool_use"]
+            if usos:
+                return any(u.get("name") == "preguntar" for u in usos)
+    return False
+
+
 async def responder_stream(historial, texto_usuario, store, log_event=None, persist_image=None, image=None,
-                          modelo=None, persist_fact=None):
+                          modelo=None, persist_fact=None, buscar_orden=None):
     """Un turno completo del cliente, en vivo. Async generator: yield de strings
     de status mientras el modelo trabaja, y un único yield final de dict
     {messages, cards, suggestions, historial}.
+
+    Flujo cerrado (ver CLAUDE.md): el modelo nunca escribe lo que ve el cliente. El turno
+    termina cuando llama un tool de TOOLS_FINALES (su plantilla es el mensaje) o muestra
+    cards (frase fija arriba + cada card con su `texto`).
 
     `store` (M2): de dónde salen catálogo, mapa y nombre — ya no de globals.
     `log_event` (M2, punto 6): callback async opcional que escribe a `events`.
     `persist_image`: callback async opcional que show_product_card usa para
     guardar una imagen recién encontrada. `persist_fact`: mismo patrón, para
-    que guardar_ficha guarde un dato recién investigado. Los cablea server.py;
-    el notebook no pasa ninguno.
+    que guardar_ficha guarde un dato recién investigado. `buscar_orden`: mismo
+    patrón, la última orden de la sesión para `responder(orden)`. Los cablea
+    server.py; el notebook no pasa ninguno.
     `modelo`: None = `model` (el default de producción).
     `image` (M12): dict opcional `{media_type, data}` (base64 ya validado por
     server.py) que el cliente adjuntó a este turno — nunca se guarda, solo vive
     en `messages` mientras dure la sesión/MAX_HISTORY."""
-    messages = list(historial[-MAX_HISTORY:])
+    messages = _recortar(historial)
     if image:
         content = [
             {"type": "image", "source": {"type": "base64", **image}},
@@ -1667,14 +1940,22 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
     else:
         content = texto_usuario
     messages.append({"role": "user", "content": content})
-    funcs = tool_funcs(store, persist_image, persist_fact)
+    turno = nuevo_turno(messages)
+    funcs = tool_funcs(store, persist_image, persist_fact, turno, buscar_orden)
+    idioma = _idioma(store)
     cards = []
-    textos = []  # texto de cada vuelta del turno — ver juntar_vueltas
-    usadas = set()  # tools ya corridos en este turno — ver el candado de cantidad_sugerida
-    busquedas = []  # lo que buscó en este turno — el candado de "Tenemos..." compara contra eso
-    rechazo = None  # índice del intento que rechazaron los candados de preguntas (uno por turno)
-    # El intento rechazado y el aviso no se quedan en el historial de la sesión.
-    sin_rechazo = lambda: messages if rechazo is None else messages[:rechazo] + messages[rechazo + 2:]
+    # tools ya corridos en este turno — ver los candados de cantidad_sugerida y de otro nombre.
+    # Si el cliente contesta una pregunta nuestra, la búsqueda ya se hizo con otro nombre en el
+    # turno anterior: el candado le costaba una llamada extra en cada 2o turno (prueba en vivo).
+    usadas = {"search_catalog"} if _contesta_pregunta(messages) else set()
+
+    def cerrar(mensajes, chips, con_cards=()):
+        # Lo que vio el cliente queda en el historial como texto del asistente: el modelo
+        # sabe qué se le dijo, y el siguiente mensaje del cliente empieza limpio (sin un
+        # tool_result pegado), que es donde _recortar puede cortar.
+        messages.append({"role": "assistant", "content": [{"type": "text", "text": "\n".join(mensajes)}]})
+        return {"messages": list(mensajes), "cards": list(con_cards), "suggestions": list(chips),
+                "historial": messages}
 
     if log_event:
         await log_event("user_message", query=texto_usuario)
@@ -1708,50 +1989,44 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
 
         messages.append({"role": "assistant",
                          "content": message.model_dump(mode="json", exclude_none=True)["content"]})
-        textos.append("\n".join(b.text for b in message.content if b.type == "text"))
 
         if message.stop_reason == "pause_turn":
             continue
         if message.stop_reason != "tool_use":
-            handoff = any(HANDOFF_RE.search(t) for t in textos)
-            mensajes, sugeridos = juntar_vueltas([HANDOFF_RE.sub("", t) for t in textos])
-            if handoff:
-                sugeridos = []  # al vendedor: sin chips, aunque el modelo los haya escrito
-                if log_event:
-                    await log_event("handoff", query=texto_usuario)
-            if cards:
-                # Con cards, los chips son fijos -- ver CHIPS_CON_TARJETAS.
-                sugeridos = CHIPS_CON_TARJETAS["es" if "Spanish" in store.language else "en"]
-            elif sugeridos and not handoff:
-                # Una pregunta: pasa por los candados de preguntas (ver _chips_descuadrados y
-                # _frases_inventadas). Si falla, un reintento; si falla otra vez, se manda.
-                if "Spanish" in store.language:
-                    sugeridos = [c for c in sugeridos if not _es_chip_otro(c)][:MAX_CHIPS - 1] + [CHIP_OTRO]
-                fallas = [("candado_chips", f) for f in _chips_descuadrados(mensajes, sugeridos)]
-                if busquedas:
-                    fallas += [("candado_tenemos", f'"{f}": ningún producto de los resultados dice eso')
-                               for f in _frases_inventadas(mensajes, store, busquedas)]
-                if fallas and log_event:
-                    for kind, falla in fallas:
-                        await log_event(kind, query=f"{texto_usuario} → {falla}")
-                if fallas and rechazo is None:
-                    rechazo = len(messages) - 1
-                    textos.clear()  # la respuesta se reescribe completa
-                    messages.append({"role": "user", "content": AVISO_CANDADOS + "\n".join(f"- {f}" for _, f in fallas) + AVISO_CANDADOS_FIN})
-                    continue
-            yield {"messages": mensajes, "cards": cards, "suggestions": sugeridos,
-                   "historial": sin_rechazo()}
-            return
+            # Con tool_choice "any" no debería pasar (max_tokens a media llamada, p. ej.).
+            # Lo que haya escrito no se manda: no es de ningún tool.
+            break
 
-        results, new_cards, eventos = await _run_tools(message.content, funcs, usadas, texto_usuario)
+        results, new_cards, eventos, final = await _run_tools(message.content, funcs, usadas, texto_usuario)
         usadas |= {b.name for b in message.content if b.type == "tool_use"}
-        busquedas += [q for b in message.content if b.type == "tool_use" and b.name == "search_catalog"
-                      for q in b.input.get("queries", [])]
-        cards.extend(new_cards)
+        messages.append({"role": "user", "content": results})
+        if final:
+            # Si pregunta, no hay cards: las que pidió en la misma respuesta no se muestran.
+            eventos = [e for e in eventos if e["kind"] != "card_shown"]
         if log_event:
             for e in eventos:
                 await log_event(**e)
-        messages.append({"role": "user", "content": results})
+        if final:
+            yield cerrar(final["messages"], final["suggestions"])
+            return
 
-    yield {"messages": ["No pude completar la búsqueda. Pregúntale a alguien del piso."],
-           "cards": cards, "suggestions": [], "historial": sin_rechazo()}
+        cards.extend(new_cards)
+        if cards and not any(r["is_error"] for r in results):
+            # Con tool_choice "any" el modelo nunca contesta sin tool: con las cards ya
+            # listas el turno se cierra aquí, sin volver a llamarlo.
+            yield cerrar([INTRO_CARDS[idioma]], CHIPS_CON_TARJETAS[idioma], cards)
+            return
+
+        if turno["rechazos"] >= RECHAZOS_ANTES_DEL_RESPALDO and not cards:
+            # Haiku insiste en opciones que no están en el catálogo: en vez de reintentar
+            # hasta MAX_TURNS, la pregunta abierta de su plantilla -- no nombra ningún producto,
+            # y el cliente escribe lo que busca. (Antes eran cards de los primeros resultados sin
+            # texto: con "pintura" salió pintura de tráfico.)
+            abierta = PLANTILLAS[idioma][turno["plantilla"] or "tipo"][1]
+            yield cerrar([abierta], [CHIP_NO_SE[idioma]])
+            return
+
+    if cards:
+        yield cerrar([INTRO_CARDS[idioma]], CHIPS_CON_TARJETAS[idioma], cards)
+        return
+    yield cerrar(["No pude completar la búsqueda. Pregúntale a alguien del piso."], [])

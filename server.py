@@ -197,6 +197,20 @@ def _image_persister(store_id):
     return persist_image
 
 
+def _order_finder(store_id, session_id):
+    """Callback async que `responder(orden)` del asistente usa para decir el número real
+    de la orden de esta sesión. Mismo patrón que _event_logger: si la DB falla, el
+    asistente contesta como si no hubiera orden en vez de tumbar el turno."""
+    async def buscar_orden():
+        try:
+            return await db.last_order_for_session(store_id, session_id)
+        except Exception:
+            log.exception("no se pudo leer la orden de la sesión %s", session_id)
+            return None
+
+    return buscar_orden
+
+
 def _fact_persister(store_id):
     """Callback async que agent.guardar_ficha usa (vía tool_funcs) para guardar
     en la DB un dato recién investigado en internet. Mismo patrón que
@@ -212,11 +226,11 @@ def _fact_persister(store_id):
 
 
 async def procesar_turno(session_id, mensaje, store, log_event=None, persist_image=None, image=None,
-                         persist_fact=None):
+                         persist_fact=None, buscar_orden=None):
     """Serializa el turno contra su sesión y persiste el historial. Async
     generator de dicts listos para SSE: {"status": ...} en vivo, y
     {"messages", "cards", "suggestions"} al cerrar — "messages" es una lista de
-    burbujas (<msg_n> del modelo, ver agent.split_reply), no un solo string.
+    burbujas (plantillas de agent.TOOLS_FINALES o la frase de las cards), no un solo string.
 
     `image` (M12): dict `{media_type, data}` ya validado por chat_endpoint, o
     None. Se le pasa tal cual a agent.responder_stream — no se persiste aquí.
@@ -231,7 +245,7 @@ async def procesar_turno(session_id, mensaje, store, log_event=None, persist_ima
             async with asyncio.timeout(TURN_DEADLINE):
                 async for paso in agent.responder_stream(
                     sess.historial, mensaje, store, log_event, persist_image, image,
-                    persist_fact=persist_fact,
+                    persist_fact=persist_fact, buscar_orden=buscar_orden,
                 ):
                     if isinstance(paso, str):
                         yield {"status": paso}
@@ -286,10 +300,11 @@ async def chat_endpoint(req: ChatRequest):
     log_event = _event_logger(store.id, req.session_id)
     persist_image = _image_persister(store.id)
     persist_fact = _fact_persister(store.id)
+    buscar_orden = _order_finder(store.id, req.session_id)
 
     async def eventos():
         async for paso in procesar_turno(req.session_id, req.message, store, log_event, persist_image, image,
-                                         persist_fact):
+                                         persist_fact, buscar_orden):
             yield f"data: {json.dumps(paso, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(eventos(), media_type="text/event-stream")

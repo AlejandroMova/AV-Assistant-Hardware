@@ -451,6 +451,18 @@ async def create_order(store_id, session_id, lines, total) -> dict:
             return await cur.fetchone()
 
 
+async def last_order_for_session(store_id, session_id) -> dict | None:
+    """La orden más reciente de esta sesión de chat -> {number, total}, o None. La usa
+    `responder(orden)` del asistente (vía server._order_finder) para decir el #N real."""
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT number, total FROM orders WHERE store_id = %s AND session_id = %s"
+            " ORDER BY created_at DESC LIMIT 1",
+            (store_id, session_id),
+        )
+        return await cur.fetchone()
+
+
 async def insert_event(store_id, session_id, kind, query=None, results_count=None, skus=None):
     """Único writer de `events` — server.py._event_logger y el endpoint de
     /public/cart (orders_routes.py) pasan por aquí en vez de repetir el INSERT."""

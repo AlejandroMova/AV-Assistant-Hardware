@@ -176,6 +176,8 @@ def test_cache_del_historial():
     st.special_request = "Todo se pide en el mostrador."
     kw = agent._stream_kwargs([], st)
     assert kw["cache_control"] == {"type": "ephemeral"}
+    # Flujo cerrado: toda respuesta es un tool (fijo, no rompe el caché).
+    assert kw["tool_choice"] == {"type": "any"}
     marcas = (sum("cache_control" in b for b in kw["system"])
               + sum("cache_control" in t for t in kw["tools"]) + 1)
     assert marcas <= 4, f"{marcas} marcas de caché: la API regresa 400 con más de 4"
@@ -185,6 +187,10 @@ def test_orden_de_tools():
     """chat() le pone cache_control al último tool: ese tiene que ser el custom,
     no el server tool. Si alguien reordena TOOLS, truena aquí y no en producción."""
     assert NB["TOOLS"][-1] is NB["search_catalog_queries_schema"]
+    assert agent.TOOLS[-1] is agent.search_catalog_queries_schema
+    # Mismos tools en los dos, en el mismo orden.
+    assert [t["name"] for t in NB["TOOLS"]] == [t["name"] for t in agent.TOOLS]
+    assert NB["TOOLS_FINALES"] == agent.TOOLS_FINALES
 
 
 def test_show_product_card():
@@ -313,20 +319,20 @@ def test_cantidad_sin_calculate_se_rechaza():
         return [SimpleNamespace(type="tool_use", id="t1", name="show_product_card",
                                 input={"sku": sku, "texto": "x", **extra})]
 
-    sin_calc, cards, _ = asyncio.run(agent._run_tools(tarjeta(cantidad_sugerida=2), funcs))
+    sin_calc, cards, _, _ = asyncio.run(agent._run_tools(tarjeta(cantidad_sugerida=2), funcs))
     assert sin_calc[0]["is_error"] and "calculate" in sin_calc[0]["content"] and not cards
 
-    con_calc, cards, _ = asyncio.run(agent._run_tools(tarjeta(cantidad_sugerida=2), funcs, {"calculate"}))
+    con_calc, cards, _, _ = asyncio.run(agent._run_tools(tarjeta(cantidad_sugerida=2), funcs, {"calculate"}))
     assert not con_calc[0]["is_error"] and cards[0]["cantidad_sugerida"] == 2
 
-    sin_cantidad, cards, _ = asyncio.run(agent._run_tools(tarjeta(), funcs))
+    sin_cantidad, cards, _, _ = asyncio.run(agent._run_tools(tarjeta(), funcs))
     assert not sin_cantidad[0]["is_error"] and len(cards) == 1
 
     # El número lo dijo el cliente ("10 sacos"): no hay cuenta que hacer, pasa sin calculate.
-    dicho, cards, _ = asyncio.run(agent._run_tools(tarjeta(cantidad_sugerida=10), funcs,
+    dicho, cards, _, _ = asyncio.run(agent._run_tools(tarjeta(cantidad_sugerida=10), funcs,
                                                    texto_usuario="necesito 10 sacos de cemento"))
     assert not dicho[0]["is_error"] and cards[0]["cantidad_sugerida"] == 10
-    otro, _, _ = asyncio.run(agent._run_tools(tarjeta(cantidad_sugerida=4), funcs,
+    otro, _, _, _ = asyncio.run(agent._run_tools(tarjeta(cantidad_sugerida=4), funcs,
                                               texto_usuario="necesito 10 sacos de cemento"))
     assert otro[0]["is_error"]
 
@@ -341,12 +347,12 @@ def test_primera_busqueda_exige_otro_nombre():
     def buscar(queries, usadas=frozenset()):
         bloque = [SimpleNamespace(type="tool_use", id="t1", name="search_catalog",
                                   input={"queries": queries})]
-        results, _, eventos = asyncio.run(agent._run_tools(bloque, funcs, usadas))
+        results, _, eventos, _ = asyncio.run(agent._run_tools(bloque, funcs, usadas))
         return results[0], eventos
 
     for sin_otro in (["placa aislante"], ["placa aislante", "aislante"], ["Pintura", "pintúras"]):
         resultado, eventos = buscar(sin_otro)
-        assert resultado["is_error"] and "otro nombre" in resultado["content"], sin_otro
+        assert resultado["is_error"] and "other name" in resultado["content"], sin_otro
         assert eventos == [], "una búsqueda rechazada no se registra"
 
     resultado, eventos = buscar(["pintura impermeable", "impermeabilizante"])
@@ -371,7 +377,7 @@ def test_primera_busqueda_exige_otro_nombre():
         return messages
 
     resultado = _con_chat_falso(guion, correr)[2]["content"][0]
-    assert resultado["is_error"] and "otro nombre" in resultado["content"]
+    assert resultado["is_error"] and "other name" in resultado["content"]
 
 
 def test_con_imagenes_viejas():
@@ -434,30 +440,33 @@ def _con_chat_falso(guion, fn):
 
 
 def test_loop_despacha_el_tool():
-    """tool_use -> corre search_catalog -> manda tool_result -> vuelve a llamar."""
+    """tool_use -> corre search_catalog -> manda tool_result -> vuelve a llamar. Las cards
+    cierran el turno: lo que vio el cliente queda como texto del asistente."""
     guion = [
         SimpleNamespace(stop_reason="tool_use", content=[
             SimpleNamespace(type="tool_use", id="t1", name="search_catalog",
                             input={"queries": ["pintura impermeable", "impermeabilizante"]})]),
-        SimpleNamespace(stop_reason="end_turn", content=[
-            SimpleNamespace(type="text", text="Pasillo de pintura.")]),
+        SimpleNamespace(stop_reason="tool_use", content=[
+            SimpleNamespace(type="tool_use", id="t2", name="show_product_card",
+                            input={"sku": "PT-2001", "texto": "Para el techo."})]),
     ]
 
     def correr(vistos):
         messages = []
         NB["add_user_message"](messages, "¿tienen pintura impermeable?")
-        assert NB["run_conversation"](messages) == "Pasillo de pintura."
+        texto = NB["run_conversation"](messages)
+        assert texto.startswith("Esto es lo que tenemos:") and "Para el techo." in texto, texto
         return messages, vistos
 
     messages, vistos = _con_chat_falso(guion, correr)
 
-    # user, assistant(tool_use), user(tool_result), assistant(texto)
-    assert len(messages) == 4, len(messages)
+    # user, assistant(tool_use), user(tool_result), assistant(card), user(tool_result), assistant(texto)
+    assert [m["role"] for m in messages] == ["user", "assistant", "user", "assistant", "user", "assistant"]
     resultado = messages[2]["content"][0]
     assert resultado["type"] == "tool_result" and resultado["tool_use_id"] == "t1"
     assert not resultado["is_error"]
     assert "PT-2001" in resultado["content"]  # el catálogo real entró al tool_result
-    assert vistos == [1, 3]  # el historial creció entre llamadas
+    assert vistos == [1, 3]  # el historial creció entre llamadas; con la card ya no llama
 
 
 def test_loop_retoma_pause_turn():
@@ -466,25 +475,26 @@ def test_loop_retoma_pause_turn():
     guion = [
         SimpleNamespace(stop_reason="pause_turn", content=[
             SimpleNamespace(type="text", text="")]),
-        SimpleNamespace(stop_reason="end_turn", content=[
-            SimpleNamespace(type="text", text="Taquete de expansión, pasillo 7.")]),
+        SimpleNamespace(stop_reason="tool_use", content=[
+            SimpleNamespace(type="tool_use", id="t1", name="mandar_a_vendedor", input={"motivo": "diagnostico"})]),
     ]
 
     def correr(vistos):
         messages = []
         NB["add_user_message"](messages, "¿cómo cuelgo 20 kg en concreto?")
-        assert NB["run_conversation"](messages) == "Taquete de expansión, pasillo 7."
+        assert NB["run_conversation"](messages).startswith("Para eso te conviene hablar")
         return messages, vistos
 
     messages, vistos = _con_chat_falso(guion, correr)
 
-    assert [m["role"] for m in messages] == ["user", "assistant", "assistant"]
+    assert [m["role"] for m in messages] == ["user", "assistant", "assistant", "user", "assistant"]
     assert vistos == [1, 2]  # la 2a llamada llevó el turno pausado, no uno nuevo
 
 
 def test_loop_no_se_cuelga_sin_end_turn():
-    """max_tokens / refusal / stop_sequence terminan igual que end_turn.
-    Cortar por == 'end_turn' dejaría el loop girando hasta agotar max_turns."""
+    """max_tokens / refusal / stop_sequence terminan el turno aunque no traigan tool.
+    Cortar por == 'end_turn' dejaría el loop girando hasta agotar max_turns. Lo que el
+    modelo haya escrito no se manda: con el flujo cerrado, solo hablan los tools."""
     guion = [
         SimpleNamespace(stop_reason="max_tokens", content=[
             SimpleNamespace(type="text", text="El taquete que necesitas es de")]),
@@ -497,7 +507,7 @@ def test_loop_no_se_cuelga_sin_end_turn():
 
     texto, vistos = _con_chat_falso(guion, correr)
 
-    assert texto == "El taquete que necesitas es de"
+    assert texto == "No pude completar la búsqueda. Pregúntale a alguien del piso."
     assert vistos == [1]  # una sola llamada: salió de inmediato
 
 
@@ -508,14 +518,14 @@ def test_loop_devuelve_el_error_del_tool():
         SimpleNamespace(stop_reason="tool_use", content=[
             SimpleNamespace(type="tool_use", id="t1", name="tool_que_no_existe",
                             input={"query": "lo que sea"})]),
-        SimpleNamespace(stop_reason="end_turn", content=[
-            SimpleNamespace(type="text", text="Perdón, no encontré eso.")]),
+        SimpleNamespace(stop_reason="tool_use", content=[
+            SimpleNamespace(type="tool_use", id="t2", name="responder", input={"motivo": "saludo"})]),
     ]
 
     def correr(vistos):
         messages = []
         NB["add_user_message"](messages, "algo")
-        assert NB["run_conversation"](messages) == "Perdón, no encontré eso."
+        assert NB["run_conversation"](messages) == "¡Hola! ¿Qué producto buscas?"
         return messages, vistos
 
     messages, _ = _con_chat_falso(guion, correr)
@@ -634,50 +644,75 @@ def test_error_no_corrompe_historial():
 
 
 def test_handoff():
-    """<handoff/> (ver <simple_or_complex>): el cliente nunca ve la etiqueta, los
-    chips se van aunque el modelo los escriba, y queda un evento `handoff` con
-    el mensaje del cliente para la analítica."""
+    """mandar_a_vendedor: el cliente ve la plantilla del motivo, sin chips, y queda un evento
+    `handoff` con su mensaje para la analítica ("Resueltas vs. al vendedor"). Otro tool
+    final (responder) no deja evento."""
     st = _fake_store()
     vistos = []
 
     async def log_event(kind, query=None, results_count=None, skus=None):
         vistos.append((kind, query))
 
-    texto = ("<msg_1>Para eso te conviene hablar con un vendedor.</msg_1>\n<handoff />"
-             "<suggested_1>Ok</suggested_1>")
+    final, llamadas = _correr_turno(st, "tengo humedad", [
+        ("tool_use", [_uso("h1", "mandar_a_vendedor", motivo="diagnostico")])], log_event=log_event)
+    assert final["messages"] == agent.VENDEDOR["es"]["diagnostico"], final["messages"]
+    assert final["suggestions"] == [] and final["cards"] == []
+    assert ("handoff", "tengo humedad") in vistos
+    assert llamadas == [1], "un tool final cierra el turno sin volver a llamar al modelo"
+    assert _alternan(final["historial"]) and final["historial"][-1]["role"] == "assistant"
 
-    async def fake_una_llamada(messages, store, modelo=None):
-        yield SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=texto)],
-                              model_dump=lambda **kw: {"content": [{"type": "text", "text": texto}]})
+    vistos.clear()
+    final, _ = _correr_turno(st, "gracias", [("tool_use", [_uso("r1", "responder", motivo="gracias")])],
+                             log_event=log_event)
+    assert final["suggestions"] == ["Necesito algo más"]
+    assert not any(k == "handoff" for k, _ in vistos)
 
-    async def run(pregunta):
+    # Un motivo que no existe es error, no un mensaje vacío.
+    try:
+        agent.mandar_a_vendedor(st, "otra_cosa")
+        raise AssertionError("aceptó un motivo inventado")
+    except ValueError as e:
+        assert str(e).startswith(agent.NADA_SE_MANDO)
+
+    assert "mandar_a_vendedor" in agent.SYSTEM_GENERIC and "mandar_a_vendedor" in NB["SYSTEM_GENERIC"]
+    assert "<handoff" not in agent.SYSTEM_GENERIC and "<msg_1>" not in agent.SYSTEM_GENERIC
+
+def _uso(id, name, **inp):
+    """Un bloque tool_use como lo regresa la API (dict, ver _correr_turno)."""
+    return {"type": "tool_use", "id": id, "name": name, "input": inp}
+
+
+def _correr_turno(st, texto, pasos, historial=(), log_event=None, **kw):
+    """Corre un turno de responder_stream con `_una_llamada` reemplazado por `pasos`
+    ([(stop_reason, [bloques])], uno por llamada). -> (final, largos del historial en
+    cada llamada)."""
+    pasos, vistos = list(pasos), []
+
+    async def fake(messages, store, modelo=None):
+        vistos.append(len(messages))
+        stop, bloques = pasos.pop(0)
+        yield SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(**b) for b in bloques],
+                              model_dump=lambda **k: {"content": bloques})
+
+    async def run():
         final = None
-        async for paso in agent.responder_stream([], pregunta, st, log_event):
+        async for paso in agent.responder_stream(list(historial), texto, st, log_event, **kw):
             if not isinstance(paso, str):
                 final = paso
         return final
 
     real = agent._una_llamada
-    agent._una_llamada = fake_una_llamada
+    agent._una_llamada = fake
     try:
-        final = asyncio.run(run("tengo humedad"))
+        return asyncio.run(run()), vistos
     finally:
         agent._una_llamada = real
 
-    assert final["messages"] == ["Para eso te conviene hablar con un vendedor."], final["messages"]
-    assert final["suggestions"] == []
-    assert ("handoff", "tengo humedad") in vistos
-    assert "<handoff/>" in agent.SYSTEM_GENERIC and "<handoff/>" in NB["SYSTEM_GENERIC"]
 
-    # sin la etiqueta, no hay evento
-    texto = "<msg_1>Está en el pasillo 1.</msg_1>"
-    vistos.clear()
-    agent._una_llamada = fake_una_llamada
-    try:
-        asyncio.run(run("¿tienen brochas?"))
-    finally:
-        agent._una_llamada = real
-    assert not any(k == "handoff" for k, _ in vistos)
+def _alternan(historial):
+    """La API exige user/assistant alternados (salvo el pause_turn)."""
+    roles = [m["role"] for m in historial]
+    return all(a != b for a, b in zip(roles, roles[1:]))
 
 
 def test_responder_stream_arma_content_con_imagen():
@@ -896,84 +931,29 @@ def test_special_request():
     assert "SYSTEM_SPECIAL_REQUEST" in NB, "main.ipynb no espejó el bloque <special_client_request>"
 
 
-def test_split_reply():
-    """Venta por problema — split_reply() separa las burbujas <msg_n> y los
-    chips <suggested_n> del texto del modelo, y no se cuelga con un tag roto a
-    media escritura (max_tokens cortando el mensaje). Camino web, no cerebro
-    (ver CLAUDE.md): solo se verifica que el PROMPT (SYSTEM_GENERIC) sí esté
-    espejado en el notebook."""
-    mensajes, chips = agent.split_reply(
-        "<msg_1>Checa el aireador.</msg_1><msg_2>Puede ser la válvula.</msg_2>"
-        "<suggested_1>Es de baño</suggested_1>"
-        "<suggested_2>Ya lo limpié</suggested_2><suggested_3>Muéstrame llaves</suggested_3>"
-    )
-    assert mensajes == ["Checa el aireador.", "Puede ser la válvula."]
-    assert chips == ["Es de baño", "Ya lo limpié", "Muéstrame llaves"]
-
-    # Un chip por tipo que nombra la pregunta (hasta 4) + "No estoy seguro / otro": pasan 5,
-    # un sexto se corta.
-    seis = "".join(f"<suggested_{i}>c{i}</suggested_{i}>" for i in range(1, 7))
-    _, chips = agent.split_reply("<msg_1>¿Cuál buscas?</msg_1>" + seis)
-    assert chips == ["c1", "c2", "c3", "c4", "c5"] and agent.MAX_CHIPS == 5
-
-    # Sin <msg_n> (no debería pasar, pero por si acaso): todo el texto se manda
-    # como un solo mensaje en vez de perderse.
-    assert agent.split_reply("Hola") == (["Hola"], [])
-
-    # Tag roto a media escritura (max_tokens cortó ahí) — se tira la cola en
-    # vez de mostrarle el tag literal al cliente.
-    assert agent.split_reply("<msg_1>Hola</msg_1><msg_2>corta") == (["Hola"], [])
-    assert agent.split_reply("<msg_1>Hola</msg_1><suggested_1>corta") == (["Hola"], [])
-
-    # Espejo: el notebook lleva las mismas instrucciones de <msg_n>/<suggested_n>.
-    assert "<msg_1>" in agent.SYSTEM_GENERIC and "<suggested_1>" in agent.SYSTEM_GENERIC
-    assert "<msg_1>" in NB["SYSTEM_GENERIC"], "main.ipynb no espejó las burbujas <msg_n>"
-    assert "<suggested_1>" in NB["SYSTEM_GENERIC"], "main.ipynb no espejó los mensajes sugeridos"
-
-
-def test_texto_de_todas_las_vueltas():
-    """Bug real: el modelo escribió su texto y pidió show_product_card en el
-    MISMO mensaje, y el loop solo tomaba el texto de la última vuelta — llegaban
-    las cards sin nada arriba. Ahora cuentan los <msg_n> de todas las vueltas."""
+def test_cards_cierran_el_turno():
+    """Con cards, el cliente ve la frase fija + las cards con su `texto` + CHIPS_CON_TARJETAS.
+    El texto libre que el modelo escriba no se muestra (flujo cerrado), y el turno se cierra
+    sin volver a llamarlo (con tool_choice "any" nunca contestaría sin tool)."""
     st = _fake_store()
     sku = st.catalog[0]["sku"]
-    vuelta1 = [
-        {"type": "text", "text": "déjame buscar<msg_1>Tenemos esta pintura.</msg_1>"
-                                 "<msg_2>Está en el pasillo 3.</msg_2>"},
-        {"type": "tool_use", "id": "t1", "name": "show_product_card",
-         "input": {"sku": sku, "texto": "Para interiores"}},
-    ]
-    vuelta2 = [{"type": "text", "text": "<suggested_1>Quiero otra marca</suggested_1>"}]
-    guion = [("tool_use", vuelta1), ("end_turn", vuelta2)]
-
-    def _ns(bloque):
-        return SimpleNamespace(**bloque)
-
-    async def fake_una_llamada(messages, store, modelo=None):
-        stop, bloques = guion.pop(0)
-        yield SimpleNamespace(stop_reason=stop, content=[_ns(b) for b in bloques],
-                              model_dump=lambda **kw: {"content": bloques})
-
-    async def run():
-        final = None
-        async for paso in agent.responder_stream([], "techo dañado", st):
-            if not isinstance(paso, str):
-                final = paso
-        return final
-
-    real = agent._una_llamada
-    agent._una_llamada = fake_una_llamada
-    try:
-        final = asyncio.run(run())
-    finally:
-        agent._una_llamada = real
-
-    # el texto de la vuelta 1 llega; el texto suelto ("déjame buscar") no
-    assert final["messages"] == ["Tenemos esta pintura.", "Está en el pasillo 3."], final["messages"]
-    # Con cards, los chips son fijos (CHIPS_CON_TARJETAS) — el chip que el
-    # modelo escribió en la vuelta 2 ("Quiero otra marca") se descarta.
+    final, llamadas = _correr_turno(st, "pintura para techo", [
+        ("tool_use", [{"type": "text", "text": "<msg_1>Tenemos esta pintura con teflón.</msg_1>"},
+                      _uso("t1", "show_product_card", sku=sku, texto="Para interiores")]),
+    ])
+    assert final["messages"] == [agent.INTRO_CARDS["es"]], final["messages"]
+    assert [c["sku"] for c in final["cards"]] == [sku] and final["cards"][0]["texto"] == "Para interiores"
     assert final["suggestions"] == agent.CHIPS_CON_TARJETAS["es"]
-    assert [c["sku"] for c in final["cards"]] == [sku]
+    assert llamadas == [1]
+    assert _alternan(final["historial"])
+
+    # Una card rechazada (cantidad sin calculate) no cierra el turno: el modelo la corrige.
+    final, llamadas = _correr_turno(st, "pintura para 30 m2", [
+        ("tool_use", [_uso("t1", "show_product_card", sku=sku, texto="x", cantidad_sugerida=3)]),
+        ("tool_use", [_uso("c1", "calculate", expression="30 / 10")]),
+        ("tool_use", [_uso("t2", "show_product_card", sku=sku, texto="3 galones", cantidad_sugerida=3)]),
+    ])
+    assert llamadas == [1, 3, 5] and final["cards"][0]["cantidad_sugerida"] == 3
 
     # Bug real: con persist_image cableado (como en server.py), tool_funcs pasaba
     # el callback por posición y caía en el primer parámetro opcional nuevo
@@ -985,91 +965,16 @@ def test_texto_de_todas_las_vueltas():
     tarjeta = asyncio.run(funcs["show_product_card"](sku=sku, texto="alternativa", cantidad_sugerida=2))
     assert tarjeta["texto"] == "alternativa" and tarjeta["cantidad_sugerida"] == 2
 
-    # fallback de siempre: sin <msg_n> en ninguna vuelta, el texto de la última va entero
-    assert agent.juntar_vueltas(["", "Hola"]) == (["Hola"], [])
-
-    # reintento tras un tool con error: el modelo reescribe la misma burbuja -> sale una vez
-    assert agent.juntar_vueltas(["<msg_1>Tenemos cemento.</msg_1>", "<msg_1>Tenemos cemento.</msg_1>",
-                                 "<msg_1>Agrega los 10 sacos.</msg_1>"])[0] == [
-        "Tenemos cemento.", "Agrega los 10 sacos."]
-
-    # notebook: run_conversation también junta el texto de todas las vueltas
-    guion_nb = [
-        SimpleNamespace(stop_reason="tool_use", content=[
-            SimpleNamespace(type="text", text="Primero esto."),
-            SimpleNamespace(type="tool_use", id="t1", name="search_catalog", input={"queries": ["pintura"]})]),
-        SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text="Y esto.")]),
-    ]
-
-    def correr(vistos):
-        messages = []
-        NB["add_user_message"](messages, "¿tienen pintura?")
-        return NB["run_conversation"](messages)
-
-    assert _con_chat_falso(guion_nb, correr) == "Primero esto.\nY esto."
-
-
-def test_chips_fijos_con_cards():
-    """<suggested_replies>: con cards en pantalla el modelo no debe escribir
-    <suggested_n> — pero si lo hace de todos modos (o manda un chip prohibido:
-    "Listo, voy al mostrador"), responder_stream lo pisa con CHIPS_CON_TARJETAS.
-    Sin cards, los chips del modelo sí pasan (son las preguntas de discovery,
-    donde sí aportan)."""
-    st = _fake_store()
-    sku = st.catalog[0]["sku"]
-
-    def _turno(bloques, stop="end_turn"):
-        async def fake(messages, store, modelo=None):
-            yield SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(**b) for b in bloques],
-                                  model_dump=lambda **kw: {"content": bloques})
-        return fake
-
-    async def correr(fake):
-        real = agent._una_llamada
-        agent._una_llamada = fake
-        try:
-            final = None
-            async for paso in agent.responder_stream([], "hola", st):
-                if not isinstance(paso, str):
-                    final = paso
-            return final
-        finally:
-            agent._una_llamada = real
-
-    con_card = [
-        {"type": "text", "text": "<msg_1>Aquí está.</msg_1>"
-                                 "<suggested_1>Listo, voy al mostrador</suggested_1>"},
-        {"type": "tool_use", "id": "t1", "name": "show_product_card",
-         "input": {"sku": sku, "texto": "Ideal para esto"}},
-    ]
-    # tool_use -> una vuelta más con end_turn (sin más texto ni chips) para cerrar el turno
-    guion = [con_card, [{"type": "text", "text": ""}]]
-    stops = ["tool_use", "end_turn"]
-
-    async def encadenado(messages, store, modelo=None):
-        bloques, stop = guion.pop(0), stops.pop(0)
-        yield SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(**b) for b in bloques],
-                              model_dump=lambda **kw: {"content": bloques})
-
-    final = asyncio.run(correr(encadenado))
-    assert final["cards"] and final["suggestions"] == agent.CHIPS_CON_TARJETAS["es"]
-
-    sin_card = [{"type": "text", "text": "<msg_1>¿Es de baño o cocina?</msg_1>"
-                                         "<suggested_1>Es para el baño</suggested_1>"
-                                         "<suggested_2>Es para la cocina</suggested_2>"
-                                         "<suggested_3>No estoy seguro / otro</suggested_3>"}]
-    final = asyncio.run(correr(_turno(sin_card)))
-    assert not final["cards"] and final["suggestions"] == ["Es para el baño", "Es para la cocina",
-                                                           "No estoy seguro / otro"]
-
 
 def _store_aislantes():
+    """Mini catálogo con los nombres reales del caso "placa aislante" (producción, 2026-09-26)."""
     fila = lambda sku, name: {"sku": sku, "name": name, "description": "", "category": "X", "brand": "",
                               "price": 10.0, "stock": 1, "unit": "PZ", "image": "", "manual_url": None}
     return _fake_store([
         fila("P1", "PLACA AISLANTE 1'' 1.22 X 2.44 12KG BAJA DENSIDAD"),
         fila("P2", "PLACA AISLANTE 1/2X1.22X2.44 ALTA DENSID"),
         fila("C1", "R-13 COLCHONETA AISLANTE 4\" X 1.83"),
+        fila("C2", "R-19 COLCHONETA AISLANTE 6\" X 1.83"),
         fila("T1", "AISLANTE PARA TUBO 1/2''"),
         fila("T2", "AISLANTE PARA TUBO 1''"),
         fila("K1", "CASETON POLIESTIRENO 10X50X60"),
@@ -1077,97 +982,211 @@ def _store_aislantes():
     ])
 
 
-def test_candados_de_preguntas():
-    """Candado 1 (_chips_descuadrados): cada chip es UNA opción de la pregunta y cada opción
-    de la lista tiene chip. Candado 2 (_frases_inventadas): lo que dice que hay sale de los
-    nombres de los resultados, con las palabras juntas en un mismo producto. Casos reales
-    de la prueba en vivo con "placa aislante" (2026-09-26)."""
+def test_diferencias_con_medidas():
+    """_diferencias también trae medidas -- de ahí salen las opciones de una pregunta de
+    medida --, sin los códigos de producto (números solos de 3+ dígitos). Una medida cuenta
+    aunque salga en un solo producto; una palabra necesita 2."""
+    hits = [(["x"], {"name": n}) for n in (
+        "TUBO PVC 1/2'' 4702", "TUBO PVC 1'' 4702", "TUBO PVC 3/4'' 4703", "CUB 19 LTS HIDRAULICO",
+        "CUB 4 LTS HIDRAULICO")]
+    dif = agent._diferencias(hits, "tubo")
+    assert {"1/2", "1", "3/4", "19"} <= set(dif), dif
+    assert "4702" not in dif and "4703" not in dif
+    assert dif["hidraulico"] == 2
+    assert "pvc" not in dif  # palabras de 4+ letras, como siempre (ponytail de _diferencias)
+    assert agent._piezas("PLACA 1/2X1.22 12KG 1''") == ["placa", "1/2", "x", "1.22", "12", "kg", "1"]
+    # Espejo en el notebook.
+    assert NB["_diferencias"](hits, "tubo") == dif
+
+
+def test_preguntar_valida_contra_el_catalogo():
+    """`preguntar` (flujo cerrado): las opciones salen de `diferencias` y de las búsquedas del
+    turno, y sus palabras van juntas en el nombre de un producto de los resultados. Lo que no
+    cumple es error (nada llega al cliente); lo que sí, sale con la plantilla y sus chips."""
     st = _store_aislantes()
-    otro = agent.CHIP_OTRO
-    pregunta = ["¿Cuál buscas: placa aislante, colchoneta o aislante para tubo?"]
 
-    assert agent._chips_descuadrados(pregunta, ["Placa aislante", "Colchoneta", "Aislante para tubo", otro]) == []
-    # Chips en voz del cliente: "Es para el baño" es la opción "baño".
-    assert agent._chips_descuadrados(["¿Es de baño o cocina?"], ["Es para el baño", "Es para la cocina", otro]) == []
-    # "para pisos y cerámica" es UNA opción: la " y " no la parte.
-    assert agent._chips_descuadrados(["Tenemos para madera y para pisos y cerámica."], ["Para pisos y cerámica", otro]) == []
-    # Dos opciones en un chip.
-    malos = agent._chips_descuadrados(['¿De qué grosor: de 1/2", 1" o 2"?'], ['De 1/2"', 'De 1" o 2"', otro])
-    assert any('"De 1" o 2""' in m for m in malos), malos
-    # Un chip que la pregunta no dice, y una opción sin chip.
-    malos = agent._chips_descuadrados(pregunta, ["Placa aislante", "Placa rígida", otro])
-    assert any('"Placa rígida"' in m for m in malos) and any('"colchoneta"' in m for m in malos), malos
+    def turno_con(queries):
+        turno = agent.nuevo_turno()
+        agent.tool_funcs(st, turno=turno)["search_catalog"](queries)
+        return turno
 
-    buscado = ["placa aislante", "poliestireno"]
-    assert agent._frases_inventadas(["Tenemos placa aislante, colchoneta y aislante para tubo."], st, buscado) == []
-    # Nombre abreviado del POS: "ALTA DENSID" es "alta densidad".
-    assert agent._frases_inventadas(["Hay de baja y alta densidad en varios espesores."], st, buscado) == []
-    # "poliestireno" sí salió en los resultados (casetón), pero no junto a "placa aislante".
-    assert agent._frases_inventadas(["Tenemos placa aislante de poliestireno."], st, buscado) == ["Tenemos placa aislante de poliestireno"]
-    # Dos tipos juntados en uno, y una palabra que ningún nombre dice ("rígida" no, "techo" sí
-    # es del catálogo pero no de los resultados -- aquí solo cuenta la que es de producto).
-    assert agent._frases_inventadas(["y también colchonetas aislantes para tubos"], st, buscado) == ["y también colchonetas aislantes para tubos"]
-
-
-def test_candado_de_preguntas_reintenta():
-    """responder_stream: una pregunta que no pasa los candados no se manda -- el modelo la
-    reescribe una vez; el intento rechazado y el aviso no quedan en el historial. Si el
-    segundo intento también falla, se manda (no se deja colgado al cliente)."""
-    st = _store_aislantes()
-    busca = [{"type": "tool_use", "id": "b1", "name": "search_catalog",
-              "input": {"queries": ["placa aislante", "unicel"]}}]
-    mala = [{"type": "text", "text": "<msg_1>Tenemos placa aislante de poliestireno.</msg_1>"
-                                     "<msg_2>¿De qué grosor la quieres?</msg_2>"
-                                     "<suggested_1>De 1 o 2 pulgadas</suggested_1>"
-                                     "<suggested_2>No estoy seguro</suggested_2>"}]
-    buena = [{"type": "text", "text": "<msg_1>¿Cuál buscas: placa aislante, colchoneta o aislante para tubo?</msg_1>"
-                                      "<suggested_1>Placa aislante</suggested_1>"
-                                      "<suggested_2>Colchoneta</suggested_2>"
-                                      "<suggested_3>Aislante para tubo</suggested_3>"
-                                      "<suggested_4>No estoy seguro / otro</suggested_4>"}]
-
-    def correr(guion):
-        stops = ["tool_use"] + ["end_turn"] * (len(guion) - 1)
-        vistos, eventos = [], []
-
-        async def fake(messages, store, modelo=None):
-            vistos.append(len(messages))
-            bloques, stop = guion.pop(0), stops.pop(0)
-            yield SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(**b) for b in bloques],
-                                  model_dump=lambda **kw: {"content": bloques})
-
-        async def log_event(kind, query=None, **kw):
-            eventos.append(kind)
-
-        async def run():
-            final = None
-            async for paso in agent.responder_stream([], "placa aislante", st, log_event):
-                if not isinstance(paso, str):
-                    final = paso
-            return final
-
-        real = agent._una_llamada
-        agent._una_llamada = fake
+    def falla(turno, opciones, plantilla, texto):
         try:
-            return asyncio.run(run()), vistos, eventos
-        finally:
-            agent._una_llamada = real
+            agent.preguntar(st, turno, opciones, plantilla)
+        except ValueError as e:
+            assert str(e).startswith(agent.NADA_SE_MANDO) and texto in str(e), str(e)
+            return
+        raise AssertionError(f"aceptó {opciones}")
 
-    final, vistos, eventos = correr([busca, mala, buena])
-    assert len(vistos) == 3, "no reintentó"
-    assert final["messages"] == ["¿Cuál buscas: placa aislante, colchoneta o aislante para tubo?"]
-    assert final["suggestions"] == ["Placa aislante", "Colchoneta", "Aislante para tubo", agent.CHIP_OTRO]
-    assert "candado_tenemos" in eventos and "candado_chips" in eventos
-    historial = json.dumps(final["historial"], ensure_ascii=False)
-    assert "poliestireno" not in historial and "System check" not in historial
-    roles = [m["role"] for m in final["historial"]]
-    assert all(a != b for a, b in zip(roles, roles[1:])), roles
+    turno = turno_con(["placa aislante", "unicel"])
+    fin = agent.preguntar(st, turno, ["placa aislante", "colchoneta aislante", "tubo aislante"], "tipo")
+    assert fin["messages"] == ["Tenemos placa aislante, colchoneta aislante y tubo aislante. ¿Cuál quieres?"]
+    assert fin["suggestions"] == ["Placa aislante", "Colchoneta aislante", "Tubo aislante", "Otro", "No estoy seguro"]
 
-    # Dos veces mal: se manda el segundo, con "No estoy seguro / otro" completo.
-    final, vistos, _ = correr([busca, mala, json.loads(json.dumps(mala))])
-    assert len(vistos) == 3, "reintentó más de una vez"
-    assert final["messages"][0] == "Tenemos placa aislante de poliestireno."
-    assert final["suggestions"][-1] == agent.CHIP_OTRO
+    # "poliestireno" no sale en ningún producto de los resultados (caso real de producción).
+    falla(turno, ["placa de poliestireno", "colchoneta aislante"], "tipo", '"poliestireno" is not in the name of any product')
+    # Una palabra real que no está en `diferencias` pero sí en un nombre, junto con las demás: pasa
+    # ("alta" sale en un solo producto; antes se rechazaba y era la causa de la mitad de los rechazos).
+    assert agent.preguntar(st, turno, ["placa alta densidad", "placa baja densidad", "tubo"], "tipo")["messages"]
+    # Palabras reales pero de productos distintos.
+    falla(turno, ["placa colchoneta", "tubo aislante"], "tipo", "don't appear together")
+    # Con "poliestireno" como otro nombre sí viene de la búsqueda, pero no va junto a "placa".
+    falla(turno_con(["placa aislante", "poliestireno"]), ["placa de poliestireno", "tubo"], "tipo",
+          "don't appear together")
+    falla(turno, ["tubo aislante"], "tipo", "With one option")
+    falla(agent.nuevo_turno(), ["tubo", "colchoneta"], "tipo", "Call `search_catalog`")
+    assert turno["rechazos"] == 2  # los de este turno: poliestireno y placa colchoneta
+
+    # preguntar_cantidad también necesita una búsqueda en el turno (pidió m² sin saber qué pintura).
+    try:
+        agent.preguntar_cantidad(st, agent.nuevo_turno(), "metros_cuadrados")
+        raise AssertionError("preguntó la cantidad sin buscar")
+    except ValueError as e:
+        assert "search_catalog" in str(e)
+    assert agent.preguntar_cantidad(st, turno, "metros_cuadrados")["suggestions"] == []
+
+    # Más de 4: el mensaje no las enumera (no se lee en el celular), pero los chips no tienen límite.
+    cinco = ["placa aislante", "colchoneta", "tubo", "aislante", "placa"]
+    fin = agent.preguntar(st, turno, cinco, "tipo")
+    assert fin["messages"] == ["Tenemos varios tipos. ¿Cuál buscas?"]
+    assert fin["suggestions"] == [o.capitalize() for o in cinco] + ["Otro", "No estoy seguro"], fin["suggestions"]
+
+    # Espejo: el notebook arma lo mismo.
+    nb_turno = NB["nuevo_turno"]()
+    nb_turno["grupos"] += NB["search_catalog_queries"](["pintura impermeable", "impermeabilizante"])
+    try:
+        NB["preguntar"](nb_turno, ["pintura de poliestireno", "pintura"], "tipo")
+        raise AssertionError("el notebook aceptó una palabra inventada")
+    except ValueError as e:
+        assert "poliestireno" in str(e)
+    try:
+        NB["preguntar_cantidad"](NB["nuevo_turno"](), "metros")
+        raise AssertionError("el notebook preguntó la cantidad sin buscar")
+    except ValueError:
+        pass
+
+
+def test_tipo_antes_que_medida():
+    """Captura de producción (2026-09-26): "placa aislante" -> preguntó 1/2", 1", 2" sin ofrecer
+    colchoneta ni tubo. La medida antes del tipo recibe UN aviso por turno; si el modelo manda
+    lo mismo otra vez, pasa (solo había ruido del POS). Números en una pregunta de "tipo"
+    cuentan como medida; la pregunta de tipo tiene que ofrecer los otros tipos."""
+    st = _store_aislantes()
+    turno = agent.nuevo_turno()
+    agent.tool_funcs(st, turno=turno)["search_catalog"](["placa aislante", "unicel"])
+
+    for opciones, plantilla, aviso in ((['1/2"', '1"'], "medida", "is a size"),
+                                       (['1/2"', '1"'], "tipo", "is a size"),
+                                       (["placa aislante", "placa"], "tipo", "offer none of them")):
+        turno["aviso_orden"] = False
+        try:
+            agent.preguntar(st, turno, opciones, plantilla)
+            raise AssertionError(f"no avisó: {opciones} {plantilla}")
+        except ValueError as e:
+            assert aviso in str(e) and "tubo" in str(e) and "colchoneta" in str(e), str(e)
+    # Insiste en el mismo turno: pasa.
+    fin = agent.preguntar(st, turno, ['1/2"', '1"'], "medida")
+    assert fin["messages"] == ['Lo tenemos en 1/2" y 1". ¿Qué medida necesitas?']
+
+    # Ya hubo pregunta de tipo en la conversación: la medida pasa sin aviso.
+    historial = [{"role": "assistant", "content": [_uso("q1", "preguntar", opciones=["placa", "tubo"], plantilla="tipo")]},
+                 {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "q1", "content": "{}", "is_error": False}]}]
+    turno = agent.nuevo_turno(historial)
+    assert turno["ya_tipo"]
+    agent.tool_funcs(st, turno=turno)["search_catalog"](["placa aislante", "unicel"])
+    assert agent.preguntar(st, turno, ['1/2"', '1"'], "medida")["messages"]
+    # Una pregunta de tipo que fue RECHAZADA no cuenta.
+    historial[1]["content"][0]["is_error"] = True
+    assert not agent.nuevo_turno(historial)["ya_tipo"]
+
+    # Sin otros tipos (solo tubos, que difieren en medida): la medida va directo.
+    solo_tubos = _fake_store([r for r in st.catalog if r["sku"] in ("T1", "T2")])
+    turno = agent.nuevo_turno()
+    agent.tool_funcs(solo_tubos, turno=turno)["search_catalog"](["aislante tubo", "armaflex"])
+    assert agent.preguntar(solo_tubos, turno, ['1/2"', '1"'], "medida")["messages"]
+
+
+def test_preguntar_cierra_el_turno():
+    """responder_stream: `preguntar` válido cierra el turno sin otra llamada; las cards de esa
+    misma respuesta no se muestran (si pregunta, no hay cards). El historial queda válido para
+    el siguiente turno: cada tool_use con su tool_result, alternado, y lo que vio el cliente
+    como texto del asistente. Una opción inventada es error y el modelo corrige."""
+    st = _store_aislantes()
+    busca = ("tool_use", [_uso("b1", "search_catalog", queries=["placa aislante", "unicel"])])
+    inventada = ("tool_use", [_uso("q1", "preguntar", opciones=["placa de poliestireno", "tubo"], plantilla="tipo")])
+    buena = ("tool_use", [_uso("q2", "preguntar", opciones=["placa aislante", "colchoneta aislante", "tubo aislante"],
+                               plantilla="tipo"),
+                          _uso("c1", "show_product_card", sku="P1", texto="x")])
+
+    final, llamadas = _correr_turno(st, "placa aislante", [busca, inventada, buena])
+    assert llamadas == [1, 3, 5]
+    assert final["messages"] == ["Tenemos placa aislante, colchoneta aislante y tubo aislante. ¿Cuál quieres?"]
+    assert final["cards"] == [] and final["suggestions"][-2:] == ["Otro", "No estoy seguro"]
+    historial = final["historial"]
+    assert _alternan(historial) and historial[-1]["content"][0]["text"] == final["messages"][0]
+    usos = {b["id"] for m in historial if m["role"] == "assistant" for b in m["content"] if b.get("type") == "tool_use"}
+    resultados = {b["tool_use_id"] for m in historial if isinstance(m["content"], list) for b in m["content"]
+                  if b.get("type") == "tool_result"}
+    assert usos == resultados, "un tool_use sin su tool_result es un 400 de la API"
+
+    # Siguiente turno: el cliente toca un chip; ya hubo pregunta de tipo -> la medida pasa. Como
+    # contesta nuestra pregunta, su primera búsqueda no necesita otro nombre (antes costaba una
+    # llamada extra en cada 2o turno).
+    final2, _ = _correr_turno(st, "Tubo aislante", [
+        ("tool_use", [_uso("b2", "search_catalog", queries=["tubo aislante"])]),
+        ("tool_use", [_uso("q3", "preguntar", opciones=['1/2"', '1"'], plantilla="medida")]),
+    ], historial=historial)
+    assert final2["messages"] == ['Lo tenemos en 1/2" y 1". ¿Qué medida necesitas?'], final2["messages"]
+    assert _alternan(final2["historial"])
+    errores = [b for m in final2["historial"][len(historial):] if isinstance(m["content"], list)
+               for b in m["content"] if b.get("type") == "tool_result" and b.get("is_error")]
+    assert errores == [], errores
+    # En un turno que NO contesta una pregunta, el candado sí aplica.
+    assert not agent._contesta_pregunta(final["historial"][:2] + [{"role": "user", "content": "otra cosa"}])
+
+    # Tres opciones inventadas en el turno: en vez de reintentar hasta MAX_TURNS, la pregunta
+    # abierta de su plantilla -- sin nombrar ningún producto.
+    otra = ("tool_use", [_uso("q9", "preguntar", opciones=["placa rigida", "rollo"], plantilla="tipo")])
+    otra2 = ("tool_use", [_uso("q8", "preguntar", opciones=["placa de unicel", "rollo"], plantilla="tipo")])
+    final, llamadas = _correr_turno(st, "placa aislante", [busca, inventada, otra, otra2])
+    assert llamadas == [1, 3, 5, 7] and not final["cards"]
+    assert final["messages"] == ["Tenemos varios tipos. ¿Cuál buscas?"] and final["suggestions"] == ["No estoy seguro"]
+
+
+def test_responder_orden():
+    """`responder(orden)`: el número y el total salen de la orden real de la sesión (callback
+    de server.py), nunca del modelo. Sin orden, o sin callback (notebook), lo dice."""
+    st = _fake_store()
+
+    async def con_orden():
+        return {"number": 12, "total": 1105.5}
+
+    async def sin_orden():
+        return None
+
+    fin = asyncio.run(agent.responder(st, "orden", con_orden))
+    assert fin["messages"] == ["Tu orden #12 ($1,105.50) está lista. Pasa al mostrador con tu número."]
+    assert asyncio.run(agent.responder(st, "orden", sin_orden))["messages"][0].startswith("Todavía no tienes")
+    assert asyncio.run(agent.responder(st, "orden"))["messages"][0].startswith("Todavía no tienes")
+    assert NB["responder"]("orden")["messages"][0].startswith("Todavía no tienes")
+
+    final, _ = _correr_turno(st, "¿ya quedó mi orden?", [("tool_use", [_uso("r1", "responder", motivo="orden")])],
+                             buscar_orden=con_orden)
+    assert final["messages"][0].startswith("Tu orden #12")
+
+
+def test_recortar_historial():
+    """El recorte por MAX_HISTORY empieza siempre en un mensaje del cliente: si dejara un
+    tool_result sin su tool_use, la API regresaría 400 en cada turno de esa sesión."""
+    turno = [{"role": "user", "content": "hola"},
+             {"role": "assistant", "content": [_uso("t", "responder", motivo="saludo")]},
+             {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "{}"}]},
+             {"role": "assistant", "content": [{"type": "text", "text": "¡Hola!"}]}]
+    historial = turno * 20  # 80 mensajes
+    for corte in range(len(historial)):
+        recortado = agent._recortar(historial[corte:])
+        assert len(recortado) <= agent.MAX_HISTORY
+        assert not recortado or recortado[0] == {"role": "user", "content": "hola"}, recortado[0]
 
 
 def test_quoting_no_toca_al_asistente():
@@ -1273,11 +1292,13 @@ if __name__ == "__main__":
     test_search_product_image_sin_key()
     test_store_description()
     test_special_request()
-    test_split_reply()
-    test_texto_de_todas_las_vueltas()
-    test_chips_fijos_con_cards()
-    test_candados_de_preguntas()
-    test_candado_de_preguntas_reintenta()
+    test_cards_cierran_el_turno()
+    test_diferencias_con_medidas()
+    test_preguntar_valida_contra_el_catalogo()
+    test_tipo_antes_que_medida()
+    test_preguntar_cierra_el_turno()
+    test_responder_orden()
+    test_recortar_historial()
     test_quoting_no_toca_al_asistente()
     test_quoting_line_toma_precio_del_catalogo()
     test_quoting_totales()
