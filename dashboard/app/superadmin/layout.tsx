@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { Building2, QrCode } from "lucide-react";
+import { Building2, FileText, QrCode } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { DashboardShell } from "@/components/dashboard-shell";
 
@@ -14,6 +14,7 @@ const ICON = "h-[17px] w-[17px] shrink-0";
 const NAV = [
   { href: "/superadmin", label: "Tenants", icon: <Building2 className={ICON} /> },
   { href: "/superadmin/qr", label: "QRs", icon: <QrCode className={ICON} /> },
+  { href: "/superadmin/documentos", label: "Fichas técnicas", icon: <FileText className={ICON} /> },
 ];
 
 export default async function SuperadminLayout({ children }: { children: React.ReactNode }) {

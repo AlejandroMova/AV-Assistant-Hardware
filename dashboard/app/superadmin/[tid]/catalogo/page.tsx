@@ -4,6 +4,8 @@ import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { CatalogoView, type CatalogStore } from "@/app/admin/catalogo/view";
 import { FichasView } from "./fichas-view";
+import { DocumentosTiendaView } from "./documentos-view";
+import { listarDocumentos, type Documento } from "@/app/superadmin/documentos/actions";
 
 export const dynamic = "force-dynamic";
 
@@ -27,11 +29,13 @@ export default async function TenantCatalogo({ params }: { params: { tid: string
   const { tid } = params;
   let tenant: Tenant | null = null;
   let stores: Store[] = [];
+  let documentos: Documento[] = [];
   let error = "";
   try {
-    [tenant, stores] = await Promise.all([
+    [tenant, stores, documentos] = await Promise.all([
       apiGet<Tenant>(`/api/admin/tenants/${tid}`),
       apiGet<Store[]>(`/api/admin/tenants/${tid}/stores`),
+      listarDocumentos(),
     ]);
   } catch (e) {
     error = String(e);
@@ -58,6 +62,7 @@ export default async function TenantCatalogo({ params }: { params: { tid: string
       {!error && (
         <>
           <CatalogoView stores={stores.map((s) => ({ ...s, tenant: tenant?.name ?? "" }))} />
+          <DocumentosTiendaView stores={stores} documentos={documentos} />
           <FichasView stores={stores} />
         </>
       )}

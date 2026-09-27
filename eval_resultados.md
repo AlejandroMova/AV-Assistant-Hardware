@@ -171,3 +171,52 @@ _(4.1 s)_
 - chips: Quiero ver otras opciones · Tengo otra duda · Necesito algo más
 
 **Falló:** nada
+
+
+
+## Eval de fichas — acierto en top 3 (30 preguntas)
+
+- Frase del cliente tal cual: 29/30 (97%)
+- Query escrita por Haiku: 29/30 (97%)
+
+| ok | pregunta | query de Haiku | top 3 |
+|---|---|---|---|
+| ✓ | se me filtra agua de la cisterna por las juntas | cisterna fugas juntas filtraciones | Cisternas p2, Cisternas p3, Cisternas p1 |
+| ✓ | cómo impermeabilizo mi cisterna de concreto | impermeabilizar cisterna concreto | Cisternas p2, Cisternas p3, Humedades p2 |
+| ✓ | estoy construyendo un aljibe, qué pongo entre los colados para que no se filtre | impermeabilización aljibe cisterna filtraciones | Cisternas p2, Cisternas p3, Cisternas p1 |
+| ✓ | qué sellador uso en las juntas de mi tanque de concreto | tanque concreto juntas sellador | Cisternas p2, Cisternas p3, Cisternas p1 |
+| ✓ | cuánto rinde el SELLORETEX | selloretex rendimiento | Cisternas p2, Cisternas p3, Cisternas p6 |
+| ✓ | cuánto tarda en secar el sellador de poliuretano | sellador poliuretano tiempo secado | Cisternas p2, Cisternas p3, Humedades p3 |
+| ✓ | tiene una grieta mi cisterna y sale agua con presión | grieta cisterna fuga agua | Cisternas p3, Humedades p2, Cisternas p2 |
+| ✓ | la esquina entre el piso y la pared de la cisterna está agrietada | grieta cisterna piso pared | Cisternas p3, Cisternas p2, Humedades p2 |
+| ✓ | cuánto sellotex gris necesito por metro para la cisterna | sellotex gris cisterna | Cisternas p4, Cisternas p3, Cisternas p2 |
+| ✓ | cuánta agua le echo a un saco de sellotex | sellotex agua proporción | Humedades p2, Cisternas p3, Humedades p3 |
+| ✓ | cuándo puedo volver a llenar la cisterna después de impermeabilizarla | cisterna impermeabilizar llenar tiempo secado | Cisternas p2, Cisternas p3, Cisternas p4 |
+| ✗ | cuánto tiempo espero entre la primera y la segunda mano en el tanque | tanque manos tiempo secado | Cisternas p2, Cisternas p3, Cisternas p1 |
+| ✓ | cuánto rinde el sellotex uh del acabado | Sellotex UH rendimiento | Cisternas p6, Cisternas p4, Humedades p2 |
+| ✓ | es seguro el impermeabilizante para el agua que tomamos | impermeabilizante agua potable tanque cisternas | Cisternas p2, Cisternas p3, Humedades p2 |
+| ✓ | cómo limpio la cisterna antes de impermeabilizar | cisternas limpieza impermeabilización | Cisternas p2, Cisternas p3, Cisternas p1 |
+| ✓ | tengo una fisura chiquita en el aplanado del tanque | fisura aplanado tanque | Cisternas p3, Humedades p2, Cisternas p2 |
+| ✓ | qué garantía tiene retex | garantía Retex | Humedades p5, Cisternas p6, Humedades p2 |
+| ✓ | tengo manchas blancas en la pared | manchas blancas pared salitre humedad | Humedades p3, Humedades p2, Cisternas p4 |
+| ✓ | se me está cayendo la pintura por la humedad en la parte de abajo del muro | humedad salitre muro pintura | Humedades p3, Humedades p2, Cisternas p3 |
+| ✓ | la pared suda, como que llora agua | humedades pared agua sudor | Humedades p2, Humedades p3, Cisternas p3 |
+| ✓ | cómo tapo una grieta por donde entra agua en el muro | grieta agua muro impermeabilizar | Cisternas p3, Humedades p2, Humedades p3 |
+| ✓ | en cuánto tiempo endurece el aquaplug | aquaplug endurece tiempo secado | Cisternas p3, Cisternas p2, Humedades p2 |
+| ✓ | cuándo puedo pintar la pared después de quitarle la humedad | humedad secado pintura | Cisternas p2, Humedades p2, Humedades p3 |
+| ✓ | cómo sé si la pared ya está seca para pintarla | pared seca pintar humedad | Cisternas p2, Humedades p3, Humedades p2 |
+| ✓ | mi muro tiene muchísima filtración, le sale agua | filtración agua muro | Cisternas p3, Humedades p2, Humedades p3 |
+| ✓ | tengo salitre en la barda del patio | salitre barda humedad | Humedades p2, Humedades p3, Cisternas p2 |
+| ✓ | cómo quito el salitre | salitre quitar eliminar humedad | Humedades p2, Cisternas p2, Humedades p3 |
+| ✓ | cuánto sellotex blanco va en la segunda capa para la humedad de mi pared | humedad salitre sellotex blanco segunda capa | Humedades p3, Cisternas p4, Humedades p2 |
+| ✓ | la humedad sube del piso por la pared de mi recámara | humedad sube piso pared | Cisternas p2, Cisternas p3, Humedades p2 |
+| ✓ | con qué tapo un hoyo del que sale agua | hoyo agua goteo filtración | Humedades p2, Cisternas p3, Humedades p3 |
+
+Fecha: 2026-09-27. Tienda local "Sucursal Centro" con las 2 fichas de Retex (Cisternas y Tanques, Humedades y Salitre).
+
+Historia de esta tabla:
+- Con filtro por documento (`documento_id` en `consultar_fichas`): 97%. El único fallo fue que Haiku escogió la ficha equivocada 3 de 3 veces ("llenar la cisterna" → Humedades); sin el filtro, la misma búsqueda sí encontraba la página. El filtro se usó en 10 de 30 preguntas y nunca ayudó → se quitó.
+- Sin filtro, con el ejemplo "manchas blancas → salitre eflorescencia humedad muro" en el schema: 97% y 90% en dos corridas. Haiku copiaba el ejemplo (metía "salitre" en preguntas de cisterna) y a veces soltaba el nombre del producto → se cambió por una regla sin ejemplo concreto.
+- Con la regla nueva: 97% en 3 corridas seguidas (la de arriba es una). Queda "mano" vs "capa" (la ficha dice "capa").
+
+Decisión: ≥90% → búsqueda de texto de Postgres, sin embeddings. Volver a correr con más fichas reales (Retex trae ~20) antes de concluir para todas las marcas: `../venv/bin/python eval_fichas.py "<tienda>"`.

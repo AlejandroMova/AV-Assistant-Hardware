@@ -17,7 +17,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 import plans
-from agent import CANONICAL_FIELDS, Store
+from agent import CANONICAL_FIELDS, Store, _fold
 
 log = logging.getLogger("altavision.db")
 
@@ -153,6 +153,15 @@ async def _build_store(row) -> Store:
     for it in catalog:
         it["ficha"] = por_sku.get(it["sku"], {})
 
+    # Fichas técnicas en PDF (M13): solo los títulos -- van al prompt de la tienda para
+    # que el modelo sepa qué hay; las páginas se leen bajo demanda (buscar_fichas).
+    documentos = await query(
+        "SELECT d.id::text AS id, d.marca, d.titulo FROM store_documentos sd"
+        " JOIN documentos d ON d.id = sd.documento_id WHERE sd.store_id = %s"
+        " ORDER BY d.marca, d.titulo",
+        (row["id"],),
+    )
+
     return Store(
         id=str(row["id"]),
         name=row["name"],
@@ -171,6 +180,7 @@ async def _build_store(row) -> Store:
         photos=plans.has(row["plan"], "chat_photos"),
         special_request=row["special_request"] or "",
         welcome_subtitle=row["welcome_subtitle"] or "",
+        documentos=documentos,
     )
 
 
@@ -296,6 +306,96 @@ async def delete_product_fact(store_id, sku, clave) -> int:
         "DELETE FROM product_facts WHERE store_id = %s AND sku = %s AND clave = %s",
         (store_id, sku, clave),
     )
+
+
+# --- Fichas técnicas en PDF (M13) ---
+
+def _pdf_url(documento_id):
+    # Relativa al backend: chat.html la resuelve contra su API_URL.
+    return f"/public/documentos/{documento_id}.pdf"
+
+
+async def guardar_documento(marca, titulo, pdf, paginas) -> dict:
+    """Documento + sus páginas ya verificadas por el superadmin, en una transacción.
+    `paginas[i]` es la página i+1 del PDF; una vacía (portada, página de puras imágenes) no se
+    guarda, pero las demás conservan su número -- el link abre el PDF en esa página.
+    `busqueda` pesa más el título (A) que el texto (B), y va sin acentos (_fold) de los
+    dos lados: aquí y en buscar_fichas."""
+    async with pool.connection() as conn:
+        async with conn.transaction():
+            cur = await conn.execute(
+                "INSERT INTO documentos (marca, titulo, pdf) VALUES (%s, %s, %s)"
+                " RETURNING id::text AS id, marca, titulo, created_at",
+                (marca, titulo, pdf),
+            )
+            doc = await cur.fetchone()
+            async with conn.cursor() as c:
+                await c.executemany(
+                    "INSERT INTO documento_paginas (documento_id, pagina, texto, busqueda) VALUES"
+                    " (%s, %s, %s, setweight(to_tsvector('spanish', %s), 'A')"
+                    " || setweight(to_tsvector('spanish', %s), 'B'))",
+                    [(doc["id"], n, texto.strip(), _fold(titulo), _fold(texto))
+                     for n, texto in enumerate(paginas, start=1) if texto.strip()],
+                )
+    return {**doc, "pdf_url": _pdf_url(doc["id"]), "paginas": sum(1 for t in paginas if t.strip())}
+
+
+async def listar_documentos() -> list[dict]:
+    return await query(
+        "SELECT d.id::text AS id, d.marca, d.titulo, d.created_at,"
+        " (SELECT count(*) FROM documento_paginas p WHERE p.documento_id = d.id) AS paginas,"
+        " (SELECT count(*) FROM store_documentos sd WHERE sd.documento_id = d.id) AS tiendas"
+        " FROM documentos d ORDER BY d.marca, d.titulo"
+    )
+
+
+async def pdf_de_documento(documento_id) -> bytes | None:
+    row = await query_one("SELECT pdf FROM documentos WHERE id = %s", (documento_id,))
+    return bytes(row["pdf"]) if row else None
+
+
+async def borrar_documento(documento_id) -> int:
+    # Las páginas y las asignaciones se van por el ON DELETE CASCADE.
+    return await execute("DELETE FROM documentos WHERE id = %s", (documento_id,))
+
+
+async def documentos_de_tienda(store_id) -> list[str]:
+    rows = await query("SELECT documento_id::text AS id FROM store_documentos WHERE store_id = %s", (store_id,))
+    return [r["id"] for r in rows]
+
+
+async def asignar_documentos(store_id, documento_ids) -> list[str]:
+    """Reemplaza qué fichas aplican a una tienda (DELETE + INSERT, como set_user_stores).
+    Un id que no existe se ignora en vez de tronar. Regresa los que quedaron."""
+    async with pool.connection() as conn:
+        async with conn.transaction():
+            await conn.execute("DELETE FROM store_documentos WHERE store_id = %s", (store_id,))
+            cur = await conn.execute(
+                "INSERT INTO store_documentos (store_id, documento_id)"
+                " SELECT %s, d.id FROM documentos d WHERE d.id = ANY(%s::uuid[])"
+                " RETURNING documento_id::text AS id",
+                (store_id, documento_ids),
+            )
+            return [r["id"] for r in await cur.fetchall()]
+
+
+async def buscar_fichas(store_id, texto, limite=3) -> list[dict]:
+    """Las páginas de las fichas de ESTA tienda que mejor le pegan a `texto`. Full-text de
+    Postgres en español (stemming: "humedades" encuentra "humedad"), términos en OR y
+    ordenado por ts_rank_cd -- con AND, una búsqueda de 4 palabras casi nunca pegaba.
+    ponytail: sin embeddings. Si eval_fichas.py da <90% de acierto en top-3, agregar
+    pgvector en documento_paginas y mezclar los dos rankings (confirmar pgvector en Railway)."""
+    consulta = "replace(plainto_tsquery('spanish', %(q)s)::text, '&', '|')::tsquery"
+    rows = await query(
+        "SELECT d.id::text AS documento_id, d.marca, d.titulo, p.pagina, p.texto"
+        " FROM documento_paginas p"
+        " JOIN documentos d ON d.id = p.documento_id"
+        " JOIN store_documentos sd ON sd.documento_id = d.id AND sd.store_id = %(store)s"
+        f" WHERE p.busqueda @@ {consulta}"
+        f" ORDER BY ts_rank_cd(p.busqueda, {consulta}) DESC LIMIT %(limite)s",
+        {"q": _fold(texto), "store": store_id, "limite": limite},
+    )
+    return [{**r, "pdf_url": _pdf_url(r["documento_id"])} for r in rows]
 
 
 def _clean_item(it):

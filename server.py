@@ -26,6 +26,7 @@ import auth  # noqa: E402 — leen env a nivel módulo; van después de load_dot
 import branding_routes  # noqa: E402
 import catalog_routes  # noqa: E402
 import db  # noqa: E402
+import documentos_routes  # noqa: E402
 import orders_routes  # noqa: E402
 import plans  # noqa: E402
 import quoting_routes  # noqa: E402
@@ -72,6 +73,8 @@ app.include_router(quoting_routes.router)  # Q1: cotizaciones bajo /api/quotes
 app.include_router(orders_routes.router)        # órdenes (admin/user) bajo /api/orders
 app.include_router(orders_routes.public_router) # POST /public/orders — lo llama el cliente desde chat.html
 app.include_router(team_routes.router)          # alta/baja de empleados bajo /api/team
+app.include_router(documentos_routes.router)        # M13: fichas técnicas en PDF bajo /api/admin
+app.include_router(documentos_routes.public_router) # GET /public/documentos/{id}.pdf — el link del chat
 
 
 @app.get("/api/me")
@@ -211,6 +214,16 @@ def _order_finder(store_id, session_id):
     return buscar_orden
 
 
+def _fichas_finder(store_id):
+    """Callback async que agent.consultar_fichas usa para leer las páginas de las fichas en
+    PDF de la tienda. A diferencia de buscar_orden, un fallo de la DB sí llega al modelo como
+    error del tool: así manda al vendedor sin ficha en vez de creer que no hay nada."""
+    async def buscar_fichas(texto):
+        return await db.buscar_fichas(store_id, texto)
+
+    return buscar_fichas
+
+
 def _fact_persister(store_id):
     """Callback async que agent.guardar_ficha usa (vía tool_funcs) para guardar
     en la DB un dato recién investigado en internet. Mismo patrón que
@@ -226,7 +239,7 @@ def _fact_persister(store_id):
 
 
 async def procesar_turno(session_id, mensaje, store, log_event=None, persist_image=None, image=None,
-                         persist_fact=None, buscar_orden=None):
+                         persist_fact=None, buscar_orden=None, buscar_fichas=None):
     """Serializa el turno contra su sesión y persiste el historial. Async
     generator de dicts listos para SSE: {"status": ...} en vivo, y
     {"messages", "cards", "suggestions"} al cerrar — "messages" es una lista de
@@ -245,7 +258,7 @@ async def procesar_turno(session_id, mensaje, store, log_event=None, persist_ima
             async with asyncio.timeout(TURN_DEADLINE):
                 async for paso in agent.responder_stream(
                     sess.historial, mensaje, store, log_event, persist_image, image,
-                    persist_fact=persist_fact, buscar_orden=buscar_orden,
+                    persist_fact=persist_fact, buscar_orden=buscar_orden, buscar_fichas=buscar_fichas,
                 ):
                     if isinstance(paso, str):
                         yield {"status": paso}
@@ -253,7 +266,7 @@ async def procesar_turno(session_id, mensaje, store, log_event=None, persist_ima
                     sess.historial = _historial_inicial(store) if paso.get("reset") else paso["historial"]
                     sess.last_seen = time.monotonic()
                     yield {"messages": paso["messages"], "cards": paso["cards"],
-                           "suggestions": paso.get("suggestions", [])}
+                           "suggestions": paso.get("suggestions", []), "enlace": paso.get("enlace")}
         except TimeoutError:
             # Venció el deadline: no se toca sess.historial (invariante de MC.3).
             log.warning("turno excedió %ss (sesión %s)", TURN_DEADLINE, session_id)
@@ -301,10 +314,11 @@ async def chat_endpoint(req: ChatRequest):
     persist_image = _image_persister(store.id)
     persist_fact = _fact_persister(store.id)
     buscar_orden = _order_finder(store.id, req.session_id)
+    buscar_fichas = _fichas_finder(store.id)
 
     async def eventos():
         async for paso in procesar_turno(req.session_id, req.message, store, log_event, persist_image, image,
-                                         persist_fact, buscar_orden):
+                                         persist_fact, buscar_orden, buscar_fichas):
             yield f"data: {json.dumps(paso, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(eventos(), media_type="text/event-stream")

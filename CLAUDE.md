@@ -134,6 +134,49 @@ Igual que con la imagen, el guardado es un callback (`persist_fact`, cableado po
 
 Pendiente, fuera de esta entrega: un script de superadmin que investigue por adelantado los productos de más demanda (top skus por `search`/`card_shown` en `events`) o las categorías donde equivocarse sale caro (pintura, impermeabilizantes, adhesivos, selladores), para no depender solo de que un cliente real dispare la búsqueda perezosa.
 
+### Fichas técnicas en PDF (`consultar_fichas`, `mandar_a_vendedor_con_ficha`) — M13
+
+Distinto de las "Fichas de producto" de arriba (datos sueltos que el modelo investigaba en internet):
+aquí son los PDFs del fabricante, que sube el superadmin en `/superadmin/documentos` y asigna **por
+tienda** en `/superadmin/[tid]/catalogo`. Todos los planes. Nunca deciden qué productos hay: un
+producto que sale en una ficha solo existe en la tienda si `search_catalog` lo encuentra.
+
+- **Chunk = una página.** `documentos_routes.extraer_paginas` (pypdf) + `limpiar_paginas` (quita
+  las líneas repetidas en ≥50% de las páginas, contando los números como iguales: "Pág. 3 / 5").
+  El superadmin revisa y corrige el texto de cada página antes de guardar: ese texto es lo que lee
+  el modelo y contra lo que se verifican las citas. Página vacía = no se guarda, pero las demás
+  conservan su número (el link abre el PDF en esa página). Sin OCR.
+- **Búsqueda: full-text de Postgres en español, sin embeddings.** `db.buscar_fichas`:
+  `tsvector` con el título pesando más que el texto, términos en OR, `ts_rank_cd`, top 3, solo las
+  fichas de la tienda. Acentos fuera con `agent._fold` al guardar y al buscar (sin `unaccent`).
+  `eval_fichas.py` lo mide: 97% de acierto en top 3 (ver `eval_resultados.md`). Si con más fichas
+  baja de 90%, el upgrade es `pgvector` en `documento_paginas` + mezclar los dos rankings —
+  confirmar antes que el Postgres de Railway tenga la extensión.
+- **Sin filtro por documento**, a propósito: con `documento_id` opcional, en el eval Haiku escogió
+  la ficha equivocada 3 de 3 veces ("llenar la cisterna" → Humedades) y el filtro nunca ayudó.
+  `<fichas_disponibles>` en `<store_profile>` lista solo "marca — título" (sin ids que copiar) para
+  que el modelo sepa qué marcas tienen guía. Sin fichas asignadas, el bloque no existe y el prompt
+  de la tienda queda byte por byte igual (su caché no se rompe).
+- **El schema de `consultar_fichas` no trae un ejemplo concreto de búsqueda.** Traía "manchas
+  blancas → salitre eflorescencia humedad muro" y Haiku lo copiaba (metía "salitre" en preguntas de
+  cisterna): el acierto bajó a 90% en una corrida. Misma lección que "Ejemplos en el system prompt".
+- **`mandar_a_vendedor_con_ficha`** (tool final, sin `strict` por los acentos): para síntomas y
+  trabajos que cubre una ficha. Lo que ve el cliente lo escribe el código: las 2 primeras líneas de
+  `VENDEDOR["diagnostico"]`, "Mientras, esto dice la guía de …", 1–2 citas y un botón al PDF
+  (`enlace` en el payload SSE, `renderEnlace` en `chat.html`). **Citas y no resumen**: una cita se
+  verifica en código (`_cita_en_pagina`: substring sin acentos, mayúsculas ni saltos de línea, de
+  20–250 caracteres) y se muestra con el texto del PDF, no con el del modelo; un resumen solo se
+  podría revisar con otra llamada al LLM. La página tiene que venir de `consultar_fichas` en el mismo
+  turno (`turno["fichas"]`). Rechazo = error y el modelo corrige; al `RECHAZOS_ANTES_DEL_RESPALDO`
+  intento se manda sin citas, o como `mandar_a_vendedor` si ni la página es válida — ir al vendedor
+  nunca se bloquea por una cita. Mismo evento `handoff`.
+- **El PDF vive en Postgres** (`documentos.pdf`, `bytea`) y lo sirve `GET /public/documentos/{id}.pdf`
+  (público: son fichas que el fabricante ya publica). No en Vercel Blob: son ~200 KB y así se prueba
+  igual en local, donde no hay `BLOB_READ_WRITE_TOKEN`.
+- `buscar_fichas` es un callback más de `server.py` (`_fichas_finder`), como `buscar_orden`: el
+  notebook no tiene DB, su `consultar_fichas` regresa `[]` (con `store_documentos = []`), pero valida
+  igual en `mandar_a_vendedor_con_ficha`.
+
 ## `web_search` — server tool
 
 La otra mitad de esa división, ahora explícita. Es un **server tool** de Anthropic: se declara y ya. Lo ejecuta el servidor, no hay función local que escribir ni bloque `tool_use` que despachar — sus bloques son `server_tool_use` y `web_search_tool_result`, y llegan ya resueltos dentro de la misma respuesta.
@@ -509,6 +552,7 @@ docker compose up -d db                  # Postgres 16 en localhost:5433
 ../venv/bin/python db.py                  # aplica schema/*.sql + siembra el superadmin (idempotente)
 ../venv/bin/python seed_store.py          # tienda de prueba "Ferretería Chiconcuac" desde catalog.csv
 ../venv/bin/python tests.py               # checks del cerebro + MC + M2 — sin DB, sin llave, sin internet
+../venv/bin/python eval_fichas.py "<tienda>"  # M13: acierto de búsqueda en fichas (DB local + llave, ~30 llamadas a Haiku)
 ../venv/bin/python auth.py                # self-check offline de la verificación RS256
 ../venv/bin/python admin_routes.py        # self-check offline de validators y qr_token
 ../venv/bin/python catalog_routes.py      # self-check offline del parseo/normalización de CSV (M3)

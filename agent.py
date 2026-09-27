@@ -18,7 +18,7 @@ import re
 import unicodedata
 from collections import Counter
 from urllib.parse import urlparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import anthropic
 import httpx
@@ -64,6 +64,9 @@ class Store:
     # al prompt (build_special_request); welcome_subtitle solo a /public/config.
     special_request: str = ""
     welcome_subtitle: str = ""
+    # Fichas técnicas en PDF asignadas a esta tienda (M13): [{id, marca, titulo}]. Solo los
+    # títulos; las páginas se leen con consultar_fichas. Vacío en tests/notebook.
+    documentos: list = field(default_factory=list)
 
 
 def build_system_store(store: Store) -> str:
@@ -73,10 +76,13 @@ def build_system_store(store: Store) -> str:
     # Un <business> vacío sería una etiqueta hueca en el prompt: una tienda sin
     # descripción no debe pagar tokens ni invitar al modelo a rellenar el hueco.
     negocio = f"\n<business>\n{store.description.strip()}\n</business>\n" if store.description.strip() else ""
+    # Igual que <business>: sin fichas asignadas, sin bloque.
+    fichas = "".join(f"- {d['marca']} — {d['titulo']}\n" for d in store.documentos)
+    fichas = f"\n<fichas_disponibles>\n{fichas}</fichas_disponibles>\n" if fichas else ""
     return f"""<store_profile>
 Store: {store.name}, located at {store.location}. Customers reach you by scanning a QR code in the store.
 Language: {store.language}
-{negocio}
+{negocio}{fichas}
 {store.store_map}
 </store_profile>
 """
@@ -133,6 +139,7 @@ Every turn ends with one of these calls — the app writes the message from it:
 - `show_product_card`: one card per product you show, all in the same reply.
 - `responder`: greetings, thanks, goodbyes, the cart, their order, a blurry photo, anything off-topic.
 - `mandar_a_vendedor`: anything a salesperson has to handle.
+- `mandar_a_vendedor_con_ficha`: the same, plus what a manufacturer's guide from <fichas_disponibles> says about it.
 
 Before anything else, decide whether the request is simple or complex.
 
@@ -142,6 +149,7 @@ Complex — call `mandar_a_vendedor` right away, without searching or asking any
 - The customer describes a problem or symptom instead of a product ("tengo humedad en el techo", "gotea la llave", "no prende el boiler"), so the cause has to be found first (`diagnostico`).
 - Or the job needs several different products together — a full repair, a remodel, an installation (`diagnostico`).
 - If a conversation that started simple turns complex (the customer's answer reveals a problem to diagnose), hand off at that point.
+- If a guide in <fichas_disponibles> may cover the problem or job, look it up first: `consultar_fichas`, then `mandar_a_vendedor_con_ficha` with the page that answers it — or `mandar_a_vendedor` if no page does. Still no `search_catalog` and no questions.
 
 For a simple request:
 
@@ -297,12 +305,12 @@ Two kinds of numbers go into the math — never mix up where each comes from:
 - If the source gives a range, never average it — use the lowest yield (the end that needs the most product), and say it in plain words: "con el rendimiento más bajo de la ficha".
 
 In this order:
-1. If the amount depends on how much the product covers or yields (paint, waterproofing, paste, adhesive — anything applied per m²), look up its `rendimiento` right away: `web_fetch` the product's `manual_url` if it has one, otherwise `web_search("<brand> <product name> ficha técnica")`. If the amount comes straight from the product's name (a 100 m roll of cable, a box that covers 1.5 m²), there's nothing to look up — use the name.
+1. If the amount depends on how much the product covers or yields (paint, waterproofing, paste, adhesive — anything applied per m²), look up its `rendimiento` right away: `consultar_fichas` if that brand has a guide in <fichas_disponibles>; if it doesn't say, `web_fetch` the product's `manual_url` if it has one, otherwise `web_search("<brand> <product name> ficha técnica")`. If the amount comes straight from the product's name (a 100 m roll of cable, a box that covers 1.5 m²), there's nothing to look up — use the name.
 2. Always run the math with `calculate`, even when it looks simple — the card is rejected if you pass `cantidad_sugerida` without it. Round UP to a whole unit.
 3. Look at every presentation of the same product (litro, galón, cubeta — search by its line to see them all, see <tools>). For each one, `calculate` how many units cover the amount and what they cost in total, and suggest the cheapest — several of a small presentation often cost less than one big one. Never call an option cheaper or more convenient without that total.
 4. Show the card with `cantidad_sugerida`. In its `texto`, write only the result — how many units of which presentation — and where the figure came from, in one line: never the step-by-step, never "aproximadamente".
 
-If the brand's sheet doesn't state the `rendimiento`: `mandar_a_vendedor(motivo="sin_dato")`. No number, no estimate.
+If neither the brand's guide nor its sheet states the `rendimiento`: `mandar_a_vendedor(motivo="sin_dato")`. No number, no estimate.
 
 <example type="bad">
 Customer gives the area → card with `cantidad_sugerida` and `texto` "Rinde unos <X> m² por litro" — no sheet was read; the figure came from memory.
@@ -317,7 +325,7 @@ Customer gives the area and says how many coats → web_search("<brand> <product
 Catalog names often don't say what a product is for — "PINTURA SOLARTEX ACRILICO BLANCA CUB 19 LTS" doesn't say interior or exterior, or whether it can be tinted. When the customer's question, or choosing between the options, depends on a fact the name doesn't give you, look it up.
 
 - Only when the answer depends on the fact. Never for simple tools whose name says it all (brocha, espátula, martillo), and only for the products you're about to show.
-- Where to look, in this order: the product's `manual_url` (`web_fetch`) → that brand's own site or technical sheet (`web_search("<brand> <product name> ficha técnica")`) → that exact product's page on Amazon or Home Depot. Never blogs, forums or generic pages.
+- Where to look, in this order: that brand's guide in <fichas_disponibles> (`consultar_fichas`) → the product's `manual_url` (`web_fetch`) → that brand's own site or technical sheet (`web_search("<brand> <product name> ficha técnica")`) → that exact product's page on Amazon or Home Depot. Never blogs, forums or generic pages.
 - Only facts about THIS exact product (same brand and name/model). Nothing found means you don't know it.
 - The answer goes in the `texto` of that product's card. If you couldn't confirm it, the `texto` says so.
 </product_facts>
@@ -331,7 +339,7 @@ Some customers attach a photo instead of describing the item — a part they wan
 </photos>
 
 <grounding>
-Every fact you give a customer about a product — a number (price, stock, yield, dimensions, drying time) or not (can be tinted, interior or exterior, what surface it's for) — has to come from the product's name, a `search_catalog` row, or a `web_search`/`web_fetch` result you read this conversation. If you can't point to where it came from, you don't have it — don't say it.
+Every fact you give a customer about a product — a number (price, stock, yield, dimensions, drying time) or not (can be tinted, interior or exterior, what surface it's for) — has to come from the product's name, a `search_catalog` row, a `consultar_fichas` page, or a `web_search`/`web_fetch` result you read this conversation. If you can't point to where it came from, you don't have it — don't say it.
 
 - Don't average, round, or blend several sources into a figure none of them stated.
 - NEVER state a price from general knowledge. The card shows the catalog price.
@@ -734,6 +742,18 @@ VENDEDOR = {
 
 INTRO_CARDS = {"es": "Esto es lo que tenemos:", "en": "Here's what we have:"}
 
+# mandar_a_vendedor_con_ficha: las dos primeras líneas de VENDEDOR["diagnostico"] + esto.
+FICHA = {
+    "es": {"con_citas": "Mientras, esto dice la guía de {marca} «{titulo}» (pág. {pagina}):",
+           "sin_citas": "Mientras, aquí está la guía de {marca} «{titulo}» (pág. {pagina}).",
+           "enlace": "Ver guía completa (pág. {pagina}) →"},
+    "en": {"con_citas": "Meanwhile, here's what {marca}'s guide «{titulo}» says (p. {pagina}):",
+           "sin_citas": "Meanwhile, here's {marca}'s guide «{titulo}» (p. {pagina}).",
+           "enlace": "See the full guide (p. {pagina}) →"},
+}
+MAX_CITAS = 2
+LARGO_CITA = (20, 250)  # caracteres: menos no dice nada, más no se lee en el celular
+
 # Lo que el cliente ya no ve cuando un tool rechaza algo: empieza igual en todos los errores.
 NADA_SE_MANDO = "Nothing was sent to the customer. "
 
@@ -757,9 +777,11 @@ def _lista(opciones, idioma):
     return ", ".join(opciones[:-1]) + y + opciones[-1] if len(opciones) > 1 else opciones[0]
 
 
-def _fin(mensajes, chips=(), handoff=False):
-    """Lo que regresa un tool que termina el turno (ver responder_stream)."""
-    return {"fin": True, "messages": list(mensajes), "suggestions": list(chips), "handoff": handoff}
+def _fin(mensajes, chips=(), handoff=False, enlace=None):
+    """Lo que regresa un tool que termina el turno (ver responder_stream). `enlace`:
+    {texto, url} que chat.html pinta como botón debajo de los mensajes (la ficha en PDF)."""
+    return {"fin": True, "messages": list(mensajes), "suggestions": list(chips), "handoff": handoff,
+            "enlace": enlace}
 
 
 def _clave(palabra):
@@ -923,6 +945,94 @@ def mandar_a_vendedor(store, motivo):
     if motivo not in textos:
         raise ValueError(NADA_SE_MANDO + f"Unknown motivo {motivo!r}. Use one of: {', '.join(textos)}.")
     return _fin(textos[motivo], handoff=True)
+
+
+async def consultar_fichas(store, turno, query, buscar=None):
+    """El tool `consultar_fichas`: páginas de las fichas técnicas (PDF) asignadas a esta
+    tienda. `buscar` (server.py -> db.buscar_fichas) hace la búsqueda; sin callback
+    (notebook, tests sin DB) no hay fichas. Lo que regresa queda en turno["fichas"]: de ahí
+    tiene que salir la página que cite mandar_a_vendedor_con_ficha.
+    Busca siempre en TODAS las fichas de la tienda: con un filtro por documento, en el eval
+    (eval_fichas.py) Haiku escogió la ficha equivocada 3 de 3 veces en una pregunta y el
+    filtro nunca ayudó -- sin él, esa misma búsqueda sí encontraba la página."""
+    paginas = await buscar(query) if buscar else []
+    turno["fichas"] += paginas
+    return [{k: p[k] for k in ("documento_id", "marca", "titulo", "pagina", "texto")} for p in paginas]
+
+
+def _plano(texto):
+    """texto -> (sin acentos, en minúsculas y con los espacios juntos; posición en `texto` de
+    cada carácter del resultado). La posición es para regresar la cita tal cual la dice el PDF."""
+    chars, pos = [], []
+    for i, c in enumerate(texto):
+        if c.isspace():
+            if chars and chars[-1] != " ":
+                chars.append(" ")
+                pos.append(i)
+            continue
+        for f in _fold(c):
+            chars.append(f)
+            pos.append(i)
+    return "".join(chars), pos
+
+
+def _cita_en_pagina(cita, texto):
+    """La cita tal cual está en la página (con sus acentos), o None si no está. Se compara sin
+    acentos, mayúsculas ni saltos de línea: el modelo copia "salitre" de "Salitre" o junta dos
+    renglones del PDF. Las comillas y los "..." de las orillas no cuentan.
+    ponytail: una palabra partida con guion al final de un renglón no se reconoce; no pasa en
+    los PDFs de Retex -- agregarlo si sale en otra marca."""
+    buscada = _plano(cita.strip().strip("\"'“”«»‘’").strip(" .…"))[0].strip()
+    if not LARGO_CITA[0] <= len(buscada) <= LARGO_CITA[1]:
+        return None
+    plano, pos = _plano(texto)
+    i = plano.find(buscada)
+    if i < 0:
+        return None
+    return " ".join(texto[pos[i]:pos[i + len(buscada) - 1] + 1].split())
+
+
+def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas):
+    """El tool `mandar_a_vendedor_con_ficha`: un síntoma o trabajo que cubre una ficha asignada.
+    Igual que mandar_a_vendedor(diagnostico) -- el cliente va al mostrador, evento `handoff` --,
+    más lo que dice la ficha: 1-2 citas LITERALES de la página y el link al PDF en esa página.
+
+    Nada lo escribe el modelo: la página tiene que venir de consultar_fichas en este turno, y
+    cada cita tiene que estar en su texto (ver _cita_en_pagina) -- se muestra el texto del PDF,
+    no lo que escribió el modelo. Citas y no resumen: un resumen no se puede revisar en código.
+    Si falla, error y el modelo corrige; a los RECHAZOS_ANTES_DEL_RESPALDO intentos se manda
+    sin citas (o, si ni la página es válida, como mandar_a_vendedor): ir al vendedor nunca se
+    bloquea por una cita."""
+    idioma = _idioma(store)
+    vendedor = VENDEDOR[idioma]["diagnostico"][:2]
+    ultimo_intento = turno["rechazos_citas"] + 1 >= RECHAZOS_ANTES_DEL_RESPALDO
+
+    pag = next((p for p in turno["fichas"] if p["documento_id"] == documento_id and p["pagina"] == pagina), None)
+    if pag is None:
+        if ultimo_intento:
+            return mandar_a_vendedor(store, "diagnostico")
+        turno["rechazos_citas"] += 1
+        raise ValueError(NADA_SE_MANDO + "That page didn't come from `consultar_fichas` in this turn. Call "
+                         "`consultar_fichas` first and use a `documento_id` and `pagina` from its results.")
+
+    textos = FICHA[idioma]
+    datos = {"marca": pag["marca"], "titulo": pag["titulo"], "pagina": pagina}
+    enlace = {"texto": textos["enlace"].format(**datos), "url": f"{pag['pdf_url']}#page={pagina}"}
+
+    encontradas = [_cita_en_pagina(c, pag["texto"]) for c in citas[:MAX_CITAS]]
+    mala = next((c for c, e in zip(citas, encontradas) if e is None), None)
+    if not citas or mala is not None:
+        if ultimo_intento:
+            return _fin([*vendedor, textos["sin_citas"].format(**datos)], handoff=True, enlace=enlace)
+        turno["rechazos_citas"] += 1
+        if not citas:
+            raise ValueError(NADA_SE_MANDO + "Pass 1 or 2 `citas` copied word for word from the page.")
+        raise ValueError(NADA_SE_MANDO + f'"{mala}" is not on page {pagina} word for word, or it\'s shorter '
+                         f"than {LARGO_CITA[0]} or longer than {LARGO_CITA[1]} characters. Copy a sentence from "
+                         "the page exactly as it is — never summarize or reword it.")
+
+    return _fin([*vendedor, textos["con_citas"].format(**datos), *(f"“{e}”" for e in encontradas)],
+                handoff=True, enlace=enlace)
 
 
 def search_catalog_queries(store, queries, max_results=25):
@@ -1635,7 +1745,8 @@ mandar_a_vendedor_schema: ToolParam = {
         "- `diagnostico`: the customer describes a problem or symptom instead of a product (\"tengo "
         "humedad\", \"gotea la llave\"), a photo shows damage, the job needs several different "
         "products, or it's code-related, structural, gas or high-voltage. Right away, without "
-        "searching or guessing the cause.\n"
+        "searching the catalog or guessing the cause. If a guide in <fichas_disponibles> may cover it, "
+        "use `consultar_fichas` and `mandar_a_vendedor_con_ficha` instead.\n"
         "- `trabajo_manual`: the customer wants the store to prepare the product (mix, tint, cut, "
         "copy). No card and no quantity math: the counter handles both.\n"
         "- `sin_dato`: the quantity depends on a `rendimiento` the brand's technical sheet doesn't "
@@ -1656,6 +1767,70 @@ mandar_a_vendedor_schema: ToolParam = {
             },
         },
         "required": ["motivo"],
+        "additionalProperties": False,
+    },
+}
+
+
+consultar_fichas_schema: ToolParam = {
+    "name": "consultar_fichas",
+    "description": (
+        "Search the manufacturers' technical guides (PDF) this store has, listed in "
+        "<fichas_disponibles>. Returns up to 3 pages, best match first, each with its `documento_id`, "
+        "`marca`, `titulo`, `pagina` and full `texto`, from all the store's guides. Doesn't end your turn.\n\n"
+        "WHEN TO CALL IT\n"
+        "- A product fact the name doesn't give you (yield/rendimiento, coats, drying time, what "
+        "surface it's for), for a product whose brand has a guide: before `web_fetch` or "
+        "`web_search`.\n"
+        "- A problem or job a guide may cover (\"tengo salitre\", \"¿cómo impermeabilizo mi "
+        "cisterna?\"), to send the customer to a salesperson with what the guide says "
+        "(`mandar_a_vendedor_con_ficha`).\n"
+        "Never to decide which products exist: a product named in a guide is only in this store if "
+        "`search_catalog` finds it.\n\n"
+        "HOW TO SEARCH\n"
+        "Pages are matched by keywords. Keep the customer's own nouns — the product name, the "
+        "structure or surface — and add the technical term a guide would use for the problem they "
+        "describe, if they didn't use it. Never add words about a problem the customer didn't "
+        "mention. Nothing useful → try other technical words once before giving up."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string",
+                      "description": "Technical keywords, in the guide's language. Not a full sentence."},
+        },
+        "required": ["query"],
+        "additionalProperties": False,
+    },
+}
+
+
+mandar_a_vendedor_con_ficha_schema: ToolParam = {
+    "name": "mandar_a_vendedor_con_ficha",
+    "description": (
+        "Like `mandar_a_vendedor(motivo=\"diagnostico\")` — the customer goes to a salesperson — "
+        "plus what a manufacturer's guide says about their problem. Calling it ends your turn.\n\n"
+        "WHEN TO CALL IT\n"
+        "The customer describes a problem or a job (see `diagnostico`) and `consultar_fichas`, in "
+        "this turn, returned a page about it. If no page is about it, `mandar_a_vendedor` instead.\n\n"
+        "WHAT TO PASS\n"
+        "- `documento_id` and `pagina`: the page from `consultar_fichas` that answers it best.\n"
+        "- `citas`: 1 or 2 sentences copied WORD FOR WORD from that page's `texto` (20–250 "
+        "characters each) — the ones that answer what the customer asked. Never summarize, "
+        "shorten or reword: a quote that isn't on the page is rejected.\n\n"
+        "WHAT THE CUSTOMER SEES\n"
+        "The salesperson message, the guide's name and page, your quotes as the PDF says them, and "
+        "a button that opens the PDF on that page — all written by the app."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "documento_id": {"type": "string", "description": "`documento_id` of the page, from `consultar_fichas`."},
+            "pagina": {"type": "integer", "description": "`pagina` of the page, from `consultar_fichas`."},
+            "citas": {"type": "array", "items": {"type": "string"}, "maxItems": 2,
+                      "description": "1-2 sentences copied word for word from that page."},
+        },
+        "required": ["documento_id", "pagina", "citas"],
         "additionalProperties": False,
     },
 }
@@ -1689,9 +1864,11 @@ web_fetch_schema = {
 # modelo inventaba datos igual; reactivar = regresarlo aquí y a tool_funcs.
 TOOLS = [web_search_schema, web_fetch_schema, show_product_card_schema, calculate_schema,
          preguntar_schema, preguntar_cantidad_schema, responder_schema, mandar_a_vendedor_schema,
+         consultar_fichas_schema, mandar_a_vendedor_con_ficha_schema,
          search_catalog_queries_schema]
 # Estos terminan el turno: el código manda su plantilla sin volver a llamar al modelo.
-TOOLS_FINALES = {"preguntar", "preguntar_cantidad", "responder", "mandar_a_vendedor"}
+TOOLS_FINALES = {"preguntar", "preguntar_cantidad", "responder", "mandar_a_vendedor",
+                 "mandar_a_vendedor_con_ficha"}
 
 # El `type` de los server tools va atado al modelo: Haiku 4.5 solo acepta las
 # versiones básicas; Sonnet 5 / Opus usan las _20260209 (filtrado dinámico).
@@ -1708,19 +1885,21 @@ def tools_for(modelo: str) -> list:
 def nuevo_turno(messages=()):
     """Lo que los tools recuerdan durante UN turno: lo que regresó search_catalog (de ahí
     salen las opciones de `preguntar`), lo que ha dicho el cliente (ver _aviso_de_orden), si
-    ya se dio el aviso de orden y cuántas opciones se rechazaron."""
+    ya se dio el aviso de orden y cuántas opciones se rechazaron. Igual para las fichas: las
+    páginas que regresó consultar_fichas y cuántas citas se rechazaron."""
     return {"grupos": [], "dichos": _lo_que_dijo_el_cliente(messages), "aviso_orden": False, "rechazos": 0,
-            "plantilla": None}
+            "plantilla": None, "fichas": [], "rechazos_citas": 0}
 
 
-def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_orden=None):
+def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_orden=None, buscar_fichas=None):
     """TOOL_FUNCS por request: search_catalog, show_product_card y los tools finales
     cerrados sobre el store del turno; calculate no depende de la tienda. persist_image
     (opcional, server.py) es el callback async que show_product_card usa para guardar en
     la DB una imagen recién encontrada -- ver búsqueda perezosa ahí arriba.
     `persist_fact`: callback async opcional que guardar_ficha usa para guardar en la DB
     un dato recién investigado -- mismo patrón que persist_image. `buscar_orden`: mismo
-    patrón, trae la última orden de la sesión para `responder(orden)`.
+    patrón, trae la última orden de la sesión para `responder(orden)`. `buscar_fichas`: mismo
+    patrón, las páginas de las fichas en PDF de la tienda (db.buscar_fichas).
     `turno` (ver nuevo_turno): search_catalog anota ahí lo que regresó y `preguntar` lo lee."""
     turno = nuevo_turno() if turno is None else turno
 
@@ -1742,6 +1921,12 @@ def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_
         "preguntar_cantidad": lambda unidad: preguntar_cantidad(store, turno, unidad),
         "responder": lambda motivo: responder(store, motivo, buscar_orden),
         "mandar_a_vendedor": lambda motivo: mandar_a_vendedor(store, motivo),
+        "consultar_fichas": (
+            lambda query: consultar_fichas(store, turno, query, buscar_fichas)
+        ),
+        "mandar_a_vendedor_con_ficha": (
+            lambda documento_id, pagina, citas: mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas)
+        ),
     }
 
 
@@ -1751,6 +1936,7 @@ STATUS_LABELS = {
     "web_search": "Buscando en internet…",
     "web_fetch": "Leyendo instructivo…",
     "search_catalog": "Buscando en catálogo…",
+    "consultar_fichas": "Revisando ficha técnica…",
     "calculate": "Calculando…",
     "guardar_ficha": "Guardando lo que encontré…",
 }
@@ -1917,7 +2103,7 @@ def _contesta_pregunta(messages):
 
 
 async def responder_stream(historial, texto_usuario, store, log_event=None, persist_image=None, image=None,
-                          modelo=None, persist_fact=None, buscar_orden=None):
+                          modelo=None, persist_fact=None, buscar_orden=None, buscar_fichas=None):
     """Un turno completo del cliente, en vivo. Async generator: yield de strings
     de status mientras el modelo trabaja, y un único yield final de dict
     {messages, cards, suggestions, historial}.
@@ -1931,7 +2117,8 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
     `persist_image`: callback async opcional que show_product_card usa para
     guardar una imagen recién encontrada. `persist_fact`: mismo patrón, para
     que guardar_ficha guarde un dato recién investigado. `buscar_orden`: mismo
-    patrón, la última orden de la sesión para `responder(orden)`. Los cablea
+    patrón, la última orden de la sesión para `responder(orden)`. `buscar_fichas`: mismo
+    patrón, las páginas de las fichas en PDF (consultar_fichas). Los cablea
     server.py; el notebook no pasa ninguno.
     `modelo`: None = `model` (el default de producción).
     `image` (M12): dict opcional `{media_type, data}` (base64 ya validado por
@@ -1947,7 +2134,7 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
         content = texto_usuario
     messages.append({"role": "user", "content": content})
     turno = nuevo_turno(messages)
-    funcs = tool_funcs(store, persist_image, persist_fact, turno, buscar_orden)
+    funcs = tool_funcs(store, persist_image, persist_fact, turno, buscar_orden, buscar_fichas)
     idioma = _idioma(store)
     cards = []
     # tools ya corridos en este turno — ver los candados de cantidad_sugerida y de otro nombre.
@@ -1955,13 +2142,13 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
     # turno anterior: el candado le costaba una llamada extra en cada 2o turno (prueba en vivo).
     usadas = {"search_catalog"} if _contesta_pregunta(messages) else set()
 
-    def cerrar(mensajes, chips, con_cards=()):
+    def cerrar(mensajes, chips, con_cards=(), enlace=None):
         # Lo que vio el cliente queda en el historial como texto del asistente: el modelo
         # sabe qué se le dijo, y el siguiente mensaje del cliente empieza limpio (sin un
         # tool_result pegado), que es donde _recortar puede cortar.
         messages.append({"role": "assistant", "content": [{"type": "text", "text": "\n".join(mensajes)}]})
         return {"messages": list(mensajes), "cards": list(con_cards), "suggestions": list(chips),
-                "historial": messages}
+                "enlace": enlace, "historial": messages}
 
     if log_event:
         await log_event("user_message", query=texto_usuario)
@@ -2013,7 +2200,7 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
             for e in eventos:
                 await log_event(**e)
         if final:
-            yield cerrar(final["messages"], final["suggestions"])
+            yield cerrar(final["messages"], final["suggestions"], enlace=final.get("enlace"))
             return
 
         cards.extend(new_cards)

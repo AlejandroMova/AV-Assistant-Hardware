@@ -1611,6 +1611,38 @@ loggear el stepper `+/−` del diálogo (solo el botón "Agregar al carrito" cue
 
 ---
 
+### M13 — Fichas técnicas en PDF
+**Nivel:** solo superadmin (sube, revisa y asigna). **Planes:** todos, sin flag en `plans.py` — mejora
+la calidad del asistente base. **Asignación:** por tienda.
+
+El superadmin sube PDFs de fabricantes (Retex: ~20, varios por marca) a una biblioteca global y
+escoge por tienda cuáles aplican. El asistente los usa para dos cosas, sin que decidan nunca qué
+productos hay (eso sigue saliendo solo de `search_catalog`):
+1. **Datos técnicos y cantidades**: `consultar_fichas` va antes que `web_fetch`/`web_search` en
+   `<quantities>` y `<product_facts>`.
+2. **Síntomas y trabajos** ("tengo salitre"): siguen yendo al vendedor, pero con
+   `mandar_a_vendedor_con_ficha` — mensaje de plantilla + 1–2 citas literales verificadas por código
+   + link al PDF en esa página.
+
+**Estado de la implementación (2026-09-27):** construido.
+- `schema/011_documentos.sql` (`documentos` con el PDF en `bytea`, `documento_paginas` con
+  `tsvector`, `store_documentos`), `db.py` (`guardar_documento`, `buscar_fichas`, …),
+  `documentos_routes.py` (`/api/admin/documentos*`, `/api/admin/stores/{sid}/documentos`,
+  `GET /public/documentos/{id}.pdf`), tools en `agent.py` + espejo en `main.ipynb`,
+  `/superadmin/documentos` (subir + revisar texto por página + biblioteca) y la tarjeta
+  "Fichas técnicas (PDF)" en `/superadmin/[tid]/catalogo`, link en `chat.html`.
+- Cambios contra el plan, por lo que salió al construirlo: el PDF va en Postgres y no en Vercel Blob
+  (no hay `BLOB_READ_WRITE_TOKEN` local, así no se podía probar); `consultar_fichas` ya no filtra por
+  documento (en el eval Haiku escogió la ficha equivocada y el filtro nunca ayudó).
+- `eval_fichas.py`: 97% de acierto en top 3 (30 preguntas, 3 corridas) con búsqueda de texto de
+  Postgres → sin embeddings. Resultados e historia en `eval_resultados.md`.
+
+**No construir:** "sobre pedido" (productos de los catálogos que la tienda no tiene en su CSV —
+pospuesto por decisión), OCR de PDFs escaneados, embeddings (solo si el eval baja de 90% con más
+fichas; ver CLAUDE.md).
+
+---
+
 ## Orden y paralelismo
 
 ```

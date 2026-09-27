@@ -1285,6 +1285,139 @@ def test_orden_toma_precio_del_catalogo():
         pass
 
 
+# --- Fichas técnicas en PDF (M13) ---
+
+_PAGINA_FICHA = {
+    "documento_id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre", "pagina": 2,
+    "pdf_url": "/public/documentos/doc-1.pdf",
+    "texto": ("1.- La superficie de concreto deberá estar libre de yeso, astillas, arena,\n"
+              "pintura o de cualquier suciedad. Aplicar como capa base una mano de SELLOTEX GRIS,\n"
+              "a razón de 1-1.25 kg/m2, utilizando cepillo de fibra gruesa."),
+}
+
+
+def _buscar_fichas_falso(*paginas):
+    async def buscar(texto):
+        return list(paginas)
+    return buscar
+
+
+def test_limpiar_paginas():
+    """Los encabezados y pies que se repiten en la mitad o más de las páginas se van, aunque
+    cambie el número de página; el contenido se queda. Una página casi vacía se avisa."""
+    from documentos_routes import avisos, limpiar_paginas
+
+    pie = "Elaboró: Gerencia de Especificaciones\nwww.retex.com.mx\nPág. {} / 4"
+    paginas = [f"PORTADA\n{pie.format(1)}", f"Paso uno: limpiar la superficie.\n{pie.format(2)}",
+               f"Paso dos: aplicar SELLOTEX.\n{pie.format(3)}", f"Observaciones finales.\n{pie.format(4)}"]
+    limpias = limpiar_paginas(paginas)
+    assert limpias == ["PORTADA", "Paso uno: limpiar la superficie.", "Paso dos: aplicar SELLOTEX.",
+                       "Observaciones finales."], limpias
+    assert avisos(limpias) == ["Página 1: casi no trae texto (¿escaneada o de puras imágenes?). "
+                               "Si no sirve, déjala vacía."]
+    # Con 2 páginas, una línea en las dos puede ser contenido: no se quita nada.
+    assert limpiar_paginas(["Sellotex\nA", "Sellotex\nB"]) == ["Sellotex\nA", "Sellotex\nB"]
+
+
+def test_fichas_en_prompt_de_tienda():
+    """Las fichas asignadas van en <store_profile>; sin fichas, el bloque ni aparece y el
+    prompt de la tienda queda byte por byte igual que antes (no se rompe su caché)."""
+    st = _fake_store()
+    sin = agent.build_system_store(st)
+    assert "<fichas_disponibles>" not in sin and "<fichas_disponibles>" not in NB["SYSTEM_STORE"]
+    st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre"}]
+    con = agent.build_system_store(st)
+    assert "<fichas_disponibles>\n- Retex — Humedades y Salitre\n</fichas_disponibles>" in con
+    assert con.replace("\n<fichas_disponibles>\n- Retex — Humedades y Salitre\n</fichas_disponibles>\n", "") == sin
+
+
+def test_consultar_fichas():
+    """consultar_fichas regresa las páginas de la búsqueda (sin pdf_url: eso no lo necesita el
+    modelo) y las anota en el turno. Sin callback (notebook, tests) no hay fichas."""
+    st = _fake_store()
+    st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre"}]
+    turno = agent.nuevo_turno()
+    buscar = _buscar_fichas_falso(_PAGINA_FICHA)
+    paginas = asyncio.run(agent.consultar_fichas(st, turno, "salitre", buscar))
+    assert [p["pagina"] for p in paginas] == [2] and "pdf_url" not in paginas[0]
+    assert turno["fichas"] == [_PAGINA_FICHA]
+    assert asyncio.run(agent.consultar_fichas(st, agent.nuevo_turno(), "salitre")) == []
+    assert NB["consultar_fichas"](NB["nuevo_turno"](), "salitre") == []
+
+
+def test_mandar_a_vendedor_con_ficha():
+    """Las citas se muestran como las dice el PDF y solo si están en la página, aunque el modelo
+    cambie acentos, mayúsculas o saltos de línea. Parafrasear o citar una página que no salió en
+    el turno es error; al tercer intento se manda sin citas -- ir al vendedor nunca se bloquea."""
+    st = _fake_store()
+    vendedor = agent.VENDEDOR["es"]["diagnostico"][:2]
+
+    def turno_con_pagina():
+        t = agent.nuevo_turno()
+        t["fichas"].append(_PAGINA_FICHA)
+        return t
+
+    # Sin acentos, en minúsculas y juntando dos renglones: pasa, y se muestra el texto del PDF.
+    fin = agent.mandar_a_vendedor_con_ficha(st, turno_con_pagina(), "doc-1", 2, [
+        "aplicar como capa base una mano de sellotex gris, a razon de 1-1.25 kg/m2"])
+    assert fin["messages"] == [*vendedor, "Mientras, esto dice la guía de Retex «Humedades y Salitre» (pág. 2):",
+                               "“Aplicar como capa base una mano de SELLOTEX GRIS, a razón de 1-1.25 kg/m2”"], fin
+    assert fin["handoff"] and fin["enlace"] == {"texto": "Ver guía completa (pág. 2) →",
+                                                "url": "/public/documentos/doc-1.pdf#page=2"}
+    # Mismo resultado en el notebook.
+    t_nb = NB["nuevo_turno"]()
+    t_nb["fichas"].append(_PAGINA_FICHA)
+    assert NB["mandar_a_vendedor_con_ficha"](t_nb, "doc-1", 2, [
+        "aplicar como capa base una mano de sellotex gris, a razon de 1-1.25 kg/m2"])["messages"] == fin["messages"]
+
+    # Parafraseada, muy corta, o de una página que no salió en el turno: error.
+    for turno, citas in ((turno_con_pagina(), ["Hay que poner Sellotex gris a 1 kg por metro"]),
+                         (turno_con_pagina(), ["SELLOTEX"]),
+                         (agent.nuevo_turno(), ["Aplicar como capa base una mano de SELLOTEX GRIS"])):
+        try:
+            agent.mandar_a_vendedor_con_ficha(st, turno, "doc-1", 2, citas)
+            raise AssertionError(f"aceptó {citas}")
+        except ValueError as e:
+            assert str(e).startswith(agent.NADA_SE_MANDO)
+
+    # Tercer intento malo en el mismo turno: mensaje y link, sin citas.
+    turno = turno_con_pagina()
+    for _ in range(agent.RECHAZOS_ANTES_DEL_RESPALDO - 1):
+        try:
+            agent.mandar_a_vendedor_con_ficha(st, turno, "doc-1", 2, ["una cita que no está en la página"])
+        except ValueError:
+            pass
+    fin = agent.mandar_a_vendedor_con_ficha(st, turno, "doc-1", 2, ["una cita que no está en la página"])
+    assert fin["messages"] == [*vendedor, "Mientras, aquí está la guía de Retex «Humedades y Salitre» (pág. 2)."]
+    assert fin["enlace"]["url"].endswith("#page=2")
+    # Si ni la página es válida, el mandar_a_vendedor de siempre.
+    turno = agent.nuevo_turno()
+    turno["rechazos_citas"] = agent.RECHAZOS_ANTES_DEL_RESPALDO - 1
+    assert agent.mandar_a_vendedor_con_ficha(st, turno, "doc-1", 2, ["x" * 30])["messages"] == \
+        agent.VENDEDOR["es"]["diagnostico"]
+
+
+def test_loop_con_ficha():
+    """consultar_fichas -> mandar_a_vendedor_con_ficha en el loop: el turno cierra con el link,
+    queda el evento `handoff`, y lo que vio el cliente (citas incluidas) queda en el historial."""
+    st = _fake_store()
+    st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre"}]
+    vistos = []
+
+    async def log_event(kind, query=None, results_count=None, skus=None):
+        vistos.append(kind)
+
+    final, llamadas = _correr_turno(st, "tengo salitre en la pared", [
+        ("tool_use", [_uso("f1", "consultar_fichas", query="salitre humedad muro")]),
+        ("tool_use", [_uso("f2", "mandar_a_vendedor_con_ficha", documento_id="doc-1", pagina=2,
+                           citas=["Aplicar como capa base una mano de SELLOTEX GRIS"])]),
+    ], log_event=log_event, buscar_fichas=_buscar_fichas_falso(_PAGINA_FICHA))
+    assert final["enlace"]["url"] == "/public/documentos/doc-1.pdf#page=2"
+    assert final["messages"][-1] == "“Aplicar como capa base una mano de SELLOTEX GRIS”"
+    assert "handoff" in vistos and len(llamadas) == 2
+    assert "SELLOTEX GRIS" in final["historial"][-1]["content"][0]["text"]
+
+
 if __name__ == "__main__":
     test_catalogo()
     test_search_catalog()
@@ -1324,4 +1457,9 @@ if __name__ == "__main__":
     test_quoting_line_toma_precio_del_catalogo()
     test_quoting_totales()
     test_orden_toma_precio_del_catalogo()
+    test_limpiar_paginas()
+    test_fichas_en_prompt_de_tienda()
+    test_consultar_fichas()
+    test_mandar_a_vendedor_con_ficha()
+    test_loop_con_ficha()
     print("todo OK")

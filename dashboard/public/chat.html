@@ -1806,6 +1806,25 @@
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
+  // M13: el link a la ficha técnica (PDF) que cita mandar_a_vendedor_con_ficha. La url
+  // la arma el backend (relativa a API_URL, con #page=N), nunca el modelo.
+  function renderEnlace(enlace) {
+    if (!enlace || !enlace.url) return;
+    const url = new URL(enlace.url, API_URL);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return;
+    const el = document.createElement("div");
+    el.className = "msg assistant";
+    const a = document.createElement("a");
+    a.className = "product-manual";
+    a.href = url.href;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = enlace.texto || "Ver guía →";
+    el.appendChild(a);
+    messagesEl.appendChild(el);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
   // Chips de respuesta sugerida (voz del cliente, picar = enviarlo tal cual).
   function renderSuggestions(list) {
     if (!list || !list.length) return;
@@ -1882,6 +1901,7 @@
             loadingEl._label.remove();
             loadingEl.remove();
             (data.messages || []).forEach((texto) => addMessage("assistant", texto));
+            renderEnlace(data.enlace);
             renderProductCards(data.cards);
             renderSuggestions(data.suggestions);
           }

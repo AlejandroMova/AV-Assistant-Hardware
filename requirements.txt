@@ -8,3 +8,4 @@ pyjwt[crypto]
 httpx
 fpdf2
 openpyxl
+pypdf
