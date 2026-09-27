@@ -1622,7 +1622,9 @@ productos hay (eso sigue saliendo solo de `search_catalog`):
    `<quantities>` y `<product_facts>`.
 2. **Síntomas y trabajos** ("tengo salitre"): siguen yendo al vendedor, pero con
    `mandar_a_vendedor_con_ficha` — mensaje de plantilla + 1–2 citas literales verificadas por código
-   + link al PDF en esa página.
+   (y por un revisor que descarta pasos peligrosos) + aviso de confirmar con el vendedor + tarjetas
+   de los productos que nombra la página y la tienda tiene + link al PDF en esa página. En tiendas
+   con fichas, mandar al vendedor sin revisar las fichas primero se rechaza en código.
 
 **Estado de la implementación (2026-09-27):** construido.
 - `schema/011_documentos.sql` (`documentos` con el PDF en `bytea`, `documento_paginas` con
@@ -1636,6 +1638,9 @@ productos hay (eso sigue saliendo solo de `search_catalog`):
   documento (en el eval Haiku escogió la ficha equivocada y el filtro nunca ayudó).
 - `eval_fichas.py`: 97% de acierto en top 3 (30 preguntas, 3 corridas) con búsqueda de texto de
   Postgres → sin embeddings. Resultados e historia en `eval_resultados.md`.
+- Segunda vuelta (mismo día): candado de "fichas antes que vendedor", revisor de citas (18/18 en
+  frases fuera de sus ejemplos), aviso, citas enfocadas en pasos con producto y tarjetas con candado
+  por página. Detalle y por qué de cada pieza en CLAUDE.md, "Fichas técnicas en PDF".
 
 **No construir:** "sobre pedido" (productos de los catálogos que la tienda no tiene en su CSV —
 pospuesto por decisión), OCR de PDFs escaneados, embeddings (solo si el eval baja de 90% con más

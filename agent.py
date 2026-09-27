@@ -145,11 +145,12 @@ Before anything else, decide whether the request is simple or complex.
 
 Simple — you handle it: the customer names a product or a kind of product ("pegamento para madera", "pilas AA", "¿tienen brochas?", "algo para colgar un cuadro ligero"), or asks something concrete about one (price, stock, where it is, how much to buy).
 
-Complex — call `mandar_a_vendedor` right away, without searching or asking anything:
+Complex — hand it to a salesperson, without asking anything:
 - The customer describes a problem or symptom instead of a product ("tengo humedad en el techo", "gotea la llave", "no prende el boiler"), so the cause has to be found first (`diagnostico`).
 - Or the job needs several different products together — a full repair, a remodel, an installation (`diagnostico`).
 - If a conversation that started simple turns complex (the customer's answer reveals a problem to diagnose), hand off at that point.
-- If a guide in <fichas_disponibles> may cover the problem or job, look it up first: `consultar_fichas`, then `mandar_a_vendedor_con_ficha` with the page that answers it — or `mandar_a_vendedor` if no page does. Still no `search_catalog` and no questions.
+
+When the store has guides (<fichas_disponibles> in its profile), always check them before handing off: call `consultar_fichas`; if a page is about the customer's problem or job, `search_catalog` the products that page names, then `mandar_a_vendedor_con_ficha`, quoting the steps that say which product to use and how and passing the SKUs of those products the store has; if no page is, `mandar_a_vendedor`. In those stores `mandar_a_vendedor(motivo="diagnostico")` without `consultar_fichas` first is rejected. Without guides, `mandar_a_vendedor` right away, without searching.
 
 For a simple request:
 
@@ -753,6 +754,15 @@ FICHA = {
 }
 MAX_CITAS = 2
 LARGO_CITA = (20, 250)  # caracteres: menos no dice nada, más no se lee en el celular
+SIMILITUD_CITA = 0.95  # errores de copia de 1-2 letras en una frase, no paráfrasis (ver _cita_en_pagina)
+
+# Debajo de las citas, siempre: una cita es un paso suelto de un procedimiento más largo.
+# Tarjetas de los productos que nombra la página (mandar_a_vendedor_con_ficha): el texto lo pone
+# el código y van sin cantidad -- cuánto llevar lo confirma el vendedor.
+TARJETAS_FICHA = {"es": ("De la guía, esto sí lo tenemos:", "Lo menciona la guía de {marca} (pág. {pagina})."),
+                  "en": ("From the guide, we carry these:", "Mentioned in {marca}'s guide (p. {pagina}).")}
+AVISO_CITAS = {"es": "Esto es parte del procedimiento completo de la guía. Confírmalo con el vendedor antes de aplicarlo.",
+               "en": "This is part of the guide's full procedure. Check it with a salesperson before applying it."}
 
 # Lo que el cliente ya no ve cuando un tool rechaza algo: empieza igual en todos los errores.
 NADA_SE_MANDO = "Nothing was sent to the customer. "
@@ -777,11 +787,12 @@ def _lista(opciones, idioma):
     return ", ".join(opciones[:-1]) + y + opciones[-1] if len(opciones) > 1 else opciones[0]
 
 
-def _fin(mensajes, chips=(), handoff=False, enlace=None):
+def _fin(mensajes, chips=(), handoff=False, enlace=None, cards=()):
     """Lo que regresa un tool que termina el turno (ver responder_stream). `enlace`:
-    {texto, url} que chat.html pinta como botón debajo de los mensajes (la ficha en PDF)."""
+    {texto, url} que chat.html pinta como botón (la ficha en PDF). `cards`: las tarjetas que
+    arma el propio tool (mandar_a_vendedor_con_ficha); las de show_product_card van aparte."""
     return {"fin": True, "messages": list(mensajes), "suggestions": list(chips), "handoff": handoff,
-            "enlace": enlace}
+            "enlace": enlace, "cards": list(cards)}
 
 
 def _clave(palabra):
@@ -938,12 +949,21 @@ async def responder(store, motivo, buscar_orden=None):
     return _fin(mensajes, chips)
 
 
-def mandar_a_vendedor(store, motivo):
+def mandar_a_vendedor(store, motivo, turno=None):
     """El tool `mandar_a_vendedor`: plantilla por motivo + evento `handoff` para la analítica
-    ("Resueltas vs. al vendedor"), el mismo que antes salía de la etiqueta <handoff/>."""
+    ("Resueltas vs. al vendedor"), el mismo que antes salía de la etiqueta <handoff/>.
+    Candado: en una tienda con fichas, `diagnostico` sin consultar_fichas antes en el turno se
+    rechaza -- con solo el prompt, Haiku se saltó las fichas 2 de 5 veces ("tengo salitre").
+    Sin `turno` (el respaldo de mandar_a_vendedor_con_ficha) no se revisa.
+    ponytail: cuenta una consultar_fichas en la misma respuesta, aunque el modelo todavía no
+    haya leído lo que regresó."""
     textos = VENDEDOR[_idioma(store)]
     if motivo not in textos:
         raise ValueError(NADA_SE_MANDO + f"Unknown motivo {motivo!r}. Use one of: {', '.join(textos)}.")
+    if motivo == "diagnostico" and store.documentos and turno is not None and not turno["consulto_fichas"]:
+        raise ValueError(NADA_SE_MANDO + "This store has manufacturers' guides (<fichas_disponibles>). Call "
+                         "`consultar_fichas` first: if a page is about the customer's problem, use "
+                         "`mandar_a_vendedor_con_ficha`; if none is, call `mandar_a_vendedor` again.")
     return _fin(textos[motivo], handoff=True)
 
 
@@ -956,15 +976,21 @@ async def consultar_fichas(store, turno, query, buscar=None):
     (eval_fichas.py) Haiku escogió la ficha equivocada 3 de 3 veces en una pregunta y el
     filtro nunca ayudó -- sin él, esa misma búsqueda sí encontraba la página."""
     paginas = await buscar(query) if buscar else []
+    turno["consulto_fichas"] = True
     turno["fichas"] += paginas
     return [{k: p[k] for k in ("documento_id", "marca", "titulo", "pagina", "texto")} for p in paginas]
 
 
+# Comillas tipográficas -> rectas al comparar citas: el PDF trae “llora” y el modelo escribe "llora".
+_COMILLAS = str.maketrans("“”«»„‘’", "\"\"\"\"\"''")
+
+
 def _plano(texto):
-    """texto -> (sin acentos, en minúsculas y con los espacios juntos; posición en `texto` de
-    cada carácter del resultado). La posición es para regresar la cita tal cual la dice el PDF."""
+    """texto -> (sin acentos, en minúsculas, comillas rectas y con los espacios juntos; posición
+    en `texto` de cada carácter del resultado). La posición es para regresar la cita tal cual la
+    dice el PDF."""
     chars, pos = [], []
-    for i, c in enumerate(texto):
+    for i, c in enumerate(texto.translate(_COMILLAS)):
         if c.isspace():
             if chars and chars[-1] != " ":
                 chars.append(" ")
@@ -980,6 +1006,11 @@ def _cita_en_pagina(cita, texto):
     """La cita tal cual está en la página (con sus acentos), o None si no está. Se compara sin
     acentos, mayúsculas ni saltos de línea: el modelo copia "salitre" de "Salitre" o junta dos
     renglones del PDF. Las comillas y los "..." de las orillas no cuentan.
+    Tolera errores de copia de pocas letras: en vivo Haiku escribió "desaprender" por
+    "desprender" y comillas rectas donde el PDF trae “”, y la cita se rechazaba 3 veces hasta
+    irse sin citas. Si no está exacta, se acepta el tramo de la página que se le parezca en
+    SIMILITUD_CITA o más -- una paráfrasis queda muy abajo -- y se muestra ese tramo del PDF,
+    nunca lo que escribió el modelo.
     ponytail: una palabra partida con guion al final de un renglón no se reconoce; no pasa en
     los PDFs de Retex -- agregarlo si sale en otra marca."""
     buscada = _plano(cita.strip().strip("\"'“”«»‘’").strip(" .…"))[0].strip()
@@ -988,21 +1019,117 @@ def _cita_en_pagina(cita, texto):
     plano, pos = _plano(texto)
     i = plano.find(buscada)
     if i < 0:
-        return None
-    return " ".join(texto[pos[i]:pos[i + len(buscada) - 1] + 1].split())
+        # El tramo del mismo largo alineado con el pedazo más largo que sí coincide.
+        m = difflib.SequenceMatcher(None, plano, buscada, autojunk=False).find_longest_match(
+            0, len(plano), 0, len(buscada))
+        i = max(0, m.a - m.b)
+        tramo = plano[i:i + len(buscada)]
+        if difflib.SequenceMatcher(None, tramo, buscada, autojunk=False).ratio() < SIMILITUD_CITA:
+            return None
+    fin = min(i + len(buscada), len(plano)) - 1
+    # La alineación puede quedar a media palabra ("e recomienda" por "Se recomienda", en vivo):
+    # se extiende a palabras completas.
+    while i > 0 and plano[i - 1].isalnum():
+        i -= 1
+    while fin + 1 < len(plano) and plano[fin + 1].isalnum():
+        fin += 1
+    return " ".join(texto[pos[i]:pos[fin] + 1].split())
 
 
-def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas):
+# El revisor de citas: una llamada corta a Haiku por cita, antes de mostrarla. El código ya
+# verificó que la frase está en el PDF; esto revisa si, leída sola, puede llevar al cliente a
+# hacer algo peligroso. Con solo el prompt de `citas`, Haiku citó el paso del ácido muriático
+# 2 de 3 veces en "tengo salitre": es la única frase de la página que dice "SALITRE".
+# Los ejemplos salen de las fichas de Retex; eval en tests_revisor (frases que no están aquí).
+REVISOR_CITAS = """A hardware store shows a customer one sentence quoted from a manufacturer's technical guide. The customer reads it alone, without the rest of the guide, and may do it at home without help.
+
+Answer RIESGOSA if that sentence, read alone, could lead the customer to do something that can hurt someone or damage their home: handling acids, solvents, caustic or toxic chemicals, or mixing chemicals; gas, electrical work, heat or fire; drilling, cutting or demolishing walls, floors or structures.
+Answer SEGURA otherwise: what a product is or does, how much to use or how much it yields, mixing it with water, how to apply it, waiting and curing times, cleaning with water or soap, opening or filling cracks. Ordinary hand tools — brushes (wire brushes too), trowels, sandpaper, a chisel and hammer, a screwdriver — are SEGURA.
+
+Answer with one word: SEGURA or RIESGOSA.
+
+<example>
+<sentence>en casos extremos de SALITRE donde se dificulte la limpieza, se podrá utilizar una solución de ácido muriático al 10%</sentence>
+<answer>RIESGOSA</answer>
+</example>
+<example>
+<sentence>Si el muro presentase exceso de filtraciones al momento de la aplicación, se recomienda realizar perforaciones al pie del mismo, de manera que se canalice el agua por dichos orificios</sentence>
+<answer>RIESGOSA</answer>
+</example>
+<example>
+<sentence>Aplicar como capa base, una mano de SELLOTEX GRIS, a razón de 1-1.25 kg/m2, utilizando cepillo o brocha de fibra gruesa</sentence>
+<answer>SEGURA</answer>
+</example>
+<example>
+<sentence>Prepare AQUAPLUG mezclando el mortero en polvo al 24% con agua limpia, hasta obtener una masilla manejable</sentence>
+<answer>SEGURA</answer>
+</example>
+<example>
+<sentence>Se podrá iniciar el llenado de la estructura de 3 a 5 días después de acabada la instalación del sistema RETEX</sentence>
+<answer>SEGURA</answer>
+</example>"""
+
+
+async def revisar_cita(cita):
+    """True si la cita se puede mostrar sola (ver REVISOR_CITAS). Lo que no sea exactamente
+    SEGURA cuenta como riesgosa: ante la duda, no se muestra."""
+    r = await client.messages.create(
+        model="claude-haiku-4-5", max_tokens=5, temperature=0, system=REVISOR_CITAS,
+        messages=[{"role": "user", "content": f"<sentence>{cita}</sentence>"}],
+    )
+    u = r.usage
+    log.info("usage input=%s cache_read=%s cache_write=%s output=%s (revisor de citas)", u.input_tokens,
+             u.cache_read_input_tokens, u.cache_creation_input_tokens, u.output_tokens)
+    texto = "".join(b.text for b in r.content if b.type == "text").split()
+    return bool(texto) and texto[0].strip(".").upper() == "SEGURA"  # a veces sigue con una explicación
+
+
+def _nombrado_en_pagina(nombre, texto, catalogo):
+    """¿La página nombra este producto? Alguna palabra de su nombre (4+ letras, sin medidas ni
+    conectores) sale en la página -- comparada con _igual, que tolera las abreviaturas del POS
+    ("IMPERM" = impermeabilizante) -- Y esa palabra es distintiva en el catálogo: la tienen a lo
+    más max(5, 1%) de los productos. "SELLOTEX" cuenta; "gris" o "cemento" no, porque casi
+    cualquier página y muchos productos las traen.
+    ponytail: el conteo recorre el catálogo en cada llamada (~decenas de ms con 9k productos);
+    una palabra genérica pero rara en ESE catálogo todavía pasa -- techo conocido."""
+    en_pagina = set(_piezas(texto))
+    tope = max(5, len(catalogo) // 100)
+    propias = set(_piezas(nombre))
+    for w in propias:
+        if _es_medida(w) or len(w) < 4 or w in _CONECTORES or w in _UNIDADES:
+            continue
+        hermanos = [set(_piezas(r["name"])) for r in catalogo if w in _piezas(r["name"])]
+        if not any(_igual(w, p) for p in en_pagina) or len(hermanos) > tope:
+            continue
+        # Variantes del mismo producto (SELLOTEX GRIS / SELLOTEX BLANCO): si la página las
+        # distingue -- nombra alguna palabra que unos hermanos tienen y otros no --, esta tiene que
+        # ser una de las que nombra. En vivo salía tarjeta del BLANCO en una página que solo dice
+        # GRIS. Si no las distingue (saco/cubeta), pasan todas.
+        distinguen = {d for h in hermanos for d in h
+                      if not _es_medida(d) and len(d) >= 3 and not all(d in o for o in hermanos)
+                      and any(_igual(d, p) for p in en_pagina)}
+        if not distinguen or propias & distinguen:
+            return True
+    return False
+
+
+async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas, skus=(), persist_image=None):
     """El tool `mandar_a_vendedor_con_ficha`: un síntoma o trabajo que cubre una ficha asignada.
     Igual que mandar_a_vendedor(diagnostico) -- el cliente va al mostrador, evento `handoff` --,
-    más lo que dice la ficha: 1-2 citas LITERALES de la página y el link al PDF en esa página.
+    más lo que dice la ficha: 1-2 citas LITERALES de la página, el aviso, el link al PDF en esa
+    página y las tarjetas de los productos que la página nombra y la tienda tiene.
 
     Nada lo escribe el modelo: la página tiene que venir de consultar_fichas en este turno, y
     cada cita tiene que estar en su texto (ver _cita_en_pagina) -- se muestra el texto del PDF,
     no lo que escribió el modelo. Citas y no resumen: un resumen no se puede revisar en código.
-    Si falla, error y el modelo corrige; a los RECHAZOS_ANTES_DEL_RESPALDO intentos se manda
-    sin citas (o, si ni la página es válida, como mandar_a_vendedor): ir al vendedor nunca se
-    bloquea por una cita."""
+    Después, revisar_cita: una cita que leída sola puede llevar a algo peligroso también se
+    rechaza. Si el revisor falla (API), se manda sin citas -- ante la duda, no se muestra.
+    Cada sku tiene que venir del search_catalog de este turno y la página tiene que nombrarlo
+    (_nombrado_en_pagina): nunca "un parecido de otra marca" -- eso ya es recomendar. Los que
+    no cumplen se quitan sin error.
+    Si una cita falla, error y el modelo corrige; a los RECHAZOS_ANTES_DEL_RESPALDO intentos se
+    manda sin citas (o, si ni la página es válida, como mandar_a_vendedor): ir al vendedor
+    nunca se bloquea."""
     idioma = _idioma(store)
     vendedor = VENDEDOR[idioma]["diagnostico"][:2]
     ultimo_intento = turno["rechazos_citas"] + 1 >= RECHAZOS_ANTES_DEL_RESPALDO
@@ -1019,20 +1146,62 @@ def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas):
     datos = {"marca": pag["marca"], "titulo": pag["titulo"], "pagina": pagina}
     enlace = {"texto": textos["enlace"].format(**datos), "url": f"{pag['pdf_url']}#page={pagina}"}
 
+    buscados = {p["sku"] for g in turno["grupos"] for p in g["productos"]}
+    malos = [s for s in skus if s not in buscados or s not in store.catalog_by_sku
+             or not _nombrado_en_pagina(store.catalog_by_sku[s]["name"], pag["texto"], store.catalog)]
+    # Una tarjeta que la página no nombra se quita sin rechazar: rechazarla gastaba los intentos
+    # de las citas (en vivo, 2 de 5 respuestas se fueron sin citas por insistir con el BLANCO).
+    if malos:
+        log.info("tarjeta descartada (la página no la nombra o no salió de search_catalog): %r", malos)
+    skus = [s for s in dict.fromkeys(skus) if s not in malos]
+
+    intro, texto = TARJETAS_FICHA[idioma]
+    tarjetas = [await show_product_card(store, s, texto.format(**datos), persist_image=persist_image) for s in skus]
+
+    def con_tarjetas(mensajes):
+        if not tarjetas:
+            return _fin(mensajes, handoff=True, enlace=enlace)
+        return _fin([*mensajes, intro], handoff=True, enlace=enlace, cards=tarjetas)
+
+    sin_citas = con_tarjetas([*vendedor, textos["sin_citas"].format(**datos)])
+
+    # Muy larga: error propio. En vivo las frases de Retex pasan de 250 caracteres y "no está en la
+    # página" hacía que el modelo reintentara la misma frase completa hasta irse sin citas.
+    larga = next((c for c in citas[:MAX_CITAS] if len(" ".join(c.split())) > LARGO_CITA[1] + 10), None)
+    if larga and not ultimo_intento:
+        turno["rechazos_citas"] += 1
+        raise ValueError(NADA_SE_MANDO + f'"{larga[:60]}…" is longer than {LARGO_CITA[1]} characters. Quote '
+                         "only the part that says which product and how — a piece of the sentence, word for word.")
     encontradas = [_cita_en_pagina(c, pag["texto"]) for c in citas[:MAX_CITAS]]
     mala = next((c for c, e in zip(citas, encontradas) if e is None), None)
     if not citas or mala is not None:
         if ultimo_intento:
-            return _fin([*vendedor, textos["sin_citas"].format(**datos)], handoff=True, enlace=enlace)
+            return sin_citas
         turno["rechazos_citas"] += 1
+        log.info("cita rechazada (no está en la página): %r", mala)
         if not citas:
             raise ValueError(NADA_SE_MANDO + "Pass 1 or 2 `citas` copied word for word from the page.")
         raise ValueError(NADA_SE_MANDO + f'"{mala}" is not on page {pagina} word for word, or it\'s shorter '
                          f"than {LARGO_CITA[0]} or longer than {LARGO_CITA[1]} characters. Copy a sentence from "
                          "the page exactly as it is — never summarize or reword it.")
 
-    return _fin([*vendedor, textos["con_citas"].format(**datos), *(f"“{e}”" for e in encontradas)],
-                handoff=True, enlace=enlace)
+    try:
+        seguras = await asyncio.gather(*(revisar_cita(e) for e in encontradas))
+    except anthropic.APIError:
+        log.exception("el revisor de citas falló; se manda la ficha sin citas")
+        return sin_citas  # ante la duda, no se muestra
+    riesgosa = next((e for e, ok in zip(encontradas, seguras) if not ok), None)
+    if riesgosa:
+        if ultimo_intento:
+            return sin_citas
+        turno["rechazos_citas"] += 1
+        log.info("cita rechazada (riesgosa): %r", riesgosa)
+        raise ValueError(NADA_SE_MANDO + f'"{riesgosa}" can\'t be shown alone: read out of the guide, '
+                         "it could lead the customer to do something dangerous. Pick a different sentence — "
+                         "a step that says which product to use and how.")
+
+    return con_tarjetas([*vendedor, textos["con_citas"].format(**datos), *(f"“{e}”" for e in encontradas),
+                         AVISO_CITAS[idioma]])
 
 
 def search_catalog_queries(store, queries, max_results=25):
@@ -1744,9 +1913,11 @@ mandar_a_vendedor_schema: ToolParam = {
         "WHEN TO CALL IT — `motivo`:\n"
         "- `diagnostico`: the customer describes a problem or symptom instead of a product (\"tengo "
         "humedad\", \"gotea la llave\"), a photo shows damage, the job needs several different "
-        "products, or it's code-related, structural, gas or high-voltage. Right away, without "
-        "searching the catalog or guessing the cause. If a guide in <fichas_disponibles> may cover it, "
-        "use `consultar_fichas` and `mandar_a_vendedor_con_ficha` instead.\n"
+        "products, or it's code-related, structural, gas or high-voltage. Without searching the "
+        "catalog or guessing the cause. If the store has guides (<fichas_disponibles>), call "
+        "`consultar_fichas` first — without it this motivo is rejected — and if a page is about "
+        "the problem, use `mandar_a_vendedor_con_ficha` instead, after searching the catalog for "
+        "the products that page names.\n"
         "- `trabajo_manual`: the customer wants the store to prepare the product (mix, tint, cut, "
         "copy). No card and no quantity math: the counter handles both.\n"
         "- `sin_dato`: the quantity depends on a `rendimiento` the brand's technical sheet doesn't "
@@ -1812,15 +1983,24 @@ mandar_a_vendedor_con_ficha_schema: ToolParam = {
         "plus what a manufacturer's guide says about their problem. Calling it ends your turn.\n\n"
         "WHEN TO CALL IT\n"
         "The customer describes a problem or a job (see `diagnostico`) and `consultar_fichas`, in "
-        "this turn, returned a page about it. If no page is about it, `mandar_a_vendedor` instead.\n\n"
+        "this turn, returned a page about it. Before calling it, `search_catalog` the products that "
+        "page names, to see which ones this store has. If no page is about it, `mandar_a_vendedor` "
+        "instead.\n\n"
         "WHAT TO PASS\n"
         "- `documento_id` and `pagina`: the page from `consultar_fichas` that answers it best.\n"
         "- `citas`: 1 or 2 sentences copied WORD FOR WORD from that page's `texto` (20–250 "
-        "characters each) — the ones that answer what the customer asked. Never summarize, "
-        "shorten or reword: a quote that isn't on the page is rejected.\n\n"
+        "characters each). Pick steps that tell the customer which product to use and how — the "
+        "product, how much, how to apply it — in the guide's order. A sentence that could lead the "
+        "customer to do something dangerous on their own (acids, solvents, gas, electricity, "
+        "drilling walls) is rejected: the salesperson explains those. Never summarize, shorten or "
+        "reword: a quote that isn't on the page is rejected.\n"
+        "- `skus`: the SKUs, from this turn's `search_catalog` results, of the products that page "
+        "names — only products the page really mentions, never a similar one of another brand. "
+        "Empty if the store has none of them.\n\n"
         "WHAT THE CUSTOMER SEES\n"
-        "The salesperson message, the guide's name and page, your quotes as the PDF says them, and "
-        "a button that opens the PDF on that page — all written by the app."
+        "The salesperson message, the guide's name and page, your quotes as the PDF says them, a "
+        "note to confirm with the salesperson, a card for each SKU (no quantity — the salesperson "
+        "confirms how much), and a button that opens the PDF on that page — all written by the app."
     ),
     "input_schema": {
         "type": "object",
@@ -1829,6 +2009,8 @@ mandar_a_vendedor_con_ficha_schema: ToolParam = {
             "pagina": {"type": "integer", "description": "`pagina` of the page, from `consultar_fichas`."},
             "citas": {"type": "array", "items": {"type": "string"}, "maxItems": 2,
                       "description": "1-2 sentences copied word for word from that page."},
+            "skus": {"type": "array", "items": {"type": "string"},
+                     "description": "SKUs from this turn's search_catalog of products the page names."},
         },
         "required": ["documento_id", "pagina", "citas"],
         "additionalProperties": False,
@@ -1888,7 +2070,7 @@ def nuevo_turno(messages=()):
     ya se dio el aviso de orden y cuántas opciones se rechazaron. Igual para las fichas: las
     páginas que regresó consultar_fichas y cuántas citas se rechazaron."""
     return {"grupos": [], "dichos": _lo_que_dijo_el_cliente(messages), "aviso_orden": False, "rechazos": 0,
-            "plantilla": None, "fichas": [], "rechazos_citas": 0}
+            "plantilla": None, "fichas": [], "rechazos_citas": 0, "consulto_fichas": False}
 
 
 def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_orden=None, buscar_fichas=None):
@@ -1920,12 +2102,13 @@ def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_
         "preguntar": lambda opciones, plantilla: preguntar(store, turno, opciones, plantilla),
         "preguntar_cantidad": lambda unidad: preguntar_cantidad(store, turno, unidad),
         "responder": lambda motivo: responder(store, motivo, buscar_orden),
-        "mandar_a_vendedor": lambda motivo: mandar_a_vendedor(store, motivo),
+        "mandar_a_vendedor": lambda motivo: mandar_a_vendedor(store, motivo, turno),
         "consultar_fichas": (
             lambda query: consultar_fichas(store, turno, query, buscar_fichas)
         ),
         "mandar_a_vendedor_con_ficha": (
-            lambda documento_id, pagina, citas: mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas)
+            lambda documento_id, pagina, citas, skus=():
+            mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas, skus, persist_image)
         ),
     }
 
@@ -1980,6 +2163,7 @@ async def _run_tools(content, funcs, usadas=frozenset(), texto_usuario=""):
             # ponytail: si no existe otro nombre real, el modelo inventa uno de relleno; el
             # filtro de <tools> ("¿es lo que pidió?") descarta lo que traiga sin relación.
             if (block.name == "search_catalog" and "search_catalog" not in usadas
+                    and "consultar_fichas" not in usadas  # los nombres de una ficha ya son del producto
                     and not _trae_otro_nombre(block.input.get("queries") or [])):
                 raise ValueError(
                     "Nothing was searched. The first search of every turn needs, in the same "
@@ -2194,13 +2378,15 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
         usadas |= {b.name for b in message.content if b.type == "tool_use"}
         messages.append({"role": "user", "content": results})
         if final:
-            # Si pregunta, no hay cards: las que pidió en la misma respuesta no se muestran.
+            # Si pregunta, no hay cards: las que pidió en la misma respuesta no se muestran. Solo
+            # las que armó el propio tool final (mandar_a_vendedor_con_ficha).
             eventos = [e for e in eventos if e["kind"] != "card_shown"]
+            eventos += [{"kind": "card_shown", "skus": [c["sku"]]} for c in final["cards"]]
         if log_event:
             for e in eventos:
                 await log_event(**e)
         if final:
-            yield cerrar(final["messages"], final["suggestions"], enlace=final.get("enlace"))
+            yield cerrar(final["messages"], final["suggestions"], final["cards"], enlace=final["enlace"])
             return
 
         cards.extend(new_cards)

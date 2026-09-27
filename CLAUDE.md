@@ -160,16 +160,49 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
 - **El schema de `consultar_fichas` no trae un ejemplo concreto de búsqueda.** Traía "manchas
   blancas → salitre eflorescencia humedad muro" y Haiku lo copiaba (metía "salitre" en preguntas de
   cisterna): el acierto bajó a 90% en una corrida. Misma lección que "Ejemplos en el system prompt".
-- **`mandar_a_vendedor_con_ficha`** (tool final, sin `strict` por los acentos): para síntomas y
-  trabajos que cubre una ficha. Lo que ve el cliente lo escribe el código: las 2 primeras líneas de
-  `VENDEDOR["diagnostico"]`, "Mientras, esto dice la guía de …", 1–2 citas y un botón al PDF
-  (`enlace` en el payload SSE, `renderEnlace` en `chat.html`). **Citas y no resumen**: una cita se
-  verifica en código (`_cita_en_pagina`: substring sin acentos, mayúsculas ni saltos de línea, de
-  20–250 caracteres) y se muestra con el texto del PDF, no con el del modelo; un resumen solo se
-  podría revisar con otra llamada al LLM. La página tiene que venir de `consultar_fichas` en el mismo
-  turno (`turno["fichas"]`). Rechazo = error y el modelo corrige; al `RECHAZOS_ANTES_DEL_RESPALDO`
-  intento se manda sin citas, o como `mandar_a_vendedor` si ni la página es válida — ir al vendedor
-  nunca se bloquea por una cita. Mismo evento `handoff`.
+- **Síntomas y trabajos: primero las fichas, después el vendedor** (decidido 2026-09-27). En una
+  tienda con fichas, `mandar_a_vendedor(diagnostico)` sin `consultar_fichas` antes en el turno se
+  rechaza (`turno["consulto_fichas"]`) — con solo el prompt, Haiku se saltaba las fichas 2 de 5
+  veces. Además la regla "Complex" de `SYSTEM_GENERIC` decía "right away, without searching" y le
+  ganaba al bullet de las fichas; se reescribió. Sin fichas asignadas, nada cambia.
+- **`mandar_a_vendedor_con_ficha`** (tool final, sin `strict` por los acentos): lo que ve el
+  cliente lo escribe el código, en este orden: las 2 primeras líneas de `VENDEDOR["diagnostico"]`,
+  "Mientras, esto dice la guía de …", 1–2 citas, el aviso `AVISO_CITAS` ("Esto es parte del
+  procedimiento completo… Confírmalo con el vendedor"), "De la guía, esto sí lo tenemos:" + las
+  tarjetas, y el botón al PDF (`enlace`; `chat.html` pinta tarjetas y luego el botón). Mismo evento
+  `handoff`; las tarjetas cuentan como `card_shown`.
+  - **Citas y no resumen**: `_cita_en_pagina` busca la cita en el texto guardado sin acentos,
+    mayúsculas, saltos de línea ni tipo de comillas, y tolera errores de copia (≥`SIMILITUD_CITA`
+    0.95 con un tramo de la página: en vivo Haiku escribió "desaprender" por "desprender"); se
+    muestra el tramo del PDF extendido a palabras completas, nunca lo que escribió el modelo. Un
+    resumen solo se podría revisar con otra llamada al LLM. Más de 250 caracteres tiene su propio
+    error ("cita solo una parte"): las frases de Retex son largas y "no está en la página" hacía
+    que reintentara la misma frase.
+  - **Revisor de citas** (`revisar_cita`, `REVISOR_CITAS`): una llamada corta a Haiku por cita
+    (~$0.0005), "¿leída sola puede llevar al cliente a algo peligroso?" (ácidos, solventes, gas,
+    electricidad, calor, demoler). Salió de probar: con solo el prompt de `citas`, Haiku citaba el
+    paso del ácido muriático 2 de 3 veces en "tengo salitre" — es la única frase de la página que
+    dice "SALITRE". Sin listas de palabras (decisión del usuario: no escalan con cientos de PDFs).
+    Ejemplos sacados de las fichas de Retex; eval con 18 frases fuera de los ejemplos (otras marcas y
+    otros riesgos): 18/18 después de aceptar herramientas de mano como seguras (el cepillo de
+    alambre salía riesgoso). Lo que no sea exactamente "SEGURA" cuenta como riesgosa, y si la API
+    falla se manda sin citas. Techo conocido: es cauteloso ("ranurar la grieta" salió riesgoso).
+  - **Tarjetas** (`skus`): solo productos que salieron del `search_catalog` del turno y que la
+    página nombra (`_nombrado_en_pagina`): una palabra del nombre que sale en la página (con
+    `_igual`, que tolera abreviaturas del POS) y es distintiva en el catálogo (≤ max(5, 1%) de los
+    productos: "SELLOTEX" sí, "gris" no). Si la página distingue variantes del mismo producto (dice
+    GRIS y el catálogo tiene GRIS y BLANCO), la tarjeta tiene que ser la variante que nombra; si no
+    las distingue (saco/cubeta), pasan todas. Sin cantidad: la confirma el vendedor. Una tarjeta que
+    no cumple **se quita sin error** — rechazarla gastaba los intentos de las citas y 2 de 5
+    respuestas se iban sin citas. La primera `search_catalog` del turno no necesita "otro nombre"
+    si ya hubo `consultar_fichas`: los nombres de una ficha ya son del producto.
+  - La página tiene que venir de `consultar_fichas` en el mismo turno (`turno["fichas"]`). Una cita
+    rechazada = error y el modelo corrige; al `RECHAZOS_ANTES_DEL_RESPALDO` intento se manda sin
+    citas (con las tarjetas), o como `mandar_a_vendedor` si ni la página es válida — ir al vendedor
+    nunca se bloquea. Cada rechazo y cada tarjeta descartada queda en el log (`cita rechazada`,
+    `tarjeta descartada`) para medir en producción.
+  - Prueba en vivo final (2026-09-27, tienda local con 3 productos Retex): 3/3 con citas útiles,
+    sin el ácido, tarjetas correctas.
 - **El PDF vive en Postgres** (`documentos.pdf`, `bytea`) y lo sirve `GET /public/documentos/{id}.pdf`
   (público: son fichas que el fabricante ya publica). No en Vercel Blob: son ~200 KB y así se prueba
   igual en local, donde no hay `BLOB_READ_WRITE_TOKEN`.

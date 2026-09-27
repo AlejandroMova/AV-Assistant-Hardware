@@ -1901,8 +1901,9 @@
             loadingEl._label.remove();
             loadingEl.remove();
             (data.messages || []).forEach((texto) => addMessage("assistant", texto));
-            renderEnlace(data.enlace);
+            // Con ficha: "…esto sí lo tenemos:" -> tarjetas -> botón a la guía.
             renderProductCards(data.cards);
+            renderEnlace(data.enlace);
             renderSuggestions(data.suggestions);
           }
         }
