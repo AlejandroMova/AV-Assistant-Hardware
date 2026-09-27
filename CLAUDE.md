@@ -141,7 +141,7 @@ aquí son los PDFs del fabricante, que sube el superadmin en `/superadmin/docume
 tienda** en `/superadmin/[tid]/catalogo`. Todos los planes. Nunca deciden qué productos hay: un
 producto que sale en una ficha solo existe en la tienda si `search_catalog` lo encuentra.
 
-- **Chunk = una página.** `documentos_routes.extraer_paginas` (pypdf) + `limpiar_paginas` (quita
+- **Chunk = una página.** `documentos_routes.extraer_paginas` (pdfminer.six — con pypdf los títulos salían todos arriba de la página, lejos de su sección) + `limpiar_paginas` (quita
   las líneas repetidas en ≥50% de las páginas, contando los números como iguales: "Pág. 3 / 5").
   El superadmin revisa y corrige el texto de cada página antes de guardar: ese texto es lo que lee
   el modelo y contra lo que se verifican las citas. Página vacía = no se guarda, pero las demás

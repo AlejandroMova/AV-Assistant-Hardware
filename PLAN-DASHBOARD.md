@@ -1633,7 +1633,7 @@ productos hay (eso sigue saliendo solo de `search_catalog`):
   `GET /public/documentos/{id}.pdf`), tools en `agent.py` + espejo en `main.ipynb`,
   `/superadmin/documentos` (subir + revisar texto por página + biblioteca) y la tarjeta
   "Fichas técnicas (PDF)" en `/superadmin/[tid]/catalogo`, link en `chat.html`.
-- Cambios contra el plan, por lo que salió al construirlo: el PDF va en Postgres y no en Vercel Blob
+- Cambios contra el plan, por lo que salió al construirlo: pdfminer.six en vez de pypdf (con pypdf los títulos de sección quedaban todos arriba de la página); el PDF va en Postgres y no en Vercel Blob
   (no hay `BLOB_READ_WRITE_TOKEN` local, así no se podía probar); `consultar_fichas` ya no filtra por
   documento (en el eval Haiku escogió la ficha equivocada y el filtro nunca ayudó).
 - `eval_fichas.py`: 97% de acierto en top 3 (30 preguntas, 3 corridas) con búsqueda de texto de

@@ -18,8 +18,8 @@ from collections import Counter
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from pypdf import PdfReader
-from pypdf.errors import PdfReadError
+from pdfminer.high_level import extract_pages
+from pdfminer.layout import LTTextContainer
 
 import auth
 import db
@@ -32,10 +32,16 @@ MIN_CARACTERES = 20  # menos que esto en una página = escaneada o de puras imá
 
 
 def extraer_paginas(pdf: bytes) -> list[str]:
-    """Texto de cada página del PDF, en orden. 400 si no es un PDF que se pueda leer."""
+    """Texto de cada página del PDF, en orden. 400 si no es un PDF que se pueda leer.
+
+    pdfminer.six y no pypdf: pypdf saca el texto en el orden en que el PDF lo dibuja, y en las
+    fichas de Retex los títulos de las franjas azules se dibujan antes que los párrafos -- salían
+    todos juntos arriba de la página, lejos de su sección. Su modo "layout" los acomodaba pero
+    pegaba palabras ("librede", "utilizaruna"). pdfminer agrupa por posición en la página."""
     try:
-        return [p.extract_text() or "" for p in PdfReader(io.BytesIO(pdf)).pages]
-    except (PdfReadError, ValueError) as e:
+        return ["".join(el.get_text() for el in pagina if isinstance(el, LTTextContainer))
+                for pagina in extract_pages(io.BytesIO(pdf))]
+    except Exception as e:  # pdfminer truena con tipos distintos según qué tan roto venga el archivo
         raise HTTPException(400, f"no se pudo leer el PDF: {e}")
 
 

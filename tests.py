@@ -1325,6 +1325,29 @@ def test_limpiar_paginas():
     assert limpiar_paginas(["Sellotex\nA", "Sellotex\nB"]) == ["Sellotex\nA", "Sellotex\nB"]
 
 
+def test_extraer_paginas():
+    """Una entrada por página, en orden, con los títulos junto a su párrafo; un archivo que no es
+    PDF da 400 en vez de tronar el servidor."""
+    from fastapi import HTTPException
+    from fpdf import FPDF
+    from documentos_routes import extraer_paginas
+
+    pdf = FPDF()
+    pdf.set_font("helvetica", size=12)
+    for titulo, texto in (("LIMPIEZA", "Cepillar la superficie."), ("APLICACION", "Aplicar la primera capa.")):
+        pdf.add_page()
+        pdf.cell(0, 10, titulo, new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(0, 10, texto)
+    paginas = extraer_paginas(bytes(pdf.output()))
+    assert [p.split() for p in paginas] == [["LIMPIEZA", "Cepillar", "la", "superficie."],
+                                           ["APLICACION", "Aplicar", "la", "primera", "capa."]], paginas
+    try:
+        extraer_paginas(b"esto no es un pdf")
+        raise AssertionError("aceptó un archivo que no es PDF")
+    except HTTPException as e:
+        assert e.status_code == 400
+
+
 def test_fichas_en_prompt_de_tienda():
     """Las fichas asignadas van en <store_profile>; sin fichas, el bloque ni aparece y el
     prompt de la tienda queda byte por byte igual que antes (no se rompe su caché)."""
@@ -1600,6 +1623,7 @@ if __name__ == "__main__":
     test_quoting_totales()
     test_orden_toma_precio_del_catalogo()
     test_limpiar_paginas()
+    test_extraer_paginas()
     test_fichas_en_prompt_de_tienda()
     test_consultar_fichas()
     test_mandar_a_vendedor_con_ficha()
