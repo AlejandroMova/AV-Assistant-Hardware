@@ -2207,9 +2207,18 @@ def _stream_kwargs(messages, store, modelo=None):
         # max_tokens — con 4000 se cortaría a media respuesta.
         max_tokens=4000 if modelo == "claude-haiku-4-5" else 16000,
         system=[
-            {"type": "text", "text": SYSTEM_GENERIC, "cache_control": {"type": "ephemeral"}},
-            {"type": "text", "text": build_system_store(store), "cache_control": {"type": "ephemeral"}},
-            *([{"type": "text", "text": especial, "cache_control": {"type": "ephemeral"}}]
+            # 1 hora: tools + SYSTEM_GENERIC (~14.6k tokens) son iguales para TODAS las tiendas, así
+            # que el tráfico de cualquiera lo mantiene vivo. Escribirlo cuesta 2x en vez de 1.25x,
+            # pero solo se reescribe si toda la plataforma pasa una hora sin clientes (con 5 min, cada
+            # hueco de 5+ min lo reescribía). Tiene que ir antes que las marcas de 5 min: la API
+            # exige que las de mayor duración vayan primero.
+            {"type": "text", "text": SYSTEM_GENERIC, "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+            # Lo de la tienda, también 1 hora: se escribe una vez y se lee con cada cliente, y en una
+            # ferretería típica pasan 5-60 min entre clientes -- con 5 min se reescribía con casi
+            # cada uno. Pierde centavos solo en tiendas con menos de un cliente por hora (análisis
+            # 2026-09-27; medir con los huecos entre user_message en `events`).
+            {"type": "text", "text": build_system_store(store), "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+            *([{"type": "text", "text": especial, "cache_control": {"type": "ephemeral", "ttl": "1h"}}]
               if (especial := build_special_request(store)) else []),
         ],
         tools=tools_for(modelo),
@@ -2221,6 +2230,8 @@ def _stream_kwargs(messages, store, modelo=None):
         messages=messages,
         # Caché del historial: lo ya mandado (resultados de búsqueda incluidos) se cobra a
         # 10% en la siguiente llamada. Con special_request son 4 marcas = el máximo.
+        # Se queda en 5 min a propósito: el historial escribe algo nuevo en cada turno, y con
+        # 1 hora cada turno pagaría 2x para ganar solo cuando el cliente tarda 5+ min en contestar.
         # ponytail: pasando MAX_HISTORY la ventana se recorre y cada turno reescribe el
         # caché (1.25x); recortar por bloques si las pláticas largas pesan.
         cache_control={"type": "ephemeral"},

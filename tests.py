@@ -176,6 +176,11 @@ def test_cache_del_historial():
     st.special_request = "Todo se pide en el mostrador."
     kw = agent._stream_kwargs([], st)
     assert kw["cache_control"] == {"type": "ephemeral"}
+    # El system (común y de la tienda) dura 1 hora; el historial, 5 minutos, y va al final (si una
+    # marca de 1 hora va después de una de 5, la API regresa 400).
+    ttls = [b["cache_control"].get("ttl", "5m") for b in kw["system"] if "cache_control" in b]
+    assert ttls == ["1h", "1h", "1h"], ttls
+    assert "ttl" not in kw["cache_control"]  # historial: 5 min
     # Flujo cerrado: toda respuesta es un tool (fijo, no rompe el caché).
     assert kw["tool_choice"] == {"type": "any"}
     marcas = (sum("cache_control" in b for b in kw["system"])
@@ -925,7 +930,7 @@ def test_special_request():
     assert bloque.startswith("<special_client_request>") and "Todo se pide en el mostrador." in bloque
     system = agent._stream_kwargs([], st)["system"]
     assert len(system) == 3 and system[-1]["text"] == bloque
-    assert system[-1]["cache_control"] == {"type": "ephemeral"}
+    assert system[-1]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
 
     assert "store_special_request" in NB, "main.ipynb no espejó store_special_request"
     assert "SYSTEM_SPECIAL_REQUEST" in NB, "main.ipynb no espejó el bloque <special_client_request>"
