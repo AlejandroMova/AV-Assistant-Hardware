@@ -150,7 +150,7 @@ For a simple request:
 2. Read `diferencias` in every group's `coincidencias`. They list words from the products' names that separate them from each other, with how many products have each — the options of every question come from there and from the product names, and every word of an option must appear together in the name of one product from the results. Consider every group that could fit what the customer asked for, not just the products whose name matches best: the customer's word is often not the store's name for what they need.
 
 3. Narrow down with `preguntar` — one question per turn, and only if the answer changes WHICH product you show:
-   - First the kind of product: its type, use, material or color (plantillas `tipo`, `necesidad`, `uso`, `material`, `color`). Offer every kind the search found that could be what the customer needs.
+   - First the kind of product: its type, use, material or color (plantillas `tipo`, `necesidad`, `uso`, `material`, `color`). If the customer named something general ("<producto>"), offer the kinds the search found. If they named a specific kind ("<tipo A> <producto>"), they already chose it: ask about the variants of THAT product. Offer other products from `diferencias` only when they could really be what the customer is looking for.
    - Only once the kind is settled, its size or presentation (plantillas `medida`, `presentacion`).
    - If `diferencias` doesn't show a difference, don't ask: show the cards.
    - When the difference is a matter of taste (finish, the color of a handle), don't ask — show a card for each option.
@@ -795,40 +795,34 @@ def _ya_pregunto_tipo(messages):
     return False
 
 
-def _tipos_de_la_busqueda(grupos):
-    """(tipos, otros): las diferencias sin número de la primera búsqueda del turno. `otros` son
-    las del grupo parcial más específico -- en "placa aislante", el grupo "aislante" (9) y no el
-    "placa" (129) --: otros productos que podrían ser lo que el cliente necesita (tubo,
-    colchoneta). `tipos` = las del grupo completo + `otros`."""
+def _tipos_de_lo_que_pidio(grupos):
+    """Las diferencias sin número del grupo de lo que pidió el cliente: la primera búsqueda del
+    turno (sus palabras) y, dentro de ella, la combinación con todas sus palabras. En "placa
+    aislante": baja, densidad -- variantes de la placa. Los grupos de otros productos ("aislante":
+    tubo, colchoneta) no cuentan: si pidió placa, ya escogió el tipo (decidido 2026-09-27). Si
+    pidió algo tan específico que este grupo no tiene diferencias, la medida va directo."""
     if not grupos or not grupos[0]["coincidencias"]:
-        return [], []
-    coincidencias = grupos[0]["coincidencias"]  # más palabras primero, luego el más chico
-    completo = coincidencias[0]
-    parciales = [c for c in coincidencias if len(c["palabras"].split()) < len(completo["palabras"].split())]
-    sin_numero = lambda c: [w for w in c["diferencias"] if not _es_medida(w)]
-    otros = sin_numero(min(parciales, key=lambda c: c["total"])) if parciales else []
-    return list(dict.fromkeys(sin_numero(completo) + otros)), otros
+        return []
+    completo = grupos[0]["coincidencias"][0]  # más palabras primero
+    return [w for w in completo["diferencias"] if not _es_medida(w)]
 
 
 def _aviso_de_orden(opciones, plantilla, turno):
     """Tipo antes que medida: un AVISO por turno, no un bloqueo. Si el modelo manda lo mismo
     otra vez, pasa -- revisó las diferencias y decidió que no hay tipo que preguntar (p.ej.
-    solo hay líneas o marcas del POS: "lisboa", "light"). -> texto del aviso, o None."""
+    solo hay líneas o marcas del POS: "lisboa", "light"). -> texto del aviso, o None.
+    Ofrecer productos de otros grupos (colchoneta cuando pidió placa) no es regla: el prompt
+    lo deja a criterio del modelo, solo si de verdad pueden ser lo que busca."""
     if turno["aviso_orden"] or turno["ya_tipo"]:
         return None
-    tipos, otros = _tipos_de_la_busqueda(turno["grupos"])
+    tipos = _tipos_de_lo_que_pidio(turno["grupos"])
     es_de_medida = plantilla in PLANTILLAS_DE_MEDIDA or any(_es_medida(p) for o in opciones for p in _piezas(o))
     if es_de_medida and tipos:
         medida = next((o for o in opciones if any(_es_medida(p) for p in _piezas(o))), opciones[0])
-        return (f'"{medida}" is a size, and you haven\'t asked which kind of product they need. This search '
-                f"also found: {', '.join(tipos)}. Ask which kind first with `preguntar`; ask the size after the "
-                "customer picks. If none of those words is a kind of product a customer would recognize (a "
-                "product line or a brand), send the same call again and it will go through.")
-    ofrecidos = [p for o in opciones for p in _piezas(o)]
-    if not es_de_medida and otros and not any(_igual(p, t) for p in ofrecidos for t in otros):
-        return (f"This search also found {', '.join(otros)}, and your options offer none of them. Include "
-                "them — the customer may need one of those instead. If none of them is a kind of product, "
-                "send the same call again and it will go through.")
+        return (f'"{medida}" is a size, and you haven\'t asked which kind they need. What the customer asked '
+                f"for comes in: {', '.join(tipos)}. Ask which one first with `preguntar`; ask the size after "
+                "the customer picks. If none of those words is a kind a customer would recognize (a product "
+                "line or a brand), send the same call again and it will go through.")
     return None
 
 
@@ -1494,9 +1488,10 @@ preguntar_schema: ToolParam = {
         "which product you show. Calling it ends your turn: the customer answers on the next one.\n\n"
         "ORDER\n"
         "The kind of product first (`tipo`, `necesidad`, `uso`, `material`, `color`), then its size "
-        "or presentation (`medida`, `presentacion`). If the search found other kinds of product that "
-        "could be what the customer needs (another group in `coincidencias` with `diferencias`), "
-        "your first question offers them.\n\n"
+        "or presentation (`medida`, `presentacion`). The kinds come from the `diferencias` of what the "
+        "customer asked for; a customer who asked for a specific kind already chose it, so ask about "
+        "its variants. Offer other products from other groups only if they could really be what the "
+        "customer is looking for. If what they asked for has no kinds to choose from, ask the size.\n\n"
         "INPUT\n"
         "- `opciones`: 2 or more, in lowercase, each one a few words. Build each option from "
         "`diferencias`, the product names and your own searches of this turn — \"colchoneta "

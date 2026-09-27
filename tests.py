@@ -973,6 +973,7 @@ def _store_aislantes():
     return _fake_store([
         fila("P1", "PLACA AISLANTE 1'' 1.22 X 2.44 12KG BAJA DENSIDAD"),
         fila("P2", "PLACA AISLANTE 1/2X1.22X2.44 ALTA DENSID"),
+        fila("P3", "PLACA AISLANTE 2'' 1.22 X 2.44 12KG BAJA DENSIDAD"),
         fila("C1", "R-13 COLCHONETA AISLANTE 4\" X 1.83"),
         fila("C2", "R-19 COLCHONETA AISLANTE 6\" X 1.83"),
         fila("T1", "AISLANTE PARA TUBO 1/2''"),
@@ -1067,26 +1068,29 @@ def test_preguntar_valida_contra_el_catalogo():
 
 
 def test_tipo_antes_que_medida():
-    """Captura de producción (2026-09-26): "placa aislante" -> preguntó 1/2", 1", 2" sin ofrecer
-    colchoneta ni tubo. La medida antes del tipo recibe UN aviso por turno; si el modelo manda
-    lo mismo otra vez, pasa (solo había ruido del POS). Números en una pregunta de "tipo"
-    cuentan como medida; la pregunta de tipo tiene que ofrecer los otros tipos."""
+    """Captura de producción (2026-09-26): "placa aislante" -> preguntó 1/2", 1", 2" sin preguntar
+    el tipo. La medida antes del tipo recibe UN aviso por turno; si el modelo manda lo mismo otra
+    vez, pasa (solo había ruido del POS). Números en una pregunta de "tipo" cuentan como medida.
+    Los tipos son las variantes de LO QUE PIDIÓ (baja/alta densidad de la placa), no otros
+    productos (tubo, colchoneta): si pidió placa, ya escogió (decidido 2026-09-27)."""
     st = _store_aislantes()
     turno = agent.nuevo_turno()
     agent.tool_funcs(st, turno=turno)["search_catalog"](["placa aislante", "unicel"])
 
-    for opciones, plantilla, aviso in ((['1/2"', '1"'], "medida", "is a size"),
-                                       (['1/2"', '1"'], "tipo", "is a size"),
-                                       (["placa aislante", "placa"], "tipo", "offer none of them")):
+    for opciones, plantilla in ((['1/2"', '1"'], "medida"), (['1/2"', '1"'], "tipo")):
         turno["aviso_orden"] = False
         try:
             agent.preguntar(st, turno, opciones, plantilla)
             raise AssertionError(f"no avisó: {opciones} {plantilla}")
         except ValueError as e:
-            assert aviso in str(e) and "tubo" in str(e) and "colchoneta" in str(e), str(e)
+            assert "is a size" in str(e) and "baja" in str(e), str(e)
+            assert "tubo" not in str(e) and "colchoneta" not in str(e), "otros productos no son tipos de la placa"
     # Insiste en el mismo turno: pasa.
     fin = agent.preguntar(st, turno, ['1/2"', '1"'], "medida")
     assert fin["messages"] == ['Lo tenemos en 1/2" y 1". ¿Qué medida necesitas?']
+    # Una pregunta de tipo sobre las variantes de la placa, sin tubo ni colchoneta: pasa sin aviso.
+    turno["aviso_orden"] = False
+    assert agent.preguntar(st, turno, ["placa baja densidad", "placa alta densidad"], "tipo")["messages"]
 
     # Ya hubo pregunta de tipo en la conversación: la medida pasa sin aviso.
     historial = [{"role": "assistant", "content": [_uso("q1", "preguntar", opciones=["placa", "tubo"], plantilla="tipo")]},
@@ -1099,11 +1103,11 @@ def test_tipo_antes_que_medida():
     historial[1]["content"][0]["is_error"] = True
     assert not agent.nuevo_turno(historial)["ya_tipo"]
 
-    # Sin otros tipos (solo tubos, que difieren en medida): la medida va directo.
-    solo_tubos = _fake_store([r for r in st.catalog if r["sku"] in ("T1", "T2")])
+    # Lo que pidió no tiene diferencias de tipo (los tubos solo difieren en medida): la medida va
+    # directo, aunque la búsqueda también haya traído otros productos (placas, colchonetas).
     turno = agent.nuevo_turno()
-    agent.tool_funcs(solo_tubos, turno=turno)["search_catalog"](["aislante tubo", "armaflex"])
-    assert agent.preguntar(solo_tubos, turno, ['1/2"', '1"'], "medida")["messages"]
+    agent.tool_funcs(st, turno=turno)["search_catalog"](["aislante tubo", "armaflex"])
+    assert agent.preguntar(st, turno, ['1/2"', '1"'], "medida")["messages"]
 
 
 def test_preguntar_cierra_el_turno():

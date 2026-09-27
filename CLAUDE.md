@@ -227,14 +227,19 @@ sin decidirlo.
   pasos, siempre sobre el producto, nunca sobre la situación del cliente (eso es diagnosticar
   → vendedor). Los m² van al final (cambian cuánto, no cuál). Diferencias de gusto (acabado)
   no se preguntan: una card por opción.
-  **Producto genérico sin tipo ni uso** ("placa aislante" y nada más): se busca de inmediato y
-  se pregunta por los tipos encontrados, con "si no sabes, no hay problema, te muestro
-  opciones". Por qué, en orden: (a) buscaba directo y preguntaba el grosor, descartando rollos
-  y aislantes de tubo; (b) se cambió a preguntar antes de buscar, y en producción la pregunta
-  salió de memoria ("¿para tuberías, muros o techo?") y la segunda también ("¿placa rígida de
-  poliestireno o rollo de fibra de vidrio?"), con materiales que el catálogo no dice — el paso
-  1 permitía dos preguntas de memoria. De ahí: una sola pregunta previa, solo de uso, y las
-  opciones de producto siempre después de `search_catalog`.
+  **Producto genérico vs. tipo concreto** (decidido 2026-09-27). Si el cliente nombra algo
+  genérico ("aislante", "pegamento"), se busca y se pregunta por los tipos que salieron (placa,
+  colchoneta, tubo...). Si nombra un tipo concreto ("placa aislante"), ya escogió el tipo: se
+  pregunta por las variantes de ESE producto (baja/alta densidad) y después la medida — no se le
+  ofrecen otros productos que no pidió (tubo, colchoneta). Si lo que pidió es tan específico
+  que sus resultados no tienen `diferencias` de tipo, se pregunta directo la medida o se
+  muestra la card. Antes "placa aislante" se trataba como genérico y se le ofrecían tubo y
+  colchoneta; se cambió porque una placa no es un rollo ni un aislante para tubo.
+  Historia de por qué las opciones salen siempre de la búsqueda: (a) buscaba directo y
+  preguntaba el grosor sin preguntar nada del tipo; (b) se cambió a preguntar antes de buscar,
+  y en producción la pregunta salió de memoria ("¿para tuberías, muros o techo?") y la segunda
+  también ("¿placa rígida de poliestireno o rollo de fibra de vidrio?"), con materiales que el
+  catálogo no dice. De ahí: las opciones de producto siempre después de `search_catalog`.
 - **Complejo (al vendedor, sin preguntar nada):** el cliente describe un problema o síntoma en
   vez de un producto ("tengo humedad", "gotea la llave"), o el trabajo necesita varios
   productos distintos. Se decide por lo que dice el cliente, no por contar preguntas. Respuesta: que hable con un vendedor en el mostrador, y que si ya
