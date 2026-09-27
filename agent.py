@@ -787,22 +787,18 @@ def _a_validar(opcion):
             if _es_medida(p) or (len(p) >= 3 and p not in _CONECTORES and p not in _UNIDADES)]
 
 
-def _ya_pregunto_tipo(messages):
-    """¿Ya hubo en la conversación una pregunta de tipo que sí le llegó al cliente? Un
-    `preguntar` con plantilla que no es de medida y sin números en sus opciones, cuyo
-    tool_result no fue error."""
-    errores = {b.get("tool_use_id") for m in messages if m["role"] == "user" and isinstance(m["content"], list)
-               for b in m["content"] if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error")}
+def _lo_que_dijo_el_cliente(messages):
+    """Piezas de todo lo que el cliente escribió (o tocó en un chip) en la conversación. Los
+    tool_result no cuentan: esos no los escribió él."""
+    textos = []
     for m in messages:
-        if m["role"] != "assistant" or not isinstance(m["content"], list):
+        if m["role"] != "user":
             continue
-        for b in m["content"]:
-            if (isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "preguntar"
-                    and b.get("id") not in errores
-                    and b["input"].get("plantilla") not in PLANTILLAS_DE_MEDIDA
-                    and not any(_es_medida(p) for o in b["input"].get("opciones", []) for p in _piezas(o))):
-                return True
-    return False
+        if isinstance(m["content"], str):
+            textos.append(m["content"])
+        elif not any(isinstance(b, dict) and b.get("type") == "tool_result" for b in m["content"]):
+            textos += [b.get("text", "") for b in m["content"] if isinstance(b, dict)]
+    return [p for t in textos for p in _piezas(t)]
 
 
 def _tipos_de_lo_que_pidio(grupos):
@@ -822,10 +818,15 @@ def _aviso_de_orden(opciones, plantilla, turno):
     otra vez, pasa -- revisó las diferencias y decidió que no hay tipo que preguntar (p.ej.
     solo hay líneas o marcas del POS: "lisboa", "light"). -> texto del aviso, o None.
     Ofrecer productos de otros grupos (colchoneta cuando pidió placa) no es regla: el prompt
-    lo deja a criterio del modelo, solo si de verdad pueden ser lo que busca."""
-    if turno["aviso_orden"] or turno["ya_tipo"]:
+    lo deja a criterio del modelo, solo si de verdad pueden ser lo que busca.
+    Se revisa en cada turno, no una vez por conversación: "aislante" -> "Placa aislante" todavía
+    tiene baja/alta densidad por escoger (salió en producción: se fue directo a la medida). Pasa
+    en cuanto el cliente ya dijo uno de los tipos ("alta densidad")."""
+    if turno["aviso_orden"]:
         return None
     tipos = _tipos_de_lo_que_pidio(turno["grupos"])
+    if any(_igual(t, d) for t in tipos for d in turno["dichos"]):
+        return None  # ya escogió uno
     es_de_medida = plantilla in PLANTILLAS_DE_MEDIDA or any(_es_medida(p) for o in opciones for p in _piezas(o))
     if es_de_medida and tipos:
         medida = next((o for o in opciones if any(_es_medida(p) for p in _piezas(o))), opciones[0])
@@ -1706,9 +1707,9 @@ def tools_for(modelo: str) -> list:
 
 def nuevo_turno(messages=()):
     """Lo que los tools recuerdan durante UN turno: lo que regresó search_catalog (de ahí
-    salen las opciones de `preguntar`), si ya hubo pregunta de tipo en la conversación, si
+    salen las opciones de `preguntar`), lo que ha dicho el cliente (ver _aviso_de_orden), si
     ya se dio el aviso de orden y cuántas opciones se rechazaron."""
-    return {"grupos": [], "ya_tipo": _ya_pregunto_tipo(messages), "aviso_orden": False, "rechazos": 0,
+    return {"grupos": [], "dichos": _lo_que_dijo_el_cliente(messages), "aviso_orden": False, "rechazos": 0,
             "plantilla": None}
 
 

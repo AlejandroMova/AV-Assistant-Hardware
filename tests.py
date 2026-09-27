@@ -1097,16 +1097,28 @@ def test_tipo_antes_que_medida():
     turno["aviso_orden"] = False
     assert agent.preguntar(st, turno, ["placa baja densidad", "placa alta densidad"], "tipo")["messages"]
 
-    # Ya hubo pregunta de tipo en la conversación: la medida pasa sin aviso.
-    historial = [{"role": "assistant", "content": [_uso("q1", "preguntar", opciones=["placa", "tubo"], plantilla="tipo")]},
-                 {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "q1", "content": "{}", "is_error": False}]}]
-    turno = agent.nuevo_turno(historial)
-    assert turno["ya_tipo"]
-    agent.tool_funcs(st, turno=turno)["search_catalog"](["placa aislante", "unicel"])
-    assert agent.preguntar(st, turno, ['1/2"', '1"'], "medida")["messages"]
-    # Una pregunta de tipo que fue RECHAZADA no cuenta.
-    historial[1]["content"][0]["is_error"] = True
-    assert not agent.nuevo_turno(historial)["ya_tipo"]
+    # Captura de producción (2026-09-27): "aislante" -> tipo (placa, colchoneta, tubo) -> el cliente
+    # toca "Placa aislante" -> se fue directo a la medida, aunque la placa todavía tiene baja/alta
+    # densidad. El aviso se revisa en cada turno, contra lo que el cliente ya dijo.
+    def turno_tras(*dichos_del_cliente):
+        historial = []
+        for texto in dichos_del_cliente:
+            historial += [{"role": "user", "content": texto},
+                          {"role": "assistant", "content": [{"type": "text", "text": "..."}]}]
+        turno = agent.nuevo_turno(historial)
+        agent.tool_funcs(st, turno=turno)["search_catalog"](["placa aislante", "unicel"])
+        return turno
+
+    try:
+        agent.preguntar(st, turno_tras("aislante", "Placa aislante"), ['1/2"', '1"'], "medida")
+        raise AssertionError("se fue a la medida sin preguntar la densidad")
+    except ValueError as e:
+        assert "baja" in str(e), str(e)
+    # Ya dijo un tipo ("alta densidad", tocando el chip): la medida pasa sin aviso.
+    assert agent.preguntar(st, turno_tras("aislante", "Placa aislante alta densidad"), ['1/2"', '1"'], "medida")["messages"]
+    # Un tool_result no es algo que el cliente dijo.
+    tool_result = [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "x", "content": "baja densidad"}]}]
+    assert agent.nuevo_turno(tool_result)["dichos"] == []
 
     # Lo que pidió no tiene diferencias de tipo (los tubos solo difieren en medida): la medida va
     # directo, aunque la búsqueda también haya traído otros productos (placas, colchonetas).
