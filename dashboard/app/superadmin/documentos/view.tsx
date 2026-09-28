@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Trash2, UploadCloud } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -36,7 +37,11 @@ function tituloDeArchivo(nombre: string) {
   return nombre.replace(/\.pdf$/i, "").replace(/^[\d\s._-]+/, "").trim();
 }
 
-function SubirDocumento({ marcas }: { marcas: string[] }) {
+// Una fila por archivo cuando se suben varios a la vez.
+type Fila = { nombre: string; estado: string; error?: boolean };
+
+function SubirDocumento({ documentos }: { documentos: Documento[] }) {
+  const marcas = Array.from(new Set(documentos.map((d) => d.marca)));
   const [file, setFile] = useState<File | null>(null);
   const [marca, setMarca] = useState("");
   const [titulo, setTitulo] = useState("");
@@ -45,10 +50,66 @@ function SubirDocumento({ marcas }: { marcas: string[] }) {
   const [error, setError] = useState("");
   const [hecho, setHecho] = useState("");
   const [busy, setBusy] = useState(false);
+  const [lote, setLote] = useState<Fila[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
 
+  const sinMarca = !marca.trim();
+
+  // Un PDF: se revisa el texto antes de guardar. Varios: se guardan tal cual salen (decisión del usuario).
+  function elegir(lista: FileList | null | undefined) {
+    const files = Array.from(lista ?? []);
+    if (sinMarca || busy || !files.length) return;
+    if (files.length === 1) pick(files[0]);
+    else subirVarios(files);
+  }
+
+  // ponytail: uno por uno -- cada guardado llama a Voyage, y en paralelo choca con su límite por minuto.
+  async function subirVarios(files: File[]) {
+    setFile(null);
+    setPaginas(null);
+    setWarnings([]);
+    setError("");
+    setHecho("");
+    const m = marca.trim();
+    // Re-subir una carpeta no duplica: misma marca + título = ya estaba.
+    const existentes = new Set(documentos.map((d) => `${d.marca}|${d.titulo}`.toLowerCase()));
+    const filas: Fila[] = files.map((f) => ({ nombre: f.name, estado: "pendiente" }));
+    const poner = (i: number, estado: string, error = false) => {
+      filas[i] = { ...filas[i], estado, error };
+      setLote([...filas]);
+    };
+    setLote([...filas]);
+    setBusy(true);
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const titulo = tituloDeArchivo(f.name) || f.name;
+      const clave = `${m}|${titulo}`.toLowerCase();
+      if (existentes.has(clave)) {
+        poner(i, "ya estaba en la biblioteca");
+        continue;
+      }
+      try {
+        poner(i, "leyendo…");
+        const r = await alBackend<Extraccion>("/api/admin/documentos/extraer", f, "application/pdf");
+        const pags = r.paginas ?? [];
+        poner(i, "guardando…");
+        const body = JSON.stringify({ marca: m, titulo, pdf_base64: await aBase64(f), paginas: pags });
+        await alBackend("/api/admin/documentos", body, "application/json");
+        existentes.add(clave);
+        const vacias = r.warnings?.length ? ` · ${r.warnings.length} casi sin texto` : "";
+        poner(i, `guardada · ${pags.length} pág.${vacias}`);
+      } catch (e) {
+        poner(i, String(e instanceof Error ? e.message : e), true);
+      }
+    }
+    setBusy(false);
+    router.refresh();
+    if (inputRef.current) inputRef.current.value = "";
+  }
+
   async function pick(f: File | null | undefined) {
+    setLote([]);
     setFile(f ?? null);
     setPaginas(null);
     setWarnings([]);
@@ -92,47 +153,72 @@ function SubirDocumento({ marcas }: { marcas: string[] }) {
         <CardTitle className="text-base">Subir ficha</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
+        <div className="max-w-xs space-y-1.5">
+          <Label htmlFor="marca">Marca</Label>
+          <Input
+            id="marca"
+            list="marcas"
+            placeholder="Retex, Comex…"
+            value={marca}
+            onChange={(e) => setMarca(e.target.value)}
+          />
+          <datalist id="marcas">
+            {marcas.map((m) => (
+              <option key={m} value={m} />
+            ))}
+          </datalist>
+        </div>
+
         <div
-          className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border-2 border-dashed border-border bg-muted/50 px-5 py-6 text-center transition-colors hover:border-accent-500/50 hover:bg-primary/10"
-          onClick={() => inputRef.current?.click()}
+          className={`flex flex-col items-center gap-2 rounded-lg border-2 border-dashed border-border bg-muted/50 px-5 py-6 text-center transition-colors ${
+            sinMarca || busy ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:border-accent-500/50 hover:bg-primary/10"
+          }`}
+          onClick={() => !sinMarca && !busy && inputRef.current?.click()}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
-            pick(e.dataTransfer.files?.[0]);
+            elegir(e.dataTransfer.files);
           }}
         >
           <UploadCloud className="h-6 w-6 text-muted-foreground" />
           <span className="text-sm text-muted-foreground">
-            {busy && !paginas ? "Leyendo el PDF…" : file ? file.name : "Arrastra un PDF aquí o haz clic para elegirlo"}
+            {sinMarca
+              ? "Escribe la marca primero"
+              : busy && file && !paginas
+                ? "Leyendo el PDF…"
+                : file
+                  ? file.name
+                  : "Arrastra uno o varios PDFs aquí o haz clic para elegirlos"}
           </span>
           <input
             ref={inputRef}
             type="file"
             accept="application/pdf"
+            multiple
             className="hidden"
-            onChange={(e) => pick(e.target.files?.[0])}
+            onChange={(e) => elegir(e.target.files)}
           />
         </div>
+
+        {lote.length > 0 && (
+          <ul className="divide-y divide-border rounded-lg border border-border text-sm">
+            {lote.map((f, i) => (
+              <li key={i} className="flex items-center gap-3 px-3 py-2">
+                <span className="flex-1 truncate text-foreground">{f.nombre}</span>
+                <span className={`text-xs ${f.error ? "text-destructive" : "text-muted-foreground"}`}>{f.estado}</span>
+              </li>
+            ))}
+          </ul>
+        )}
 
         {error && <p className="text-sm text-destructive">{error}</p>}
         {hecho && <p className="text-sm font-medium text-success-500">{hecho}</p>}
 
         {paginas && (
           <>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="marca">Marca</Label>
-                <Input id="marca" list="marcas" value={marca} onChange={(e) => setMarca(e.target.value)} />
-                <datalist id="marcas">
-                  {marcas.map((m) => (
-                    <option key={m} value={m} />
-                  ))}
-                </datalist>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="titulo">Título</Label>
-                <Input id="titulo" value={titulo} onChange={(e) => setTitulo(e.target.value)} />
-              </div>
+            <div className="max-w-md space-y-1.5">
+              <Label htmlFor="titulo">Título</Label>
+              <Input id="titulo" value={titulo} onChange={(e) => setTitulo(e.target.value)} />
             </div>
 
             {warnings.length > 0 && (
@@ -185,11 +271,18 @@ export function DocumentosView({ documentos }: { documentos: Documento[] }) {
 
   return (
     <div className="space-y-6">
-      <SubirDocumento marcas={marcas} />
+      <SubirDocumento documentos={documentos} />
 
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Biblioteca ({documentos.length})</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            Es la misma para todos los clientes. Para que una tienda las use:{" "}
+            <Link href="/superadmin" className="text-primary hover:underline">
+              Tenants
+            </Link>{" "}
+            → tenant → Catálogo → Fichas técnicas.
+          </p>
         </CardHeader>
         <CardContent>
           <Input
