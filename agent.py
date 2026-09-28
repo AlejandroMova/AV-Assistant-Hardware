@@ -748,18 +748,22 @@ VENDEDOR = {
 
 INTRO_CARDS = {"es": "Esto es lo que tenemos:", "en": "Here's what we have:"}
 
-# mandar_a_vendedor_con_ficha: el vendedor en una línea y la guía en su propia tarjeta (ver _guia).
+# mandar_a_vendedor_con_ficha: una línea que presenta la guía y la guía en su propia tarjeta (ver
+# _guia). Con citas, el aviso de la tarjeta ya manda con el vendedor: la línea no lo repite
+# (handoff de diseño 5a). Sin citas no hay aviso, así que la línea es la que lo dice.
 # El aviso va solo si hay citas: una cita es un paso suelto de un procedimiento más largo.
 # Las tarjetas de los productos que nombra la página van sin texto ni cantidad -- el renglón
 # "tarjetas" ya dice de dónde salen, y cuánto llevar lo confirma el vendedor.
 FICHA = {
-    "es": {"vendedor": "Para esto te conviene hablar con uno de nuestros vendedores, para confirmar que es "
-                       "correcto y exactamente lo que necesitas.",
+    "es": {"intro": "Esto indica la guía del fabricante:",
+           "intro_sin_citas": "Para esto te conviene hablar con uno de nuestros vendedores. Mientras, aquí está "
+                              "la guía del fabricante:",
            "fuente": "Guía {marca} · pág. {pagina}",
            "aviso": "Confírmalo con un vendedor antes de aplicar.",
            "tarjetas": "Lo que necesitas, en tienda:"},
-    "en": {"vendedor": "For this, it's best to talk to one of our salespeople, to confirm it's right and "
-                       "exactly what you need.",
+    "en": {"intro": "Here's what the manufacturer's guide says:",
+           "intro_sin_citas": "For this, it's best to talk to one of our salespeople. Meanwhile, here's the "
+                              "manufacturer's guide:",
            "fuente": "{marca} guide · p. {pagina}",
            "aviso": "Check it with a salesperson before applying.",
            "tarjetas": "What you need, in store:"},
@@ -1301,7 +1305,7 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
     tarjetas = [await show_product_card(store, s, "", persist_image=persist_image) for s in skus]
 
     def con_guia(citas=()):
-        return _fin([FICHA[idioma]["vendedor"]], handoff=True, guia=_guia(pag, idioma, citas, bool(tarjetas)),
+        return _fin([FICHA[idioma]["intro" if citas else "intro_sin_citas"]], handoff=True, guia=_guia(pag, idioma, citas, bool(tarjetas)),
                     cards=tarjetas)
 
     sin_citas = con_guia()
@@ -1392,7 +1396,7 @@ def preguntar_guia(store, turno, guias):
 
 def _respaldo_con_ficha(pag, idioma):
     """(mensajes, chips, guia) para mandar al vendedor con la guía que ya eligió, sin citas."""
-    return [FICHA[idioma]["vendedor"]], [], _guia(pag, idioma)
+    return [FICHA[idioma]["intro_sin_citas"]], [], _guia(pag, idioma)
 
 
 def search_catalog_queries(store, queries, max_results=25):

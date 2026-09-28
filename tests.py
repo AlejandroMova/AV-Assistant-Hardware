@@ -1445,7 +1445,7 @@ def test_mandar_a_vendedor_con_ficha():
     citar una página que no salió en el turno, o una frase que el revisor marca como riesgosa es
     error; al tercer intento se manda sin citas -- ir al vendedor nunca se bloquea."""
     st = _fake_store()
-    vendedor = [agent.FICHA["es"]["vendedor"]]
+    intro, intro_sin_citas = [agent.FICHA["es"]["intro"]], [agent.FICHA["es"]["intro_sin_citas"]]
     restaurar = _revisor_falso()
 
     def turno_con_pagina():
@@ -1459,7 +1459,7 @@ def test_mandar_a_vendedor_con_ficha():
     try:
         # Sin acentos, en minúsculas y juntando dos renglones: pasa, y se muestra el texto del PDF.
         fin = con_ficha(turno_con_pagina(), ["aplicar como capa base una mano de sellotex gris, a razon de 1-1.25 kg/m2"])
-        assert fin["messages"] == vendedor, fin
+        assert fin["messages"] == intro == ["Esto indica la guía del fabricante:"], fin
         assert fin["handoff"] and fin["guia"] == {
             "titulo": "Humedades y Salitre", "fuente": "Guía Retex · pág. 2",
             "citas": ["Aplicar como capa base una mano de SELLOTEX GRIS, a razón de 1-1.25 kg/m2"],
@@ -1508,7 +1508,7 @@ def test_mandar_a_vendedor_con_ficha():
             except ValueError:
                 pass
         fin = con_ficha(turno, ["se podrá utilizar ácido muriático al 10% para limpiar"])
-        assert fin["messages"] == vendedor and fin["guia"]["citas"] == [] and fin["guia"]["aviso"] is None
+        assert fin["messages"] == intro_sin_citas and fin["guia"]["citas"] == [] and fin["guia"]["aviso"] is None
         assert fin["guia"]["url"].endswith("#page=2")
         # Si ni la página es válida, el mandar_a_vendedor de siempre.
         turno = agent.nuevo_turno()
@@ -1758,7 +1758,7 @@ def test_respaldo_con_ficha():
         ], buscar_fichas=_buscar_fichas_falso(_PAGINA_FICHA))
     finally:
         restaurar()
-    assert final["messages"] == [agent.FICHA["es"]["vendedor"]] and final["guia"]["citas"] == []
+    assert final["messages"] == [agent.FICHA["es"]["intro_sin_citas"]] and final["guia"]["citas"] == []
     assert final["guia"]["url"] == "/public/documentos/doc-1.pdf#page=2"
 
 
