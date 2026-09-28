@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from pdfminer.high_level import extract_pages
-from pdfminer.layout import LAParams, LTTextContainer, LTTextLine
+from pdfminer.layout import LAParams, LTFigure, LTTextContainer, LTTextLine
 
 import agent
 import auth
@@ -47,10 +47,12 @@ def extraer_paginas(pdf: bytes) -> list[str]:
     char_margin=6 (default 2): en texto justificado (Protexa) el hueco entre palabras pasaba de 2
     anchos de letra y pdfminer partía el renglón en pedazos que salían revueltos ("resistencia al
     paso de / resistencia al intemperismo. / la humedad y excelente"). Probado en Protexa, Retex,
-    Aquaplas y EMMSA sin pegar columnas: el hueco entre columnas es más ancho que 6 letras."""
+    Aquaplas y EMMSA sin pegar columnas: el hueco entre columnas es más ancho que 6 letras.
+
+    all_texts=True: arma también el texto dentro de figuras (ver _cajas_de_texto)."""
     try:
         return [_texto_de_pagina(pagina)
-                for pagina in extract_pages(io.BytesIO(pdf), laparams=LAParams(char_margin=6))]
+                for pagina in extract_pages(io.BytesIO(pdf), laparams=LAParams(char_margin=6, all_texts=True))]
     except Exception as e:  # pdfminer truena con tipos distintos según qué tan roto venga el archivo
         raise HTTPException(400, f"no se pudo leer el PDF: {e}")
 
@@ -116,10 +118,24 @@ def _tablas(cajas):
     return tablas
 
 
+def _cajas_de_texto(elementos):
+    for el in elementos:
+        if isinstance(el, LTTextContainer):
+            yield el
+        elif isinstance(el, LTFigure):
+            yield from _cajas_de_texto(el)
+
+
 def _texto_de_pagina(pagina):
     """El texto de la página en el orden de pdfminer, con cada tabla fila por fila
-    ("Secado tacto | 30 minutos") en el lugar de su primera celda."""
+    ("Secado tacto | 30 minutos") en el lugar de su primera celda.
+
+    Las fichas hechas en Canva (Kleb) meten todo el texto dentro de figuras y salían vacías.
+    ponytail: el texto de las figuras solo se usa si fuera de ellas casi no hay; en Retex y
+    Aquaplas son etiquetas de diagramas que movían el orden. Si hace falta, usarlo siempre."""
     cajas = [el for el in pagina if isinstance(el, LTTextContainer)]
+    if sum(len(c.get_text().strip()) for c in cajas) < MIN_CARACTERES:
+        cajas = list(_cajas_de_texto(pagina))
     tablas = _tablas(cajas)
     en_tabla = {id(l) for t in tablas for f in t for l in f}
     caja_de = {id(l): i for i, c in enumerate(cajas) for l in c}

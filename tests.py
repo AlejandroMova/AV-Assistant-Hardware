@@ -1372,6 +1372,45 @@ def test_extraer_justificado_y_tablas():
     assert "Densidad | 1.00 Min | D-1475" in renglones and "Secado tacto | 30 minutos | D-1640" in renglones, texto
 
 
+def test_extraer_texto_dentro_de_figura():
+    """Canva (Kleb) mete todo el texto de la página en una figura (Form XObject) y salía vacío.
+    Con texto fuera de figuras, lo de las figuras no entra (etiquetas de diagramas de Retex)."""
+    from fpdf import FPDF
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, FloatObject, NameObject
+    from documentos_routes import extraer_paginas
+
+    def con_figura(fuera):
+        pdf = FPDF()
+        pdf.add_page()
+        pdf.set_font("helvetica", size=12)
+        pdf.text(20, 20, "ADHESIVO PORCELANATO")
+        pdf.text(20, 30, "Presentacion: 20 kg")
+        escritor = PdfWriter(clone_from=PdfReader(io.BytesIO(bytes(pdf.output()))))
+        pagina = escritor.pages[0]
+        figura = DecodedStreamObject()
+        figura.set_data(pagina.get_contents().get_data())
+        figura.update({NameObject("/Type"): NameObject("/XObject"), NameObject("/Subtype"): NameObject("/Form"),
+                       NameObject("/BBox"): ArrayObject(FloatObject(v) for v in pagina.mediabox),
+                       NameObject("/Resources"): pagina["/Resources"]})
+        recursos = DictionaryObject(pagina["/Resources"])
+        recursos[NameObject("/XObject")] = DictionaryObject({NameObject("/Fm0"): escritor._add_object(figura)})
+        pagina[NameObject("/Resources")] = recursos
+        fuente = next(iter(pagina["/Resources"]["/Font"]))
+        extra = f"BT {fuente} 12 Tf 50 700 Td ({fuera}) Tj ET\n" if fuera else ""
+        contenido = DecodedStreamObject()
+        contenido.set_data(("q /Fm0 Do Q\n" + extra).encode())
+        pagina[NameObject("/Contents")] = escritor._add_object(contenido)
+        salida = io.BytesIO()
+        escritor.write(salida)
+        return extraer_paginas(salida.getvalue())[0]
+
+    texto = con_figura("")
+    assert "ADHESIVO PORCELANATO" in texto and "Presentacion: 20 kg" in texto, texto
+    texto = con_figura("Texto normal de la pagina fuera de la figura")
+    assert "Texto normal de la pagina" in texto and "ADHESIVO" not in texto, texto
+
+
 def test_fichas_en_prompt_de_tienda():
     """Las fichas asignadas van en <store_profile>; sin fichas, el bloque ni aparece y el
     prompt de la tienda queda byte por byte igual que antes (no se rompe su caché)."""
@@ -1629,6 +1668,25 @@ def test_tarjetas_de_la_ficha():
         assert [c["sku"] for c in fin["cards"]] == ["SLTX-25"]
         assert asyncio.run(agent.mandar_a_vendedor_con_ficha(st2, turno, "doc-1", 2, cita, []))["cards"] == []
 
+        # Caso de producción: la cita dice SELLOTEX "R" y la tarjeta es el GRIS (la página también dice
+        # GRIS, así que el filtro de página la deja pasar): aviso con las variantes de la tienda.
+        pag_r = {**_PAGINA_FICHA, "texto": _PAGINA_FICHA["texto"]
+                 + '\nSi el muro llora, aplique una mano de SELLOTEX "R", a razón de 1 kg/m2.'}
+        turno = agent.nuevo_turno()
+        turno["fichas"].append(pag_r)
+        turno["grupos"] += agent.search_catalog_queries(st2, ["sellotex"])
+        try:
+            asyncio.run(agent.mandar_a_vendedor_con_ficha(
+                st2, turno, "doc-1", 2, ['Si el muro llora, aplique una mano de SELLOTEX "R", a razón de 1 kg/m2'],
+                ["SLTX-25"]))
+            assert False, "la tarjeta no es la variante R: debió avisar"
+        except ValueError as e:
+            assert "«SELLOTEX R»" in str(e) and "SLTX-B" in str(e)
+        vocab = agent._vocabulario_de_productos(st2.documentos, st2.catalog)
+        assert agent._variantes_dudosas(["SLTX-25"], ["una mano de SELLOTEX GRIS, a razón"], "", st2.catalog,
+                                        st2.catalog_by_sku, vocab) == []
+        assert agent._variante_en("aplique SELLOTEX U.H. para el acabado", "sellotex") == [("SELLOTEX U H", ["uh"])]
+
         # En el loop: las tarjetas del tool final llegan al cliente y cuentan como card_shown.
         st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre"}]
         vistos = []
@@ -1846,6 +1904,7 @@ if __name__ == "__main__":
     test_limpiar_paginas()
     test_extraer_paginas()
     test_extraer_justificado_y_tablas()
+    test_extraer_texto_dentro_de_figura()
     test_fichas_en_prompt_de_tienda()
     test_busqueda_hibrida()
     test_consultar_fichas()
