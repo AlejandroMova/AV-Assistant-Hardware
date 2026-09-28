@@ -286,7 +286,10 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
   - **Palabra completa** (`_trae_palabra`): el producto se busca en los nombres como palabra entera
     (singular/plural) o con error de dedo (≥ `PARECIDO_DE_DEDO` 0.85), no por prefijo: con `_igual`
     salía «SELLO ABIERTO PARA FLEJE» como variante de SELLOTEX. Lo que pasa por error de dedo va
-    marcado en el aviso para que el modelo lo revise.
+    marcado en el aviso para que el modelo lo revise. Y solo cuenta como error de dedo una palabra que
+    sale en un solo nombre del catálogo: SELLOMEX (0.875) sale en varios productos y se colaba en el
+    aviso como SELLOTEX mal escrito. Techo: un nombre mal capturado igual en varios productos no se
+    reconoce.
   - **La variante más cercana** (`_de_mas`): de las que traen lo que dice la guía, pasa la que tiene
     menos palabras de más. Con «SELLOTEX GRIS», G GRIS sí (le sobra «g») y UH FINO GRIS no.
   - **Después del aviso, el código decide**: en vivo el modelo cambió la cita en vez de la tarjeta y el

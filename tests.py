@@ -1699,12 +1699,14 @@ def test_tarjetas_de_la_ficha():
         reales = [{"sku": s, "name": n} for s, n in [
             ("G", "SELLOTEX G GRIS 25 KG IMPER CEMENTICIO"), ("GB", "SELLOTEX G BLANCO 25kg IMPER CEMENTI"),
             ("UHG", "SELLOTEX UH FINO GRIS 30KG IMPER CEMENTI"), ("UHB", "SELLOTEX UH FINO 30KG BCO IMPER CEMENTIC"),
-            ("FLEJE", 'SELLO ABIERTO PARA FLEJE 1/2"'), ("DEDO", "SELOTEX G GRIS 25 KG IMPER CEMENTICIO")]]
+            ("FLEJE", 'SELLO ABIERTO PARA FLEJE 1/2"'), ("DEDO", "SELOTEX G GRIS 25 KG IMPER CEMENTICIO"),
+            ("MEXB", "SELLOMEX BLANCO 25kg"), ("MEXG", "SELLOMEX LASTIK GRIS 25KG/10L")]]
         por_sku = {r["sku"]: r for r in reales}
         dudosas = agent._variantes_dudosas(["G", "UHG"], ["una mano de SELLOTEX GRIS siguiendo las instrucciones"],
                                            "", reales, por_sku, {"sellotex"})
         assert [d[0] for d in dudosas] == ["UHG"]
-        assert "FLEJE" not in [r["sku"] for r in dudosas[0][3]]
+        # SELLOMEX se parece a SELLOTEX, pero sale en varios productos: es otro producto, no error de dedo.
+        assert not {"FLEJE", "MEXB", "MEXG"} & {r["sku"] for r in dudosas[0][3]}
         assert "DEDO: SELOTEX G GRIS 25 KG IMPER CEMENTICIO (written differently" in agent._aviso_de_tarjetas([], dudosas, por_sku)
         vocab = agent._vocabulario_de_productos(st2.documentos, st2.catalog)
         assert agent._variantes_dudosas(["SLTX-25"], ["una mano de SELLOTEX GRIS, a razón"], "", st2.catalog,

@@ -1269,14 +1269,19 @@ def _nombrado_en_pagina(nombre, texto, catalogo):
 PARECIDO_DE_DEDO = 0.85
 
 
-def _trae_palabra(nombre, w):
-    """"igual" si `nombre` trae la palabra `w` completa, "dedo" si solo con un error de dedo, None si no."""
+def _trae_palabra(nombre, w, catalogo=()):
+    """"igual" si `nombre` trae la palabra `w` completa, "dedo" si solo con un error de dedo, None si no.
+    Error de dedo = se parece (>= PARECIDO_DE_DEDO) y esa palabra sale en un solo nombre del catálogo:
+    un error de dedo pasa una vez. SELLOMEX se parece 0.875 a SELLOTEX, pero sale en varios productos
+    (BLANCO, LASTIK GRIS): es otro producto, y en producción se colaba en el aviso."""
     w = _singular(w)
     piezas = [_singular(p) for p in _piezas(nombre)]
     if w in piezas:
         return "igual"
-    if any(len(p) >= 4 and _parecido(w, p) >= PARECIDO_DE_DEDO for p in piezas):
-        return "dedo"
+    for p in piezas:
+        if len(p) >= 4 and _parecido(w, p) >= PARECIDO_DE_DEDO \
+                and sum(p in {_singular(q) for q in _piezas(r["name"])} for r in catalogo) <= 1:
+            return "dedo"
     return None
 
 
@@ -1289,14 +1294,14 @@ def _faltan_en_tarjetas(citas, skus, catalogo, por_sku, vocab):
     texto = " ".join(citas)
     faltan = []
     for w in _productos_del_cliente(texto, vocab):
-        if any(_trae_palabra(por_sku[s]["name"], w) for s in skus):
+        if any(_trae_palabra(por_sku[s]["name"], w, catalogo) for s in skus):
             continue
-        faltan += [(w, r) for r in catalogo if (w, r) not in faltan and _trae_palabra(r["name"], w)
+        faltan += [(w, r) for r in catalogo if (w, r) not in faltan and _trae_palabra(r["name"], w, catalogo)
                    and _nombrado_en_pagina(r["name"], texto, catalogo)]
     return faltan[:10]
 
 
-def _variante_en(texto, w):
+def _variante_en(texto, w, catalogo=()):
     """Cada vez que `texto` nombra el producto `w`: (cómo lo dice, piezas de la variante). La variante
     son las palabras en MAYÚSCULAS justo después ("SELLOTEX GRIS", "SELLOTEX "R"", "SELLOTEX U.H.");
     las letras sueltas seguidas se juntan (U.H. -> "uh"). "SELLOTEX, a razón de…" no trae variante.
@@ -1304,7 +1309,7 @@ def _variante_en(texto, w):
     tokens = re.findall(r"\d+(?:[/.]\d+)?|[^\W\d_]+", texto)
     out = []
     for i, t in enumerate(tokens):
-        if not _trae_palabra(t, w):
+        if not _trae_palabra(t, w, catalogo):
             continue
         tomadas = []
         for x in tokens[i + 1:i + 4]:
@@ -1337,10 +1342,11 @@ def _variantes_dudosas(skus, citas, texto_pagina, catalogo, por_sku, vocab):
     dudosas = []
     for s in skus:
         for w in (p for p in _piezas(por_sku[s]["name"]) if len(p) >= 4 and _singular(p) in vocab):
-            dichas = [d for d in (_variante_en(texto_citas, w) or _variante_en(texto_pagina, w)) if d[1]]
+            dichas = [d for d in (_variante_en(texto_citas, w, catalogo) or _variante_en(texto_pagina, w, catalogo))
+                      if d[1]]
             if not dichas:
                 continue
-            hermanos = [r for r in catalogo if _trae_palabra(r["name"], w)]
+            hermanos = [r for r in catalogo if _trae_palabra(r["name"], w, catalogo)]
             buenas = set()
             for _, variante in dichas:
                 con = [r for r in hermanos if all(any(_igual(v, p) for p in _piezas(r["name"])) for v in variante)]
