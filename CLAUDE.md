@@ -280,7 +280,16 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
   producción la cita decía SELLOTEX "R" y salieron G GRIS y UH FINO GRIS: el filtro de página ignora
   letras sueltas y la página decía GRIS en otro paso. Se compara con las citas (la página solo si no
   nombran el producto) y el aviso lista las variantes de la tienda; si ninguna es, el modelo quita la
-  tarjeta. Techo: supone variantes en mayúsculas.
+  tarjeta. Techo: supone variantes en mayúsculas. Ajustes tras la prueba en vivo (2026-09-28):
+  - **Palabra completa** (`_trae_palabra`): el producto se busca en los nombres como palabra entera
+    (singular/plural) o con error de dedo (≥ `PARECIDO_DE_DEDO` 0.85), no por prefijo: con `_igual`
+    salía «SELLO ABIERTO PARA FLEJE» como variante de SELLOTEX. Lo que pasa por error de dedo va
+    marcado en el aviso para que el modelo lo revise.
+  - **La variante más cercana** (`_de_mas`): de las que traen lo que dice la guía, pasa la que tiene
+    menos palabras de más. Con «SELLOTEX GRIS», G GRIS sí (le sobra «g») y UH FINO GRIS no.
+  - **Después del aviso, el código decide**: en vivo el modelo cambió la cita en vez de la tarjeta y el
+    UH FINO pasó. Ahora, si tras el aviso sigue mandando otra variante, esa tarjeta se quita sin error
+    (log `tarjeta descartada (otra variante, después del aviso)`).
 - **Pendiente: encabezados de tabla que son imagen.** En Protexa (pág. 20, Shield F.V.) los
   títulos de columna ("Garantía", "Espesor", "Color") están dibujados como imagen; solo "Refuerzo"
   es texto. Las filas salen bien (`3 años | F.V. | 3.0 mm | Blanco`), pero sin saber qué es cada

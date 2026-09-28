@@ -1263,19 +1263,35 @@ def _nombrado_en_pagina(nombre, texto, catalogo):
     return bool(veredictos) and all(veredictos)
 
 
+# Una palabra de producto, completa: igual, en singular/plural, o con un error de dedo ("SELOTEX": 0.93).
+# Sin prefijos: con _igual, SELLO ABIERTO PARA FLEJE salía como variante de SELLOTEX ("sello": 0.77).
+# SELLOFLEX (0.82) tampoco pasa: es otro producto.
+PARECIDO_DE_DEDO = 0.85
+
+
+def _trae_palabra(nombre, w):
+    """"igual" si `nombre` trae la palabra `w` completa, "dedo" si solo con un error de dedo, None si no."""
+    w = _singular(w)
+    piezas = [_singular(p) for p in _piezas(nombre)]
+    if w in piezas:
+        return "igual"
+    if any(len(p) >= 4 and _parecido(w, p) >= PARECIDO_DE_DEDO for p in piezas):
+        return "dedo"
+    return None
+
+
 def _faltan_en_tarjetas(citas, skus, catalogo, por_sku, vocab):
-    """Productos que las citas nombran, que la tienda tiene y que no traen tarjeta (hasta 10).
+    """[(producto, fila)] de lo que las citas nombran, la tienda tiene y no trae tarjeta (hasta 10).
     Producto = palabra del vocabulario de productos (_vocabulario_de_productos: una brocha en la cita
-    no cuenta) que sale en las citas; la tienda lo tiene si un nombre del catálogo lo trae y pasa
-    _nombrado_en_pagina contra las citas (SELLOTEX GRIS sí, BLANCO no). Ya tiene tarjeta si un sku
-    elegido trae esa palabra: el saco cubre a la cubeta del mismo producto."""
+    no cuenta) que sale en las citas; la tienda lo tiene si un nombre del catálogo trae la palabra
+    (_trae_palabra) y pasa _nombrado_en_pagina contra las citas (SELLOTEX GRIS sí, BLANCO no). Ya tiene
+    tarjeta si un sku elegido trae esa palabra: el saco cubre a la cubeta del mismo producto."""
     texto = " ".join(citas)
-    elegidos = [_piezas(por_sku[s]["name"]) for s in skus]
     faltan = []
     for w in _productos_del_cliente(texto, vocab):
-        if any(_igual(w, p) for e in elegidos for p in e):
+        if any(_trae_palabra(por_sku[s]["name"], w) for s in skus):
             continue
-        faltan += [r for r in catalogo if r not in faltan and any(_igual(w, p) for p in _piezas(r["name"]))
+        faltan += [(w, r) for r in catalogo if (w, r) not in faltan and _trae_palabra(r["name"], w)
                    and _nombrado_en_pagina(r["name"], texto, catalogo)]
     return faltan[:10]
 
@@ -1288,7 +1304,7 @@ def _variante_en(texto, w):
     tokens = re.findall(r"\d+(?:[/.]\d+)?|[^\W\d_]+", texto)
     out = []
     for i, t in enumerate(tokens):
-        if not _igual(w, _fold(t)):
+        if not _trae_palabra(t, w):
             continue
         tomadas = []
         for x in tokens[i + 1:i + 4]:
@@ -1299,33 +1315,57 @@ def _variante_en(texto, w):
     return out
 
 
+def _de_mas(nombre, variante, hermanos, w):
+    """Palabras de `nombre` que lo separan de sus hermanos y que la guía no dijo: con la guía en
+    SELLOTEX GRIS, al G GRIS le sobra "g" y al UH FINO GRIS, "uh" y "fino".
+    ponytail: también cuenta relleno del POS que no traen todos (IMPER, CEMENTI) -- pesa igual si los
+    candidatos lo traen, pero un nombre más corto puede ganar de más: techo conocido."""
+    otros = [_piezas(r["name"]) for r in hermanos]
+    return sum(1 for p in set(_piezas(nombre))
+               if not _es_medida(p) and p not in _UNIDADES and not _trae_palabra(p, w)
+               and not any(_igual(v, p) for v in variante)
+               and not all(any(_igual(p, q) for q in o) for o in otros))
+
+
 def _variantes_dudosas(skus, citas, texto_pagina, catalogo, por_sku, vocab):
-    """[(sku, lo que dice la guía, variantes de la tienda)] de las tarjetas que no son la variante que
-    nombra la guía: la cita dice SELLOTEX "R" y la tarjeta es SELLOTEX G GRIS o UH FINO GRIS. Se compara
-    con las citas -- el paso que lee el cliente; una página nombra varias variantes en pasos distintos
-    -- y con la página solo si las citas no nombran el producto. Sin variante escrita, no hay duda."""
+    """[(sku, lo que dice la guía, producto, variantes de la tienda)] de las tarjetas que no son la
+    variante que nombra la guía. Pasa la que trae lo que dice la guía con menos palabras de más
+    (_de_mas): con SELLOTEX GRIS, el G GRIS sí y el UH FINO GRIS no; con SELLOTEX "R", ninguna. Se
+    compara con las citas -- el paso que lee el cliente; una página nombra varias variantes en pasos
+    distintos -- y con la página solo si las citas no nombran el producto. Sin variante escrita, pasan todas."""
     texto_citas = " ".join(citas)
     dudosas = []
     for s in skus:
-        piezas = _piezas(por_sku[s]["name"])
-        for w in (p for p in piezas if len(p) >= 4 and _singular(p) in vocab):
+        for w in (p for p in _piezas(por_sku[s]["name"]) if len(p) >= 4 and _singular(p) in vocab):
             dichas = [d for d in (_variante_en(texto_citas, w) or _variante_en(texto_pagina, w)) if d[1]]
-            if not dichas or any(all(any(_igual(v, p) for p in piezas) for v in d[1]) for d in dichas):
+            if not dichas:
                 continue
-            hermanos = [r for r in catalogo if any(_igual(w, p) for p in _piezas(r["name"]))][:10]
-            dudosas.append((s, dichas[0][0], hermanos))
+            hermanos = [r for r in catalogo if _trae_palabra(r["name"], w)]
+            buenas = set()
+            for _, variante in dichas:
+                con = [r for r in hermanos if all(any(_igual(v, p) for p in _piezas(r["name"])) for v in variante)]
+                if con:
+                    menos = min(_de_mas(r["name"], variante, hermanos, w) for r in con)
+                    buenas |= {r["sku"] for r in con if _de_mas(r["name"], variante, hermanos, w) == menos}
+            if s not in buenas:
+                dudosas.append((s, dichas[0][0], w, hermanos[:10]))
             break
     return dudosas
 
 
 def _aviso_de_tarjetas(faltan, dudosas, por_sku):
+    def renglon(w, r):
+        dedo = f" (written differently from {w.upper()}: check it's the same product)" \
+            if _trae_palabra(r["name"], w) == "dedo" else ""
+        return f"- {r['sku']}: {r['name']}{dedo}"
+
     partes = []
     if faltan:
         partes.append("Your quotes name products this store has, and they have no card:\n"
-                      + "\n".join(f"- {r['sku']}: {r['name']}" for r in faltan))
-    for s, dice, hermanos in dudosas:
+                      + "\n".join(renglon(w, r) for w, r in faltan))
+    for s, dice, w, hermanos in dudosas:
         partes.append(f"The guide says «{dice}», and you passed {s}: {por_sku[s]['name']}. This store has:\n"
-                      + "\n".join(f"- {r['sku']}: {r['name']}" for r in hermanos))
+                      + "\n".join(renglon(w, r) for r in hermanos))
     return ("\n\n".join(partes) + "\n\nCall again with the same quotes. In `skus` put only the products the "
             "quotes name, in the variant they name (these count as searched); if the store doesn't have that "
             "variant, leave that product out — the salesperson confirms it.")
@@ -1429,18 +1469,23 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
 
     # Tarjetas: una cita nombra un producto que la tienda tiene y no trae tarjeta, o la tarjeta no es
     # la variante que nombra la guía (la cita dice SELLOTEX "R", la tarjeta es G GRIS o UH FINO GRIS).
-    # Aviso UNA vez por turno con lo que encontró el código; el modelo escoge. En producción, 3 de 4
-    # veces "mi alberca pierde agua" salió sin tarjetas, y "tengo humedad" salió con el UH FINO. No
-    # cuenta como rechazo de citas, y lo listado cuenta como buscado.
+    # Aviso UNA vez por turno con lo que encontró el código; el modelo escoge. Si después del aviso sigue
+    # mandando otra variante, se quita sin error, como el BLANCO: en producción, con el aviso cambió la
+    # cita en vez de la tarjeta y el UH FINO pasó. El aviso no cuenta como rechazo de citas, y lo listado
+    # cuenta como buscado.
     vocab = _vocabulario_de_productos(store.documentos, store.catalog)
-    faltan = dudosas = []
-    if not turno["aviso_tarjetas"]:
-        faltan = _faltan_en_tarjetas(encontradas, skus, store.catalog, store.catalog_by_sku, vocab)
-        dudosas = _variantes_dudosas(skus, encontradas, pag["texto"], store.catalog, store.catalog_by_sku, vocab)
+    dudosas = _variantes_dudosas(skus, encontradas, pag["texto"], store.catalog, store.catalog_by_sku, vocab)
+    if turno["aviso_tarjetas"]:
+        quitar = {d[0] for d in dudosas}
+        if quitar:
+            log.info("tarjeta descartada (otra variante, después del aviso): %r", sorted(quitar))
+        tarjetas[:] = [t for t in tarjetas if t["sku"] not in quitar]
+        return con_guia(encontradas)
+    faltan = _faltan_en_tarjetas(encontradas, skus, store.catalog, store.catalog_by_sku, vocab)
     if faltan or dudosas:
         turno["aviso_tarjetas"] = True
-        turno["sugeridas"] = [r["sku"] for r in faltan] + [r["sku"] for _, _, hs in dudosas for r in hs]
-        log.info("tarjetas que faltan: %r; variante dudosa: %r", [r["sku"] for r in faltan], [d[0] for d in dudosas])
+        turno["sugeridas"] = [r["sku"] for _, r in faltan] + [r["sku"] for d in dudosas for r in d[3]]
+        log.info("tarjetas que faltan: %r; variante dudosa: %r", [r["sku"] for _, r in faltan], [d[0] for d in dudosas])
         raise ValueError(NADA_SE_MANDO + _aviso_de_tarjetas(faltan, dudosas, store.catalog_by_sku))
 
     return con_guia(encontradas)

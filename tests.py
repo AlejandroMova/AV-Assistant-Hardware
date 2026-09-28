@@ -1682,6 +1682,25 @@ def test_tarjetas_de_la_ficha():
             assert False, "la tarjeta no es la variante R: debió avisar"
         except ValueError as e:
             assert "«SELLOTEX R»" in str(e) and "SLTX-B" in str(e)
+        # Después del aviso, si insiste con otra variante, la tarjeta se quita sin error.
+        fin = asyncio.run(agent.mandar_a_vendedor_con_ficha(
+            st2, turno, "doc-1", 2, ['Si el muro llora, aplique una mano de SELLOTEX "R", a razón de 1 kg/m2'],
+            ["SLTX-25"]))
+        assert fin["cards"] == [] and fin["guia"]["tarjetas"] is None
+
+        # Nombres reales de Materiales Américas: con la guía en SELLOTEX GRIS pasa el G GRIS (le sobra "g")
+        # y no el UH FINO GRIS (le sobran "uh" y "fino"). SELLO ABIERTO no es una variante de SELLOTEX; un
+        # error de dedo (SELOTEX) sí, marcado en el aviso.
+        reales = [{"sku": s, "name": n} for s, n in [
+            ("G", "SELLOTEX G GRIS 25 KG IMPER CEMENTICIO"), ("GB", "SELLOTEX G BLANCO 25kg IMPER CEMENTI"),
+            ("UHG", "SELLOTEX UH FINO GRIS 30KG IMPER CEMENTI"), ("UHB", "SELLOTEX UH FINO 30KG BCO IMPER CEMENTIC"),
+            ("FLEJE", 'SELLO ABIERTO PARA FLEJE 1/2"'), ("DEDO", "SELOTEX G GRIS 25 KG IMPER CEMENTICIO")]]
+        por_sku = {r["sku"]: r for r in reales}
+        dudosas = agent._variantes_dudosas(["G", "UHG"], ["una mano de SELLOTEX GRIS siguiendo las instrucciones"],
+                                           "", reales, por_sku, {"sellotex"})
+        assert [d[0] for d in dudosas] == ["UHG"]
+        assert "FLEJE" not in [r["sku"] for r in dudosas[0][3]]
+        assert "DEDO: SELOTEX G GRIS 25 KG IMPER CEMENTICIO (written differently" in agent._aviso_de_tarjetas([], dudosas, por_sku)
         vocab = agent._vocabulario_de_productos(st2.documentos, st2.catalog)
         assert agent._variantes_dudosas(["SLTX-25"], ["una mano de SELLOTEX GRIS, a razón"], "", st2.catalog,
                                         st2.catalog_by_sku, vocab) == []
