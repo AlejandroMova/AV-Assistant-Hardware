@@ -267,10 +267,14 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
   tratamiento consistirá…" sin decir de qué sección es ("II.- Fallas superficiales en concreto y/o
   aplanado"), y el cliente no sabe a qué tratamiento se refiere. Opciones: pedir en el prompt de
   `citas` frases que se entiendan solas, o mostrar el título de la sección arriba de la cita.
-- **Pendiente (después del piloto): no salen todos los productos de la página.** El modelo escoge
-  qué `skus` manda y a veces deja fuera alguno que la página sí nombra (Cisternas pág. 3: salió
-  AQUAPLUG, no SELLOTEX GRIS). Opciones: pedirlo en el prompt, o que el código agregue los productos
-  del catálogo que `_nombrado_en_pagina` encuentra en la página citada.
+- **Aviso de tarjetas que faltan** (`_faltan_en_tarjetas`, 2026-09-27). El modelo escogía los
+  `skus` y a veces dejaba fuera productos que la cita nombra (Cisternas pág. 3: AQUAPLUG sin SELLOTEX
+  GRIS), o ni buscaba en el catálogo ("mi alberca pierde agua": 3 de 4 veces sin tarjetas). Ahora, si
+  una cita nombra un producto (palabra de `_vocabulario_de_productos`) que la tienda tiene
+  (`_nombrado_en_pagina` contra las citas: GRIS sí, BLANCO no) y ningún sku elegido lo trae, error
+  con la lista (hasta 10) y el modelo escoge. Una vez por turno (`turno["aviso_tarjetas"]`), no gasta
+  intentos de citas y lo listado cuenta como buscado (`turno["sugeridas"]`). Solo las citas, no la
+  página entera: una página de catálogo nombra 20 productos. Log: `tarjetas que faltan`.
 - **Pendiente: encabezados de tabla que son imagen.** En Protexa (pág. 20, Shield F.V.) los
   títulos de columna ("Garantía", "Espesor", "Color") están dibujados como imagen; solo "Refuerzo"
   es texto. Las filas salen bien (`3 años | F.V. | 3.0 mm | Blanco`), pero sin saber qué es cada

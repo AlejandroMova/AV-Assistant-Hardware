@@ -1612,6 +1612,23 @@ def test_tarjetas_de_la_ficha():
         fin = con_ficha(turno_buscado("brocha"), ["SLTX-25"])  # no salió en la búsqueda
         assert fin["cards"] == [] and fin["guia"]["tarjetas"] is None
 
+        # La cita nombra SELLOTEX GRIS y la tienda lo tiene, sin tarjeta: aviso UNA vez con la lista (sin
+        # el BLANCO), sin gastar intentos de citas; lo listado cuenta como buscado.
+        st2 = _fake_store(con_blanco)
+        st2.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre", "productos": ["SELLOTEX"]}]
+        turno = agent.nuevo_turno()
+        turno["fichas"].append(_PAGINA_FICHA)
+        cita = ["Aplicar como capa base una mano de SELLOTEX GRIS"]
+        try:
+            asyncio.run(agent.mandar_a_vendedor_con_ficha(st2, turno, "doc-1", 2, cita, ["SLTX-B"]))
+            assert False, "sin la tarjeta del GRIS debió avisar"
+        except ValueError as e:
+            assert "SLTX-25" in str(e) and "SLTX-B" not in str(e)
+        assert turno["rechazos_citas"] == 0
+        fin = asyncio.run(agent.mandar_a_vendedor_con_ficha(st2, turno, "doc-1", 2, cita, ["SLTX-25"]))
+        assert [c["sku"] for c in fin["cards"]] == ["SLTX-25"]
+        assert asyncio.run(agent.mandar_a_vendedor_con_ficha(st2, turno, "doc-1", 2, cita, []))["cards"] == []
+
         # En el loop: las tarjetas del tool final llegan al cliente y cuentan como card_shown.
         st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre"}]
         vistos = []

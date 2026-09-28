@@ -1263,6 +1263,23 @@ def _nombrado_en_pagina(nombre, texto, catalogo):
     return bool(veredictos) and all(veredictos)
 
 
+def _faltan_en_tarjetas(citas, skus, catalogo, por_sku, vocab):
+    """Productos que las citas nombran, que la tienda tiene y que no traen tarjeta (hasta 10).
+    Producto = palabra del vocabulario de productos (_vocabulario_de_productos: una brocha en la cita
+    no cuenta) que sale en las citas; la tienda lo tiene si un nombre del catálogo lo trae y pasa
+    _nombrado_en_pagina contra las citas (SELLOTEX GRIS sí, BLANCO no). Ya tiene tarjeta si un sku
+    elegido trae esa palabra: el saco cubre a la cubeta del mismo producto."""
+    texto = " ".join(citas)
+    elegidos = [_piezas(por_sku[s]["name"]) for s in skus]
+    faltan = []
+    for w in _productos_del_cliente(texto, vocab):
+        if any(_igual(w, p) for e in elegidos for p in e):
+            continue
+        faltan += [r for r in catalogo if r not in faltan and any(_igual(w, p) for p in _piezas(r["name"]))
+                   and _nombrado_en_pagina(r["name"], texto, catalogo)]
+    return faltan[:10]
+
+
 async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas, skus=(), persist_image=None):
     """El tool `mandar_a_vendedor_con_ficha`: un síntoma o trabajo que cubre una ficha asignada.
     Igual que mandar_a_vendedor(diagnostico) -- el cliente va al mostrador, evento `handoff` --,
@@ -1293,7 +1310,7 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
 
     turno["ficha_elegida"] = pag
 
-    buscados = {p["sku"] for g in turno["grupos"] for p in g["productos"]}
+    buscados = {p["sku"] for g in turno["grupos"] for p in g["productos"]} | set(turno["sugeridas"])
     malos = [s for s in skus if s not in buscados or s not in store.catalog_by_sku
              or not _nombrado_en_pagina(store.catalog_by_sku[s]["name"], pag["texto"], store.catalog)]
     # Una tarjeta que la página no nombra se quita sin rechazar: rechazarla gastaba los intentos
@@ -1358,6 +1375,21 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
         raise ValueError(NADA_SE_MANDO + f'"{riesgosa}" can\'t be shown alone: read out of the guide, '
                          "it could lead the customer to do something dangerous. Pick a different sentence — "
                          "a step that says which product to use and how.")
+
+    # Una cita nombra un producto que la tienda tiene y no trae tarjeta: aviso UNA vez por turno con
+    # la lista (el código encuentra, el modelo escoge). En producción, 3 de 4 veces "mi alberca pierde
+    # agua" salió sin tarjetas: no buscó en el catálogo, o escogió el BLANCO y se descartó. No cuenta
+    # como rechazo de citas, y lo listado cuenta como buscado.
+    vocab = _vocabulario_de_productos(store.documentos, store.catalog)
+    faltan = [] if turno["aviso_tarjetas"] else _faltan_en_tarjetas(encontradas, skus, store.catalog, store.catalog_by_sku, vocab)
+    if faltan:
+        turno["aviso_tarjetas"] = True
+        turno["sugeridas"] = [r["sku"] for r in faltan]
+        log.info("tarjetas que faltan: %r", turno["sugeridas"])
+        lista = "\n".join(f"- {r['sku']}: {r['name']}" for r in faltan)
+        raise ValueError(NADA_SE_MANDO + "Your quotes name products this store has, and they have no card:\n"
+                         + lista + "\nCall again with the same quotes and put in `skus` the ones the customer "
+                         "needs (these count as searched).")
 
     return con_guia(encontradas)
 
@@ -2306,7 +2338,8 @@ def nuevo_turno(messages=()):
     páginas que regresó consultar_fichas y cuántas citas se rechazaron."""
     return {"grupos": [], "dichos": _lo_que_dijo_el_cliente(messages), "aviso_orden": False, "rechazos": 0,
             "plantilla": None, "fichas": [], "rechazos_citas": 0, "consulto_fichas": False,
-            "mensaje": _mensaje_del_cliente(messages), "aviso_producto": False, "ficha_elegida": None}
+            "mensaje": _mensaje_del_cliente(messages), "aviso_producto": False, "ficha_elegida": None,
+            "aviso_tarjetas": False, "sugeridas": []}
 
 
 def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_orden=None, buscar_fichas=None):
