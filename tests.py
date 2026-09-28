@@ -1662,8 +1662,10 @@ def test_aviso_de_producto():
     vocab = agent._vocabulario_de_productos([{"productos": ["SELLOTEX", "SELLOFLEX", "aquaplug", "pisos"]}])
     # El catálogo marca productos; lo que las fichas usan en minúsculas ("agua") no cuenta.
     catalogo = [{"name": "SHIELD FV ROLLO 10 M"}, {"name": "IMPERMEABILIZANTE BASE AGUA 19 L"}]
-    con_catalogo = agent._vocabulario_de_productos([{"productos": [], "minusculas": ["agua", "impermeabilizante"]}], catalogo)
+    ficha = {"productos": [], "minusculas": ["agua", "impermeabilizante"], "palabras": ["agua", "impermeabilizante", "shield"]}
+    con_catalogo = agent._vocabulario_de_productos([ficha], catalogo + [{"name": "CUBETA CASA 19 L"}])
     assert "shield" in con_catalogo and "agua" not in con_catalogo and "impermeabilizante" not in con_catalogo
+    assert "casa" not in con_catalogo  # del catálogo, pero en ninguna ficha (en producción hizo saltar el aviso)
     assert agent._productos_del_cliente("cuánto rinde el sellotex para la primera capa", vocab) == ["sellotex"]
     assert agent._productos_del_cliente("quiero nivelar el piso", vocab) == ["piso"]
     assert "sellotex" in agent._aviso_de_producto(["sellotex"], "selloflex rendimiento", None, vocab)

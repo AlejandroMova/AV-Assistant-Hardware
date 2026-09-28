@@ -1026,10 +1026,14 @@ def _vocabulario_de_productos(documentos, catalogo=()):
     preguntas del eval por "agua", "piso", "muro", "jardín" -- en las fichas van en minúsculas, y
     SELLOTEX o "Shield" no."""
     comunes = {_singular(w) for d in documentos for w in d.get("minusculas") or []}
+    en_fichas = {_singular(w) for d in documentos for w in d.get("palabras") or []}
     cuenta = Counter(_singular(w) for r in catalogo for w in set(_piezas(r["name"])))
     tope = max(5, len(catalogo) // 100)
+    # Y que salga en alguna ficha: en producción «casa» (de un nombre del catálogo, en ninguna ficha)
+    # hizo saltar el aviso. Un producto que no sale en las fichas no ayuda a buscar en ellas.
     del_catalogo = {w for w, n in cuenta.items()
-                    if n <= tope and len(w) >= 4 and not _es_medida(w) and w not in _CONECTORES and w not in _UNIDADES}
+                    if n <= tope and len(w) >= 4 and not _es_medida(w) and w not in _CONECTORES
+                    and w not in _UNIDADES and w in en_fichas}
     de_fichas = {_singular(_fold(p)) for d in documentos for p in d.get("productos") or []}
     return (del_catalogo | de_fichas) - comunes
 
@@ -1192,7 +1196,8 @@ async def revisar_cita(cita):
     """True si la cita se puede mostrar sola (ver REVISOR_CITAS). Lo que no sea exactamente
     SEGURA cuenta como riesgosa: ante la duda, no se muestra."""
     r = await client.messages.create(
-        model="claude-haiku-4-5", max_tokens=5, temperature=0, system=REVISOR_CITAS,
+        # Sin temperature: el SDK 1.x (el de Railway) la rechaza y el revisor tronaba en cada cita.
+        model="claude-haiku-4-5", max_tokens=5, system=REVISOR_CITAS,
         messages=[{"role": "user", "content": f"<sentence>{cita}</sentence>"}],
     )
     u = r.usage
@@ -1320,7 +1325,7 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
 
     try:
         seguras = await asyncio.gather(*(revisar_cita(e) for e in encontradas))
-    except anthropic.APIError:
+    except Exception:  # API caída, o un cambio del SDK (en producción: `temperature`): nunca un reintento
         log.exception("el revisor de citas falló; se manda la ficha sin citas")
         return sin_citas  # ante la duda, no se muestra
     riesgosa = next((e for e, ok in zip(encontradas, seguras) if not ok), None)

@@ -183,6 +183,11 @@ def minusculas_de_ficha(paginas: list[str]) -> list[str]:
     return sorted({agent._fold(w) for t in paginas for w in re.findall(r"\b[a-záéíóúñü]{4,}\b", t)})
 
 
+def palabras_de_ficha(paginas: list[str]) -> list[str]:
+    """Todas las palabras (4+ letras, sin acentos) de la ficha, en cualquier mayúscula/minúscula."""
+    return sorted({agent._fold(w) for t in paginas for w in re.findall(r"\b[A-Za-zÁÉÍÓÚÑÜáéíóúñü]{4,}\b", t)})
+
+
 def avisos(paginas: list[str]) -> list[str]:
     return [f"Página {n}: casi no trae texto (¿escaneada o de puras imágenes?). Si no sirve, déjala vacía."
             for n, p in enumerate(paginas, start=1) if len(p.strip()) < MIN_CARACTERES]
@@ -247,7 +252,8 @@ async def crear_documento(body: DocumentoIn):
     vectores = await embeddings.vectorizar(
         [embeddings.texto_de_pagina(titulo, p.strip()) for p in body.paginas if p.strip()], "document")
     return await db.guardar_documento(body.marca.strip(), titulo, pdf, body.paginas, vectores,
-                                      productos_de_ficha(body.paginas), minusculas_de_ficha(body.paginas))
+                                      productos_de_ficha(body.paginas), minusculas_de_ficha(body.paginas),
+                                      palabras_de_ficha(body.paginas))
 
 
 @router.get("/documentos")
