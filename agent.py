@@ -748,26 +748,27 @@ VENDEDOR = {
 
 INTRO_CARDS = {"es": "Esto es lo que tenemos:", "en": "Here's what we have:"}
 
-# mandar_a_vendedor_con_ficha: las dos primeras líneas de VENDEDOR["diagnostico"] + esto.
+# mandar_a_vendedor_con_ficha: el vendedor en una línea y la guía en su propia caja (ver _guia).
+# El aviso va solo si hay citas: una cita es un paso suelto de un procedimiento más largo.
+# Las tarjetas de los productos que nombra la página van sin texto ni cantidad -- el renglón
+# "tarjetas" ya dice de dónde salen, y cuánto llevar lo confirma el vendedor.
 FICHA = {
-    "es": {"con_citas": "Mientras, esto dice la guía de {marca} «{titulo}» (pág. {pagina}):",
-           "sin_citas": "Mientras, aquí está la guía de {marca} «{titulo}» (pág. {pagina}).",
-           "enlace": "Ver guía completa (pág. {pagina}) →"},
-    "en": {"con_citas": "Meanwhile, here's what {marca}'s guide «{titulo}» says (p. {pagina}):",
-           "sin_citas": "Meanwhile, here's {marca}'s guide «{titulo}» (p. {pagina}).",
-           "enlace": "See the full guide (p. {pagina}) →"},
+    "es": {"vendedor": "Para esto te conviene hablar con uno de nuestros vendedores, para confirmar que es "
+                       "correcto y exactamente lo que necesitas.",
+           "encabezado": "Guía de {marca} · «{titulo}» · pág. {pagina}",
+           "aviso": "Es un paso de la guía: confírmalo con el vendedor antes de aplicarlo.",
+           "boton": "Ver guía completa (pág. {pagina})",
+           "tarjetas": "De la guía, esto sí lo tenemos:"},
+    "en": {"vendedor": "For this, it's best to talk to one of our salespeople, to confirm it's right and "
+                       "exactly what you need.",
+           "encabezado": "{marca} guide · «{titulo}» · p. {pagina}",
+           "aviso": "It's one step of the guide: check it with a salesperson before applying it.",
+           "boton": "See the full guide (p. {pagina})",
+           "tarjetas": "From the guide, we carry these:"},
 }
 MAX_CITAS = 2
 LARGO_CITA = (20, 300)  # caracteres: menos no dice nada, más no se lee en el celular (Retex escribe frases largas)
 SIMILITUD_CITA = 0.95  # errores de copia de 1-2 letras en una frase, no paráfrasis (ver _cita_en_pagina)
-
-# Debajo de las citas, siempre: una cita es un paso suelto de un procedimiento más largo.
-# Tarjetas de los productos que nombra la página (mandar_a_vendedor_con_ficha): el texto lo pone
-# el código y van sin cantidad -- cuánto llevar lo confirma el vendedor.
-TARJETAS_FICHA = {"es": ("De la guía, esto sí lo tenemos:", "Lo menciona la guía de {marca} (pág. {pagina})."),
-                  "en": ("From the guide, we carry these:", "Mentioned in {marca}'s guide (p. {pagina}).")}
-AVISO_CITAS = {"es": "Esto es parte del procedimiento completo de la guía. Confírmalo con el vendedor antes de aplicarlo.",
-               "en": "This is part of the guide's full procedure. Check it with a salesperson before applying it."}
 
 # Lo que el cliente ya no ve cuando un tool rechaza algo: empieza igual en todos los errores.
 NADA_SE_MANDO = "Nothing was sent to the customer. "
@@ -792,12 +793,30 @@ def _lista(opciones, idioma):
     return ", ".join(opciones[:-1]) + y + opciones[-1] if len(opciones) > 1 else opciones[0]
 
 
-def _fin(mensajes, chips=(), handoff=False, enlace=None, cards=()):
-    """Lo que regresa un tool que termina el turno (ver responder_stream). `enlace`:
-    {texto, url} que chat.html pinta como botón (la ficha en PDF). `cards`: las tarjetas que
-    arma el propio tool (mandar_a_vendedor_con_ficha); las de show_product_card van aparte."""
+def _fin(mensajes, chips=(), handoff=False, guia=None, cards=()):
+    """Lo que regresa un tool que termina el turno (ver responder_stream). `guia`: la caja de
+    la ficha (ver _guia). `cards`: las tarjetas que arma el propio tool
+    (mandar_a_vendedor_con_ficha); las de show_product_card van aparte."""
     return {"fin": True, "messages": list(mensajes), "suggestions": list(chips), "handoff": handoff,
-            "enlace": enlace, "cards": list(cards)}
+            "guia": guia, "cards": list(cards)}
+
+
+def _guia(pag, idioma, citas=(), con_tarjetas=False):
+    """La caja de la guía que chat.html pinta aparte (renderGuia): encabezado, citas, aviso y
+    botón al PDF en esa página. La url la arma el backend, nunca el modelo."""
+    textos = FICHA[idioma]
+    datos = {"marca": pag["marca"], "titulo": pag["titulo"], "pagina": pag["pagina"]}
+    return {"encabezado": textos["encabezado"].format(**datos), "citas": list(citas),
+            "aviso": textos["aviso"] if citas else None,
+            "boton": textos["boton"].format(**datos), "url": f"{pag['pdf_url']}#page={pag['pagina']}",
+            "tarjetas": textos["tarjetas"] if con_tarjetas else None}
+
+
+def _lineas_guia(guia):
+    """La caja como texto: para el historial (el modelo sabe qué vio el cliente) y el notebook."""
+    if not guia:
+        return []
+    return [guia["encabezado"], *(f"“{c}”" for c in guia["citas"]), *filter(None, [guia["aviso"], guia["tarjetas"]])]
 
 
 def _clave(palabra):
@@ -1261,7 +1280,6 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
     manda sin citas (o, si ni la página es válida, como mandar_a_vendedor): ir al vendedor
     nunca se bloquea."""
     idioma = _idioma(store)
-    vendedor = VENDEDOR[idioma]["diagnostico"][:2]
     ultimo_intento = turno["rechazos_citas"] + 1 >= RECHAZOS_ANTES_DEL_RESPALDO
 
     pag = next((p for p in turno["fichas"] if p["documento_id"] == documento_id and p["pagina"] == pagina), None)
@@ -1273,9 +1291,6 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
                          "`consultar_fichas` first and use a `documento_id` and `pagina` from its results.")
 
     turno["ficha_elegida"] = pag
-    textos = FICHA[idioma]
-    datos = {"marca": pag["marca"], "titulo": pag["titulo"], "pagina": pagina}
-    enlace = {"texto": textos["enlace"].format(**datos), "url": f"{pag['pdf_url']}#page={pagina}"}
 
     buscados = {p["sku"] for g in turno["grupos"] for p in g["productos"]}
     malos = [s for s in skus if s not in buscados or s not in store.catalog_by_sku
@@ -1286,15 +1301,13 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
         log.info("tarjeta descartada (la página no la nombra o no salió de search_catalog): %r", malos)
     skus = [s for s in dict.fromkeys(skus) if s not in malos]
 
-    intro, texto = TARJETAS_FICHA[idioma]
-    tarjetas = [await show_product_card(store, s, texto.format(**datos), persist_image=persist_image) for s in skus]
+    tarjetas = [await show_product_card(store, s, "", persist_image=persist_image) for s in skus]
 
-    def con_tarjetas(mensajes):
-        if not tarjetas:
-            return _fin(mensajes, handoff=True, enlace=enlace)
-        return _fin([*mensajes, intro], handoff=True, enlace=enlace, cards=tarjetas)
+    def con_guia(citas=()):
+        return _fin([FICHA[idioma]["vendedor"]], handoff=True, guia=_guia(pag, idioma, citas, bool(tarjetas)),
+                    cards=tarjetas)
 
-    sin_citas = con_tarjetas([*vendedor, textos["sin_citas"].format(**datos)])
+    sin_citas = con_guia()
 
     # Muy larga: error propio. En vivo las frases de Retex pasan de 250 caracteres y "no está en la
     # página" hacía que el modelo reintentara la misma frase completa hasta irse sin citas.
@@ -1345,8 +1358,7 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
                          "it could lead the customer to do something dangerous. Pick a different sentence — "
                          "a step that says which product to use and how.")
 
-    return con_tarjetas([*vendedor, textos["con_citas"].format(**datos), *(f"“{e}”" for e in encontradas),
-                         AVISO_CITAS[idioma]])
+    return con_guia(encontradas)
 
 
 # preguntar_guia: la búsqueda trajo páginas de varias guías y el cliente no dijo cuál es su caso.
@@ -1382,10 +1394,8 @@ def preguntar_guia(store, turno, guias):
 
 
 def _respaldo_con_ficha(pag, idioma):
-    """(mensajes, chips, enlace) para mandar al vendedor con la guía que ya eligió, sin citas."""
-    datos = {"marca": pag["marca"], "titulo": pag["titulo"], "pagina": pag["pagina"]}
-    enlace = {"texto": FICHA[idioma]["enlace"].format(**datos), "url": f"{pag['pdf_url']}#page={pag['pagina']}"}
-    return [*VENDEDOR[idioma]["diagnostico"][:2], FICHA[idioma]["sin_citas"].format(**datos)], [], enlace
+    """(mensajes, chips, guia) para mandar al vendedor con la guía que ya eligió, sin citas."""
+    return [FICHA[idioma]["vendedor"]], [], _guia(pag, idioma)
 
 
 def search_catalog_queries(store, queries, max_results=25):
@@ -2568,13 +2578,14 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
     # turno anterior: el candado le costaba una llamada extra en cada 2o turno (prueba en vivo).
     usadas = {"search_catalog"} if _contesta_pregunta(messages) else set()
 
-    def cerrar(mensajes, chips, con_cards=(), enlace=None):
+    def cerrar(mensajes, chips, con_cards=(), guia=None):
         # Lo que vio el cliente queda en el historial como texto del asistente: el modelo
         # sabe qué se le dijo, y el siguiente mensaje del cliente empieza limpio (sin un
         # tool_result pegado), que es donde _recortar puede cortar.
-        messages.append({"role": "assistant", "content": [{"type": "text", "text": "\n".join(mensajes)}]})
+        messages.append({"role": "assistant",
+                         "content": [{"type": "text", "text": "\n".join([*mensajes, *_lineas_guia(guia)])}]})
         return {"messages": list(mensajes), "cards": list(con_cards), "suggestions": list(chips),
-                "enlace": enlace, "historial": messages}
+                "guia": guia, "historial": messages}
 
     if log_event:
         await log_event("user_message", query=texto_usuario)
@@ -2635,7 +2646,7 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
             for e in eventos:
                 await log_event(**e)
         if final:
-            yield cerrar(final["messages"], final["suggestions"], final["cards"], enlace=final["enlace"])
+            yield cerrar(final["messages"], final["suggestions"], final["cards"], guia=final["guia"])
             return
 
         cards.extend(new_cards)
@@ -2664,8 +2675,8 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
         log.warning("turno sin terminar; respaldo con la guía %s pág. %s", pag["titulo"], pag["pagina"])
         if log_event:
             await log_event("handoff", query=texto_usuario)
-        mensajes, chips, enlace = _respaldo_con_ficha(pag, idioma)
-        yield cerrar(mensajes, chips, enlace=enlace)
+        mensajes, chips, guia = _respaldo_con_ficha(pag, idioma)
+        yield cerrar(mensajes, chips, guia=guia)
         return
     log.warning("turno sin terminar: se acabaron las vueltas (%s)", texto_usuario[:80] if texto_usuario else "")
     yield cerrar(["No pude completar la búsqueda. Pregúntale a alguien del piso."], [])

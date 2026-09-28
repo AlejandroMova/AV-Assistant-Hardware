@@ -324,6 +324,57 @@
     overflow: hidden;
   }
 
+  /* M13: la caja de la guía -- lo que dice el fabricante, separado de lo que dice el asistente. */
+  .guia {
+    flex-shrink: 0;
+    margin: 0 16px;
+    padding: 14px 16px;
+    border-left: 4px solid var(--accent);
+    border-radius: 12px;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .guia p { margin: 0; }
+
+  .guia-encabezado {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink-2);
+  }
+
+  .guia-cita {
+    font-size: 15px;
+    line-height: 1.5;
+    color: var(--ink);
+    text-wrap: pretty;
+  }
+
+  .guia-aviso {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--warn-bg);
+    color: var(--warn-text);
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  .guia-boton {
+    display: block;
+    padding: 12px;
+    border-radius: 10px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: 15px;
+    font-weight: 700;
+    text-align: center;
+    text-decoration: none;
+  }
+
+  .guia-boton:hover { opacity: 0.9; }
+
   .product-row {
     display: flex;
     align-items: flex-start;
@@ -1806,22 +1857,39 @@
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
-  // M13: el link a la ficha técnica (PDF) que cita mandar_a_vendedor_con_ficha. La url
-  // la arma el backend (relativa a API_URL, con #page=N), nunca el modelo.
-  function renderEnlace(enlace) {
-    if (!enlace || !enlace.url) return;
-    const url = new URL(enlace.url, API_URL);
+  // M13: la caja de la ficha técnica que cita mandar_a_vendedor_con_ficha (ver agent._guia):
+  // encabezado, citas, aviso y botón al PDF. La url la arma el backend (relativa a API_URL,
+  // con #page=N), nunca el modelo. Después, el renglón que presenta las tarjetas.
+  function renderGuia(guia) {
+    if (!guia || !guia.url) return;
+    const url = new URL(guia.url, API_URL);
     if (url.protocol !== "https:" && url.protocol !== "http:") return;
-    const el = document.createElement("div");
-    el.className = "msg assistant";
+    const box = document.createElement("div");
+    box.className = "guia";
+    const parrafo = (clase, texto) => {
+      const p = document.createElement("p");
+      p.className = clase;
+      p.textContent = texto;
+      box.appendChild(p);
+    };
+    parrafo("guia-encabezado", guia.encabezado);
+    (guia.citas || []).forEach((c) => parrafo("guia-cita", "“" + c + "”"));
+    if (guia.aviso) parrafo("guia-aviso", "⚠ " + guia.aviso);
     const a = document.createElement("a");
-    a.className = "product-manual";
+    a.className = "guia-boton";
     a.href = url.href;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
-    a.textContent = enlace.texto || "Ver guía →";
-    el.appendChild(a);
-    messagesEl.appendChild(el);
+    a.textContent = "📄 " + (guia.boton || "Ver guía");
+    box.appendChild(a);
+    messagesEl.appendChild(box);
+    if (guia.tarjetas) {
+      // Sin addMessage: la caja no es .msg y repetiría la etiqueta "Asistente".
+      const intro = document.createElement("div");
+      intro.className = "msg assistant";
+      intro.textContent = guia.tarjetas;
+      messagesEl.appendChild(intro);
+    }
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
@@ -1901,9 +1969,9 @@
             loadingEl._label.remove();
             loadingEl.remove();
             (data.messages || []).forEach((texto) => addMessage("assistant", texto));
-            // Con ficha: "…esto sí lo tenemos:" -> tarjetas -> botón a la guía.
+            // Con ficha: vendedor -> caja de la guía -> "…esto sí lo tenemos:" -> tarjetas.
+            renderGuia(data.guia);
             renderProductCards(data.cards);
-            renderEnlace(data.enlace);
             renderSuggestions(data.suggestions);
           }
         }

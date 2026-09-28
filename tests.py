@@ -1445,7 +1445,7 @@ def test_mandar_a_vendedor_con_ficha():
     citar una página que no salió en el turno, o una frase que el revisor marca como riesgosa es
     error; al tercer intento se manda sin citas -- ir al vendedor nunca se bloquea."""
     st = _fake_store()
-    vendedor = agent.VENDEDOR["es"]["diagnostico"][:2]
+    vendedor = [agent.FICHA["es"]["vendedor"]]
     restaurar = _revisor_falso()
 
     def turno_con_pagina():
@@ -1459,14 +1459,15 @@ def test_mandar_a_vendedor_con_ficha():
     try:
         # Sin acentos, en minúsculas y juntando dos renglones: pasa, y se muestra el texto del PDF.
         fin = con_ficha(turno_con_pagina(), ["aplicar como capa base una mano de sellotex gris, a razon de 1-1.25 kg/m2"])
-        assert fin["messages"] == [*vendedor, "Mientras, esto dice la guía de Retex «Humedades y Salitre» (pág. 2):",
-                                   "“Aplicar como capa base una mano de SELLOTEX GRIS, a razón de 1-1.25 kg/m2”",
-                                   agent.AVISO_CITAS["es"]], fin
-        assert fin["handoff"] and fin["enlace"] == {"texto": "Ver guía completa (pág. 2) →",
-                                                    "url": "/public/documentos/doc-1.pdf#page=2"}
+        assert fin["messages"] == vendedor, fin
+        assert fin["handoff"] and fin["guia"] == {
+            "encabezado": "Guía de Retex · «Humedades y Salitre» · pág. 2",
+            "citas": ["Aplicar como capa base una mano de SELLOTEX GRIS, a razón de 1-1.25 kg/m2"],
+            "aviso": agent.FICHA["es"]["aviso"], "boton": "Ver guía completa (pág. 2)",
+            "url": "/public/documentos/doc-1.pdf#page=2", "tarjetas": None}
         # Errores de copia de una letra o comillas rectas: pasa, y se muestra el texto del PDF.
         fin2 = con_ficha(turno_con_pagina(), ["Aplicar como capa base una mano de SELLOTEZ GRIS, a razón de 1-1.25 kg/m2"])
-        assert fin2["messages"][3] == "“Aplicar como capa base una mano de SELLOTEX GRIS, a razón de 1-1.25 kg/m2”"
+        assert fin2["guia"]["citas"][0] == "Aplicar como capa base una mano de SELLOTEX GRIS, a razón de 1-1.25 kg/m2"
         assert agent._cita_en_pagina('dijo "hola mundo" y se fue caminando', "Él dijo “hola mundo” y se fue caminando.") \
             == "dijo “hola mundo” y se fue caminando"
         # Con una letra de menos al inicio, se muestra la palabra completa del PDF.
@@ -1477,7 +1478,7 @@ def test_mandar_a_vendedor_con_ficha():
         t_nb = NB["nuevo_turno"]()
         t_nb["fichas"].append(_PAGINA_FICHA)
         assert NB["mandar_a_vendedor_con_ficha"](t_nb, "doc-1", 2, [
-            "aplicar como capa base una mano de sellotex gris, a razon de 1-1.25 kg/m2"])["messages"] == fin["messages"]
+            "aplicar como capa base una mano de sellotex gris, a razon de 1-1.25 kg/m2"]) == fin
 
         # Parafraseada, muy corta, de una página que no salió en el turno, o riesgosa: error.
         for turno, citas in ((turno_con_pagina(), ["Hay que poner Sellotex gris a 1 kg por metro"]),
@@ -1507,8 +1508,8 @@ def test_mandar_a_vendedor_con_ficha():
             except ValueError:
                 pass
         fin = con_ficha(turno, ["se podrá utilizar ácido muriático al 10% para limpiar"])
-        assert fin["messages"] == [*vendedor, "Mientras, aquí está la guía de Retex «Humedades y Salitre» (pág. 2)."]
-        assert fin["enlace"]["url"].endswith("#page=2")
+        assert fin["messages"] == vendedor and fin["guia"]["citas"] == [] and fin["guia"]["aviso"] is None
+        assert fin["guia"]["url"].endswith("#page=2")
         # Si ni la página es válida, el mandar_a_vendedor de siempre.
         turno = agent.nuevo_turno()
         turno["rechazos_citas"] = agent.RECHAZOS_ANTES_DEL_RESPALDO - 1
@@ -1519,7 +1520,7 @@ def test_mandar_a_vendedor_con_ficha():
             raise anthropic.APIConnectionError(request=httpx.Request("POST", "https://x"))
         agent.revisar_cita = revisor_caido
         fin = con_ficha(turno_con_pagina(), ["Aplicar como capa base una mano de SELLOTEX GRIS"])
-        assert fin["messages"][-1].startswith("Mientras, aquí está la guía")
+        assert fin["guia"]["citas"] == []
     finally:
         restaurar()
 
@@ -1598,18 +1599,18 @@ def test_tarjetas_de_la_ficha():
     try:
         fin = con_ficha(turno_buscado("sellotex", "pintura gris"), ["SLTX-25"])
         assert [c["sku"] for c in fin["cards"]] == ["SLTX-25"]
-        assert fin["cards"][0]["texto"] == "Lo menciona la guía de Retex (pág. 2)." and fin["cards"][0]["cantidad_sugerida"] is None
-        assert fin["messages"][-2:] == [agent.AVISO_CITAS["es"], "De la guía, esto sí lo tenemos:"]
+        assert fin["cards"][0]["texto"] == "" and fin["cards"][0]["cantidad_sugerida"] is None
+        assert fin["guia"]["tarjetas"] == "De la guía, esto sí lo tenemos:"
         # Sin skus: sin tarjetas ni el renglón que las presenta.
         fin = con_ficha(turno_buscado("sellotex"), [])
-        assert fin["cards"] == [] and fin["messages"][-1] == agent.AVISO_CITAS["es"]
+        assert fin["cards"] == [] and fin["guia"]["tarjetas"] is None
         # Un producto que la página no nombra, o que no salió de la búsqueda del turno: se quita,
         # sin error (no gasta los intentos de las citas).
         turno = turno_buscado("sellotex", "pintura gris")
         assert [c["sku"] for c in con_ficha(turno, ["SLTX-25", "GR-3"])["cards"]] == ["SLTX-25"]
         assert turno["rechazos_citas"] == 0
         fin = con_ficha(turno_buscado("brocha"), ["SLTX-25"])  # no salió en la búsqueda
-        assert fin["cards"] == [] and fin["messages"][-1] == agent.AVISO_CITAS["es"]
+        assert fin["cards"] == [] and fin["guia"]["tarjetas"] is None
 
         # En el loop: las tarjetas del tool final llegan al cliente y cuentan como card_shown.
         st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre"}]
@@ -1757,8 +1758,8 @@ def test_respaldo_con_ficha():
         ], buscar_fichas=_buscar_fichas_falso(_PAGINA_FICHA))
     finally:
         restaurar()
-    assert final["messages"][-1] == "Mientras, aquí está la guía de Retex «Humedades y Salitre» (pág. 2)."
-    assert final["enlace"]["url"] == "/public/documentos/doc-1.pdf#page=2"
+    assert final["messages"] == [agent.FICHA["es"]["vendedor"]] and final["guia"]["citas"] == []
+    assert final["guia"]["url"] == "/public/documentos/doc-1.pdf#page=2"
 
 
 def test_loop_con_ficha():
@@ -1780,8 +1781,8 @@ def test_loop_con_ficha():
         ], log_event=log_event, buscar_fichas=_buscar_fichas_falso(_PAGINA_FICHA))
     finally:
         restaurar()
-    assert final["enlace"]["url"] == "/public/documentos/doc-1.pdf#page=2"
-    assert final["messages"][-2:] == ["“Aplicar como capa base una mano de SELLOTEX GRIS”", agent.AVISO_CITAS["es"]]
+    assert final["guia"]["url"] == "/public/documentos/doc-1.pdf#page=2"
+    assert final["guia"]["citas"] == ["Aplicar como capa base una mano de SELLOTEX GRIS"]
     assert "handoff" in vistos and len(llamadas) == 2
     assert "SELLOTEX GRIS" in final["historial"][-1]["content"][0]["text"]
 
