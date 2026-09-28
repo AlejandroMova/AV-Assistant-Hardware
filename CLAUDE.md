@@ -275,6 +275,12 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
   con la lista (hasta 10) y el modelo escoge. Una vez por turno (`turno["aviso_tarjetas"]`), no gasta
   intentos de citas y lo listado cuenta como buscado (`turno["sugeridas"]`). Solo las citas, no la
   página entera: una página de catálogo nombra 20 productos. Log: `tarjetas que faltan`.
+  En el mismo aviso, **variante dudosa** (`_variantes_dudosas`): la tarjeta no trae la variante que
+  la cita escribe después del producto (palabras en MAYÚSCULAS, `_variante_en`; U.H. = "uh"). En
+  producción la cita decía SELLOTEX "R" y salieron G GRIS y UH FINO GRIS: el filtro de página ignora
+  letras sueltas y la página decía GRIS en otro paso. Se compara con las citas (la página solo si no
+  nombran el producto) y el aviso lista las variantes de la tienda; si ninguna es, el modelo quita la
+  tarjeta. Techo: supone variantes en mayúsculas.
 - **Pendiente: encabezados de tabla que son imagen.** En Protexa (pág. 20, Shield F.V.) los
   títulos de columna ("Garantía", "Espesor", "Color") están dibujados como imagen; solo "Refuerzo"
   es texto. Las filas salen bien (`3 años | F.V. | 3.0 mm | Blanco`), pero sin saber qué es cada
