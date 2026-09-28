@@ -1733,6 +1733,25 @@ def test_candados_garantia_y_precio():
         restaurar()
 
 
+def test_respaldo_con_ficha():
+    """Si ya eligió una guía y el turno se queda sin terminar, el cliente recibe el vendedor + la
+    guía (sin citas), no "No pude completar la búsqueda"."""
+    st = _fake_store()
+    st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre"}]
+    restaurar = _revisor_falso()
+    try:
+        final, _ = _correr_turno(st, "tengo salitre", [
+            ("tool_use", [_uso("f1", "consultar_fichas", query="salitre")]),
+            ("tool_use", [_uso("f2", "mandar_a_vendedor_con_ficha", documento_id="doc-1", pagina=2,
+                               citas=["una frase que no está en la página"])]),
+            ("end_turn", []),  # se corta sin tool final
+        ], buscar_fichas=_buscar_fichas_falso(_PAGINA_FICHA))
+    finally:
+        restaurar()
+    assert final["messages"][-1] == "Mientras, aquí está la guía de Retex «Humedades y Salitre» (pág. 2)."
+    assert final["enlace"]["url"] == "/public/documentos/doc-1.pdf#page=2"
+
+
 def test_loop_con_ficha():
     """consultar_fichas -> mandar_a_vendedor_con_ficha en el loop: el turno cierra con el link,
     queda el evento `handoff`, y lo que vio el cliente (citas incluidas) queda en el historial."""
@@ -1810,5 +1829,6 @@ if __name__ == "__main__":
     test_aviso_de_producto()
     test_ticket_de_subida()
     test_candados_garantia_y_precio()
+    test_respaldo_con_ficha()
     test_loop_con_ficha()
     print("todo OK")

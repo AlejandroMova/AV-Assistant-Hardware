@@ -1369,6 +1369,13 @@ def preguntar_guia(store, turno, guias):
     return _fin([PREGUNTA_GUIA[idioma]], [*elegidas, CHIP_NO_SE[idioma]])
 
 
+def _respaldo_con_ficha(pag, idioma):
+    """(mensajes, chips, enlace) para mandar al vendedor con la guía que ya eligió, sin citas."""
+    datos = {"marca": pag["marca"], "titulo": pag["titulo"], "pagina": pag["pagina"]}
+    enlace = {"texto": FICHA[idioma]["enlace"].format(**datos), "url": f"{pag['pdf_url']}#page={pag['pagina']}"}
+    return [*VENDEDOR[idioma]["diagnostico"][:2], FICHA[idioma]["sin_citas"].format(**datos)], [], enlace
+
+
 def search_catalog_queries(store, queries, max_results=25):
     """El tool `search_catalog`: varias búsquedas en una sola llamada, un grupo por búsqueda.
     Cerrado sobre `store` en tool_funcs() — el modelo solo pasa queries/max_results.
@@ -2395,8 +2402,13 @@ async def _run_tools(content, funcs, usadas=frozenset(), texto_usuario=""):
                 if output["handoff"]:
                     eventos.append({"kind": "handoff", "query": texto_usuario})
             texto, is_error = json.dumps(output, ensure_ascii=False, default=str), False
+            log.info("tool %s ok", block.name)
         except Exception as e:
             texto, is_error = f"Error: {e}", True
+            # Cada rechazo queda en el log de Railway: sin esto, un turno que se acaba las vueltas
+            # ("No pude completar la búsqueda") no se podía diagnosticar.
+            log.info("tool %s rechazado: %s | input=%s", block.name, str(e)[:300],
+                     json.dumps(block.input, ensure_ascii=False)[:300])
         results.append({
             "type": "tool_result",
             "tool_use_id": block.id,
@@ -2633,4 +2645,15 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
     if cards:
         yield cerrar([INTRO_CARDS[idioma]], CHIPS_CON_TARJETAS[idioma], cards)
         return
+    # Ya había elegido una guía y se le acabaron las vueltas (en producción: citas y candados
+    # rechazados en cadena): el vendedor + la guía sin citas, no "No pude completar la búsqueda".
+    pag = turno["ficha_elegida"]
+    if pag:
+        log.warning("turno sin terminar; respaldo con la guía %s pág. %s", pag["titulo"], pag["pagina"])
+        if log_event:
+            await log_event("handoff", query=texto_usuario)
+        mensajes, chips, enlace = _respaldo_con_ficha(pag, idioma)
+        yield cerrar(mensajes, chips, enlace=enlace)
+        return
+    log.warning("turno sin terminar: se acabaron las vueltas (%s)", texto_usuario[:80] if texto_usuario else "")
     yield cerrar(["No pude completar la búsqueda. Pregúntale a alguien del piso."], [])
