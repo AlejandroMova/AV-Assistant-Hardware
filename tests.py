@@ -1576,6 +1576,13 @@ def test_tarjetas_de_la_ficha():
     con_blanco = catalogo + [{**catalogo[-11], "sku": "SLTX-B", "name": "SELLOTEX BLANCO SACO 25 KG"}]
     assert agent._nombrado_en_pagina("SELLOTEX GRIS SACO 25 KG", _PAGINA_FICHA["texto"], con_blanco)
     assert not agent._nombrado_en_pagina("SELLOTEX BLANCO SACO 25 KG", _PAGINA_FICHA["texto"], con_blanco)
+    # Caso de producción: nombres reales de Materiales Américas; "IMPER" no debe dejar pasar al BLANCO.
+    reales = catalogo + [{"name": n} for n in ("SELLOTEX G GRIS 25 KG IMPER CEMENTICIO", "SELLOTEX G BLANCO 25kg IMPER CEMENTI",
+                                               "AQUAPLUG 5kg OBTURADOR DE FUGAS", "IMPER ACRILICO ROJO 19L")]
+    pagina = _PAGINA_FICHA["texto"] + " Prepare AQUAPLUG. Sistema impermeabilizante cementoso."
+    assert agent._nombrado_en_pagina("SELLOTEX G GRIS 25 KG IMPER CEMENTICIO", pagina, reales)
+    assert agent._nombrado_en_pagina("AQUAPLUG 5kg OBTURADOR DE FUGAS", pagina, reales)
+    assert not agent._nombrado_en_pagina("SELLOTEX G BLANCO 25kg IMPER CEMENTI", pagina, reales)
     restaurar = _revisor_falso()
 
     def turno_buscado(*queries):

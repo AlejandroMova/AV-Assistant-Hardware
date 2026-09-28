@@ -1215,25 +1215,32 @@ def _nombrado_en_pagina(nombre, texto, catalogo):
     cualquier página y muchos productos las traen.
     ponytail: el conteo recorre el catálogo en cada llamada (~decenas de ms con 9k productos);
     una palabra genérica pero rara en ESE catálogo todavía pasa -- techo conocido."""
-    en_pagina = set(_piezas(texto))
+    secuencia = _piezas(texto)
+    en_pagina = set(secuencia)
     tope = max(5, len(catalogo) // 100)
     propias = set(_piezas(nombre))
+    veredictos = []
     for w in propias:
         if _es_medida(w) or len(w) < 4 or w in _CONECTORES or w in _UNIDADES:
             continue
         hermanos = [set(_piezas(r["name"])) for r in catalogo if w in _piezas(r["name"])]
         if not any(_igual(w, p) for p in en_pagina) or len(hermanos) > tope:
             continue
-        # Variantes del mismo producto (SELLOTEX GRIS / SELLOTEX BLANCO): si la página las
-        # distingue -- nombra alguna palabra que unos hermanos tienen y otros no --, esta tiene que
-        # ser una de las que nombra. En vivo salía tarjeta del BLANCO en una página que solo dice
-        # GRIS. Si no las distingue (saco/cubeta), pasan todas.
+        # Variantes del mismo producto (SELLOTEX GRIS / SELLOTEX BLANCO): si la página nombra una
+        # -- una palabra que unos hermanos tienen y otros no, JUSTO DESPUÉS del producto ("SELLOTEX
+        # GRIS", "SELLOTEX U.H. GRIS o BLANCO") --, esta tiene que ser una de las que nombra. Si no
+        # nombra ninguna (saco/cubeta), pasan todas. Solo junto al producto: en producción
+        # "impermeabilizante" en otra parte de la página dejaba pasar al BLANCO por su "IMPER".
+        despues = [p for i, x in enumerate(secuencia) if _igual(w, x)
+                   for p in [y for y in secuencia[i + 1:i + 8] if len(y) >= 3][:3]]
         distinguen = {d for h in hermanos for d in h
                       if not _es_medida(d) and len(d) >= 3 and not all(d in o for o in hermanos)
-                      and any(_igual(d, p) for p in en_pagina)}
-        if not distinguen or propias & distinguen:
-            return True
-    return False
+                      and any(_igual(d, p) for p in despues)}
+        veredictos.append(not distinguen or bool(propias & distinguen))
+    # Pasa solo si alguna palabra la nombra y NINGUNA la descarta. Con "basta una", en producción
+    # el SELLOTEX G BLANCO se descartaba por "sellotex" (la página dice GRIS) pero pasaba por "imper"
+    # (IMPER CEMENTI), comparado contra otros impermeabilizantes del catálogo.
+    return bool(veredictos) and all(veredictos)
 
 
 async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas, skus=(), persist_image=None):
