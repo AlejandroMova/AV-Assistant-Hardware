@@ -1349,6 +1349,29 @@ def test_extraer_paginas():
         assert e.status_code == 400
 
 
+def test_extraer_justificado_y_tablas():
+    """Texto justificado (huecos de ~3 letras entre palabras, como Protexa) sale en un renglón, no
+    revuelto; una tabla sin líneas sale fila por fila y no por columnas."""
+    from fpdf import FPDF
+    from documentos_routes import extraer_paginas
+
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_font("helvetica", size=11)
+    x = 20
+    for palabra in "resistencia al paso de la humedad".split():
+        pdf.text(x, 20, palabra)
+        x += pdf.get_string_width(palabra) + 6  # ~3 anchos de letra
+    for fila, (dato, valor, metodo) in enumerate((("Color", "Negro", "D-1"), ("Densidad", "1.00 Min", "D-1475"),
+                                                  ("Secado tacto", "30 minutos", "D-1640"))):
+        for col, texto in zip((20, 70, 120), (dato, valor, metodo)):
+            pdf.text(col, 50 + 6 * fila, texto)
+    texto = extraer_paginas(bytes(pdf.output()))[0]
+    renglones = [" ".join(r.split()) for r in texto.splitlines()]
+    assert "resistencia al paso de la humedad" in renglones, texto
+    assert "Densidad | 1.00 Min | D-1475" in renglones and "Secado tacto | 30 minutos | D-1640" in renglones, texto
+
+
 def test_fichas_en_prompt_de_tienda():
     """Las fichas asignadas van en <store_profile>; sin fichas, el bloque ni aparece y el
     prompt de la tienda queda byte por byte igual que antes (no se rompe su caché)."""
@@ -1776,6 +1799,7 @@ if __name__ == "__main__":
     test_orden_toma_precio_del_catalogo()
     test_limpiar_paginas()
     test_extraer_paginas()
+    test_extraer_justificado_y_tablas()
     test_fichas_en_prompt_de_tienda()
     test_busqueda_hibrida()
     test_consultar_fichas()

@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from pdfminer.high_level import extract_pages
-from pdfminer.layout import LTTextContainer
+from pdfminer.layout import LAParams, LTTextContainer, LTTextLine
 
 import agent
 import auth
@@ -42,12 +42,97 @@ def extraer_paginas(pdf: bytes) -> list[str]:
     pdfminer.six y no pypdf: pypdf saca el texto en el orden en que el PDF lo dibuja, y en las
     fichas de Retex los títulos de las franjas azules se dibujan antes que los párrafos -- salían
     todos juntos arriba de la página, lejos de su sección. Su modo "layout" los acomodaba pero
-    pegaba palabras ("librede", "utilizaruna"). pdfminer agrupa por posición en la página."""
+    pegaba palabras ("librede", "utilizaruna"). pdfminer agrupa por posición en la página.
+
+    char_margin=6 (default 2): en texto justificado (Protexa) el hueco entre palabras pasaba de 2
+    anchos de letra y pdfminer partía el renglón en pedazos que salían revueltos ("resistencia al
+    paso de / resistencia al intemperismo. / la humedad y excelente"). Probado en Protexa, Retex,
+    Aquaplas y EMMSA sin pegar columnas: el hueco entre columnas es más ancho que 6 letras."""
     try:
-        return ["".join(el.get_text() for el in pagina if isinstance(el, LTTextContainer))
-                for pagina in extract_pages(io.BytesIO(pdf))]
+        return [_texto_de_pagina(pagina)
+                for pagina in extract_pages(io.BytesIO(pdf), laparams=LAParams(char_margin=6))]
     except Exception as e:  # pdfminer truena con tipos distintos según qué tan roto venga el archivo
         raise HTTPException(400, f"no se pudo leer el PDF: {e}")
+
+
+MAX_CELDA = 40  # caracteres; un renglón más largo es prosa, no celda
+MIN_FILAS_TABLA = 3  # filas con 2+ celdas para tomarlo como tabla
+
+
+def _centro(linea):
+    return (linea.y0 + linea.y1) / 2
+
+
+def _es_celda(linea):
+    # Texto rotado (el "Pág." vertical de Retex) sale una letra por renglón: no es celda.
+    t = linea.get_text().strip()
+    return bool(t) and not (len(t) == 1 and not t.isdigit())
+
+
+def _es_parrafo(lineas):
+    # Una columna angosta de texto sigue la oración en el renglón de abajo ("asegura un / cierre
+    # perfecto"): varios renglones empiezan en minúscula. Las celdas de una tabla casi nunca.
+    siguen = sum(l.get_text().strip()[:1].islower() for l in lineas[1:])
+    return len(lineas) > 1 and siguen >= max(1, 0.4 * (len(lineas) - 1))
+
+
+def _tablas(cajas):
+    """Tablas de la página como listas de filas; cada fila, sus renglones de izquierda a derecha.
+
+    pdfminer agrupa por columna: una tabla salía como todas las etiquetas, luego todos los valores
+    ("Secado tacto / Secado total / … / 30 minutos / 2-4 horas") y el modelo tenía que emparejarlos
+    contando. Aquí se juntan los renglones cortos que quedan a la misma altura. Celda = renglón de
+    una caja de puros renglones cortos que no sea un párrafo angosto. Tabla = MIN_FILAS_TABLA o más
+    filas seguidas de 2+ celdas; las filas de una celda en medio ("Tiempo de secado") entran.
+    Probado en Protexa, Retex, Aquaplas y EMMSA. pdfplumber (extract_tables) se probó y parte las
+    palabras a la mitad: estas tablas no tienen líneas dibujadas.
+    ponytail: una tabla con celdas de más de MAX_CELDA letras queda por columnas, como antes."""
+    celdas = []
+    for caja in cajas:
+        lineas = [l for l in caja if isinstance(l, LTTextLine) and _es_celda(l)]
+        if lineas and all(len(l.get_text().strip()) <= MAX_CELDA for l in lineas) and not _es_parrafo(lineas):
+            celdas += lineas
+    filas = []
+    for l in sorted(celdas, key=lambda l: -_centro(l)):
+        if filas and abs(_centro(filas[-1][0]) - _centro(l)) <= 0.5 * min(l.height, filas[-1][0].height):
+            filas[-1].append(l)
+        else:
+            filas.append([l])
+    tablas, actual = [], []
+
+    def cerrar():
+        while actual and len(actual[-1]) < 2:
+            actual.pop()
+        if sum(len(f) >= 2 for f in actual) >= MIN_FILAS_TABLA:
+            tablas.append(list(actual))
+        actual.clear()
+
+    for f in filas:
+        if actual and _centro(actual[-1][0]) - _centro(f[0]) > 3 * f[0].height:
+            cerrar()  # hueco grande: se acabó la tabla
+        if actual or len(f) >= 2:
+            actual.append(sorted(f, key=lambda l: l.x0))
+    cerrar()
+    return tablas
+
+
+def _texto_de_pagina(pagina):
+    """El texto de la página en el orden de pdfminer, con cada tabla fila por fila
+    ("Secado tacto | 30 minutos") en el lugar de su primera celda."""
+    cajas = [el for el in pagina if isinstance(el, LTTextContainer)]
+    tablas = _tablas(cajas)
+    en_tabla = {id(l) for t in tablas for f in t for l in f}
+    caja_de = {id(l): i for i, c in enumerate(cajas) for l in c}
+    tabla_en_caja = {}
+    for t in tablas:
+        primera = min(caja_de[id(l)] for f in t for l in f)
+        tabla_en_caja.setdefault(primera, []).append(
+            "".join(" | ".join(" ".join(l.get_text().split()) for l in f) + "\n" for f in t))
+    partes = []
+    for i, caja in enumerate(cajas):
+        partes += tabla_en_caja.get(i, [])
+        partes.append("".join(l.get_text() for l in caja if id(l) not in en_tabla))
+    return "".join(partes)
 
 
 def _clave_de_linea(linea):
