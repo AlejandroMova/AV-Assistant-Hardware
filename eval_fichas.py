@@ -123,7 +123,7 @@ async def correr_modo(store, queries, modo, con_guia):
     """Busca igual que agent.consultar_fichas: consulta de Haiku + frase del cliente + los productos
     que nombró (sin el aviso: ese lo cuenta avisos())."""
     aciertos, tiempos, fallas = 0, [], []
-    vocab = agent._vocabulario_de_productos(store.documentos)
+    vocab = agent._vocabulario_de_productos(store.documentos, store.catalog)
     for pregunta, criterio in CASOS:
         q = queries[pregunta]
         doc = agent._id_de_guia(store.documentos, q["guia"]) if con_guia else None
@@ -141,7 +141,7 @@ async def correr_modo(store, queries, modo, con_guia):
 def avisos(store, queries):
     """[(pregunta, aviso)] de las preguntas donde el aviso de producto le habría pedido a Haiku
     corregir su búsqueda (agent._aviso_de_producto)."""
-    vocab = agent._vocabulario_de_productos(store.documentos)
+    vocab = agent._vocabulario_de_productos(store.documentos, store.catalog)
     out = []
     for pregunta, _ in CASOS:
         q = queries[pregunta]

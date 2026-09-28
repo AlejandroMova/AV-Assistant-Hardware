@@ -71,7 +71,7 @@ if __name__ == "__main__":
 
     load_dotenv()
     import db
-    from documentos_routes import productos_de_ficha
+    from documentos_routes import minusculas_de_ficha, productos_de_ficha
 
     async def main():
         await db.pool.open()
@@ -79,8 +79,8 @@ if __name__ == "__main__":
             print(await db.vectorizar_paginas_pendientes(), "páginas vectorizadas")
             pendientes = await db.documentos_sin_productos()
             for d in pendientes:
-                await db.guardar_productos(d["id"], productos_de_ficha(d["paginas"]))
-            print(len(pendientes), "fichas con sus nombres de producto calculados")
+                await db.guardar_productos(d["id"], productos_de_ficha(d["paginas"]), minusculas_de_ficha(d["paginas"]))
+            print(len(pendientes), "fichas con sus nombres de producto y palabras comunes calculados")
         finally:
             await db.pool.close()
 

@@ -158,7 +158,8 @@ async def _build_store(row) -> Store:
     # Fichas técnicas en PDF (M13): solo los títulos -- van al prompt de la tienda para
     # que el modelo sepa qué hay; las páginas se leen bajo demanda (buscar_fichas).
     documentos = await query(
-        "SELECT d.id::text AS id, d.marca, d.titulo, coalesce(d.productos, '{}') AS productos FROM store_documentos sd"
+        "SELECT d.id::text AS id, d.marca, d.titulo, coalesce(d.productos, '{}') AS productos,"
+        " coalesce(d.minusculas, '{}') AS minusculas FROM store_documentos sd"
         " JOIN documentos d ON d.id = sd.documento_id WHERE sd.store_id = %s"
         " ORDER BY d.marca, d.titulo",
         (row["id"],),
@@ -317,7 +318,7 @@ def _pdf_url(documento_id):
     return f"/public/documentos/{documento_id}.pdf"
 
 
-async def guardar_documento(marca, titulo, pdf, paginas, vectores=None, productos=None) -> dict:
+async def guardar_documento(marca, titulo, pdf, paginas, vectores=None, productos=None, minusculas=None) -> dict:
     """Documento + sus páginas ya verificadas por el superadmin, en una transacción.
     `paginas[i]` es la página i+1 del PDF; una vacía (portada, página de puras imágenes) no se
     guarda, pero las demás conservan su número -- el link abre el PDF en esa página.
@@ -330,9 +331,9 @@ async def guardar_documento(marca, titulo, pdf, paginas, vectores=None, producto
     async with pool.connection() as conn:
         async with conn.transaction():
             cur = await conn.execute(
-                "INSERT INTO documentos (marca, titulo, pdf, productos) VALUES (%s, %s, %s, %s)"
+                "INSERT INTO documentos (marca, titulo, pdf, productos, minusculas) VALUES (%s, %s, %s, %s, %s)"
                 " RETURNING id::text AS id, marca, titulo, created_at",
-                (marca, titulo, pdf, productos),
+                (marca, titulo, pdf, productos, minusculas),
             )
             doc = await cur.fetchone()
             async with conn.cursor() as c:
@@ -369,16 +370,18 @@ async def vectorizar_paginas_pendientes() -> int:
 
 
 async def documentos_sin_productos() -> list[dict]:
-    """[{id, paginas: [texto, ...]}] de las fichas subidas antes de calcular sus productos."""
+    """[{id, paginas: [texto, ...]}] de las fichas subidas antes de calcular sus productos y minúsculas."""
     rows = await query(
         "SELECT d.id::text AS id, array_agg(p.texto ORDER BY p.pagina) AS paginas FROM documentos d"
-        " JOIN documento_paginas p ON p.documento_id = d.id WHERE d.productos IS NULL GROUP BY d.id"
+        " JOIN documento_paginas p ON p.documento_id = d.id"
+        " WHERE d.productos IS NULL OR d.minusculas IS NULL GROUP BY d.id"
     )
     return [dict(r) for r in rows]
 
 
-async def guardar_productos(documento_id, productos):
-    await execute("UPDATE documentos SET productos = %s WHERE id = %s", (productos, documento_id))
+async def guardar_productos(documento_id, productos, minusculas):
+    await execute("UPDATE documentos SET productos = %s, minusculas = %s WHERE id = %s",
+                  (productos, minusculas, documento_id))
 
 
 async def listar_documentos() -> list[dict]:

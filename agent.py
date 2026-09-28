@@ -728,6 +728,8 @@ VENDEDOR = {
                      "En el mostrador te ayudan a calcular cuánto llevar."],
         "no_lo_tenemos": ["No encontré eso en nuestro catálogo.",
                           "Pregunta en el mostrador: te pueden ayudar a encontrar una alternativa."],
+        "garantia": ["Para temas de garantía, habla con uno de nuestros empleados en el mostrador.",
+                     "Ellos te dicen qué cubre y cómo hacerla válida."],
     },
     "en": {
         "diagnostico": ["For that, it's best to talk to one of our salespeople at the counter.",
@@ -739,6 +741,8 @@ VENDEDOR = {
                      "At the counter they'll help you work out how much to take."],
         "no_lo_tenemos": ["I couldn't find that in our catalog.",
                           "Ask at the counter: they can help you find an alternative."],
+        "garantia": ["For warranty questions, talk to one of our employees at the counter.",
+                     "They'll tell you what it covers and how to claim it."],
     },
 }
 
@@ -981,6 +985,26 @@ PARECIDO_A_PRODUCTO = 0.9
 CONFUNDIBLE = 0.6  # entre esto y PARECIDO_A_PRODUCTO: otro producto que se escribe parecido
 
 
+# Candados de lo que el modelo escribe (texto de las tarjetas) o cita de una ficha:
+# - garantía: nunca. La ficha dice "3 años" sin decir de qué variante (tablas desarmadas); la
+#   garantía la ve un empleado. Si el cliente la menciona, ni se llama al modelo (responder_stream).
+# - precios: nunca. El único precio que ve el cliente es el del catálogo de la tienda, en la tarjeta;
+#   los catálogos de marca traen su propio "precio de lista".
+_GARANTIA = "garanti"
+_PRECIO_RE = re.compile(r"\$\s*\d|\bprecio|\bpesos\b|\bmxn\b|\busd\b|\bdolares\b")
+
+
+def _texto_prohibido(texto):
+    """Por qué no se puede mostrar este texto (en inglés, para el modelo), o None."""
+    t = _fold(texto or "")
+    if _GARANTIA in t:
+        return "Never mention warranties (garantía): a store employee handles them. Leave it out."
+    if _PRECIO_RE.search(t):
+        return ("Never write prices or amounts of money: the only price the customer sees is the store's, "
+                "which the card shows from the catalog. Leave it out.")
+    return None
+
+
 def _mensaje_del_cliente(messages):
     """El texto del último mensaje que escribió el cliente (el de este turno); los tool_result no."""
     for m in reversed(messages):
@@ -993,12 +1017,21 @@ def _mensaje_del_cliente(messages):
     return ""
 
 
-def _vocabulario_de_productos(documentos):
-    """Nombres de producto que escriben las fichas de la tienda (documentos_routes.productos_de_ficha).
-    Solo de las fichas: se probó sumar las palabras "distintivas" del catálogo, y con un catálogo
-    chico casi cualquier palabra lo es -- el aviso saltó en 13 de 41 preguntas del eval por "agua",
-    "piso", "muro", "jardín". Y un producto que no sale en ninguna ficha no ayuda a buscar en ellas."""
-    return {_singular(_fold(p)) for d in documentos for p in d.get("productos") or []}
+def _vocabulario_de_productos(documentos, catalogo=()):
+    """Nombres de producto que puede decir el cliente. Fuente principal: el catálogo de la tienda
+    (palabras distintivas de los nombres, <= max(5, 1%) de los productos, como _nombrado_en_pagina).
+    De apoyo: lo que las fichas escriben en MAYÚSCULAS (documentos_routes.productos_de_ficha).
+    A las dos se les quitan las palabras que las fichas usan en minúsculas ("minusculas" de cada
+    ficha): son palabras normales. Sin ese filtro, con un catálogo chico el aviso saltó en 13 de 41
+    preguntas del eval por "agua", "piso", "muro", "jardín" -- en las fichas van en minúsculas, y
+    SELLOTEX o "Shield" no."""
+    comunes = {_singular(w) for d in documentos for w in d.get("minusculas") or []}
+    cuenta = Counter(_singular(w) for r in catalogo for w in set(_piezas(r["name"])))
+    tope = max(5, len(catalogo) // 100)
+    del_catalogo = {w for w, n in cuenta.items()
+                    if n <= tope and len(w) >= 4 and not _es_medida(w) and w not in _CONECTORES and w not in _UNIDADES}
+    de_fichas = {_singular(_fold(p)) for d in documentos for p in d.get("productos") or []}
+    return (del_catalogo | de_fichas) - comunes
 
 
 def _parecido(a, b):
@@ -1053,7 +1086,7 @@ async def consultar_fichas(store, turno, query, guia=None, buscar=None):
     corrige. La búsqueda recibe también la frase del cliente tal cual y sus productos."""
     documento_id = _id_de_guia(store.documentos, guia)
     titulo = next((d["titulo"] for d in store.documentos if d["id"] == documento_id), None)
-    vocab = _vocabulario_de_productos(store.documentos)
+    vocab = _vocabulario_de_productos(store.documentos, store.catalog)
     productos = _productos_del_cliente(turno["mensaje"], vocab)
     aviso = _aviso_de_producto(productos, query, titulo, vocab)
     if aviso and not turno["aviso_producto"]:
@@ -1276,6 +1309,14 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
         raise ValueError(NADA_SE_MANDO + f'"{mala}" is not on page {pagina} word for word, or it\'s shorter '
                          f"than {LARGO_CITA[0]} or longer than {LARGO_CITA[1]} characters. Copy a sentence from "
                          "the page exactly as it is — never summarize or reword it.")
+
+    prohibida = next((e for e in encontradas if _texto_prohibido(e)), None)
+    if prohibida:
+        if ultimo_intento:
+            return sin_citas
+        turno["rechazos_citas"] += 1
+        raise ValueError(NADA_SE_MANDO + f'"{prohibida[:70]}…": ' + _texto_prohibido(prohibida)
+                         + " Pick a different sentence.")
 
     try:
         seguras = await asyncio.gather(*(revisar_cita(e) for e in encontradas))
@@ -1555,6 +1596,9 @@ async def show_product_card(
     row = store.catalog_by_sku.get(sku)
     if row is None:
         raise ValueError(f"sku desconocido: {sku!r} — no viene de un search_catalog real")
+    prohibido = _texto_prohibido(texto) or _texto_prohibido(descripcion)
+    if prohibido:
+        raise ValueError(NADA_SE_MANDO + prohibido)
 
     # Búsqueda perezosa: solo cuando ni el CSV ni BRAND_URL_TEMPLATES (M3, al
     # subir el catálogo) dejaron una imagen. `row` es el mismo dict que vive en
@@ -2510,6 +2554,13 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
 
     if log_event:
         await log_event("user_message", query=texto_usuario)
+
+    # Candado de garantía: la ve un empleado, siempre. Ni se llama al modelo.
+    if _GARANTIA in _fold(texto_usuario or ""):
+        if log_event:
+            await log_event("handoff", query=texto_usuario)
+        yield cerrar(VENDEDOR[idioma]["garantia"], [])
+        return
 
     for _ in range(MAX_TURNS):
         message = None

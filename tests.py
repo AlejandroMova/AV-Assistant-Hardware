@@ -1637,6 +1637,10 @@ def test_aviso_de_producto():
     """El aviso salta si el cliente nombró un producto de las fichas y la búsqueda lo deja fuera, o
     si la guía es de otro producto que se escribe parecido; no por palabras comunes ni por plural."""
     vocab = agent._vocabulario_de_productos([{"productos": ["SELLOTEX", "SELLOFLEX", "aquaplug", "pisos"]}])
+    # El catálogo marca productos; lo que las fichas usan en minúsculas ("agua") no cuenta.
+    catalogo = [{"name": "SHIELD FV ROLLO 10 M"}, {"name": "IMPERMEABILIZANTE BASE AGUA 19 L"}]
+    con_catalogo = agent._vocabulario_de_productos([{"productos": [], "minusculas": ["agua", "impermeabilizante"]}], catalogo)
+    assert "shield" in con_catalogo and "agua" not in con_catalogo and "impermeabilizante" not in con_catalogo
     assert agent._productos_del_cliente("cuánto rinde el sellotex para la primera capa", vocab) == ["sellotex"]
     assert agent._productos_del_cliente("quiero nivelar el piso", vocab) == ["piso"]
     assert "sellotex" in agent._aviso_de_producto(["sellotex"], "selloflex rendimiento", None, vocab)
@@ -1645,7 +1649,8 @@ def test_aviso_de_producto():
     assert agent._aviso_de_producto(["piso"], "nivelar piso", "Nivelación de Pisos Interiores", vocab) is None
     # En el tool: una vez por turno, y la búsqueda recibe la frase del cliente y el producto.
     st = _fake_store()
-    st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre", "productos": ["SELLOTEX"]}]
+    st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre", "productos": ["SELLOTEX"],
+                      "minusculas": ["agua", "saco", "lleva", "cuanta"]}]
     turno = agent.nuevo_turno([{"role": "user", "content": "cuánta agua lleva un saco de sellotex"}])
     vistos = []
 
@@ -1673,6 +1678,36 @@ def test_ticket_de_subida():
         assert auth.verificar_ticket(auth.crear_ticket("admin@altavision.ai")) is None
     finally:
         auth.TICKET_TTL = real
+
+
+def test_candados_garantia_y_precio():
+    """Garantía: si el cliente la menciona, va con un empleado sin llamar al modelo; el agente no la
+    puede escribir en una tarjeta. Precios: solo el del catálogo en la tarjeta; ni en su texto ni en
+    una cita de la ficha."""
+    st = _fake_store()
+    final, llamadas = _correr_turno(st, "¿cuánto dura la garantía del impermeabilizante?", [])
+    assert final["messages"] == agent.VENDEDOR["es"]["garantia"] and llamadas == []
+    assert NB["run_conversation"]([{"role": "user", "content": "tiene garantía?"}]).startswith("Para temas de garantía")
+    pintura = st.catalog[0]["sku"]
+    for texto in ("Tiene garantía de 5 años", "Cuesta $250 en la lista del fabricante", "Buen precio"):
+        try:
+            asyncio.run(agent.show_product_card(st, pintura, texto))
+            raise AssertionError(f"aceptó {texto!r}")
+        except ValueError as e:
+            assert str(e).startswith(agent.NADA_SE_MANDO)
+    assert asyncio.run(agent.show_product_card(st, pintura, "Para exteriores, rinde bien"))["precio"] == st.catalog[0]["price"]
+    # Una cita con precio se rechaza aunque esté en la página.
+    restaurar = _revisor_falso()
+    try:
+        turno = agent.nuevo_turno()
+        turno["fichas"].append({**_PAGINA_FICHA, "texto": _PAGINA_FICHA["texto"] + "\nPrecio de lista del saco: $389 pesos."})
+        try:
+            asyncio.run(agent.mandar_a_vendedor_con_ficha(st, turno, "doc-1", 2, ["Precio de lista del saco: $389 pesos"]))
+            raise AssertionError("aceptó una cita con precio")
+        except ValueError as e:
+            assert "price" in str(e)
+    finally:
+        restaurar()
 
 
 def test_loop_con_ficha():
@@ -1750,5 +1785,6 @@ if __name__ == "__main__":
     test_preguntar_guia()
     test_aviso_de_producto()
     test_ticket_de_subida()
+    test_candados_garantia_y_precio()
     test_loop_con_ficha()
     print("todo OK")

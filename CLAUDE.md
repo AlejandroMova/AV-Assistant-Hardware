@@ -252,6 +252,14 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
   HMAC (`UPLOAD_TICKET_SECRET`), vence en 15 min, solo sirve para subir fichas. Sin la variable se
   usa un secreto al azar por proceso (sirve con una sola instancia). Requiere que el dominio del
   dashboard esté en `ALLOWED_ORIGINS` y que `API_URL` de Vercel sea la URL pública del backend.
+- **Candados de garantía y precio** (decisión del usuario, 2026-09-27). Las tablas de los catálogos
+  salen desarmadas (Protexa: "3 años 3 años 4 años" sin decir de qué variante), así que:
+  - **Garantía:** si el mensaje del cliente la menciona, `responder_stream` manda con un empleado
+    (`VENDEDOR["garantia"]`) **sin llamar al modelo**. Y `_texto_prohibido` rechaza "garantía" en el
+    texto de las tarjetas y en las citas de fichas.
+  - **Precios:** el único precio es el del catálogo, en la tarjeta (`show_product_card` lo saca por
+    sku). `_texto_prohibido` rechaza "$número", "precio", "pesos", "MXN", "USD" en el texto de las
+    tarjetas y en las citas: los catálogos de marca traen su propio "precio de lista".
 - **Listas de precios no son fichas** (Urrea, Dica): tablas de código/precio que se buscan mal y
   traen precios de la marca, no de la tienda. No subirlas.
 - `buscar_fichas` es un callback más de `server.py` (`_fichas_finder`), como `buscar_orden`: el
