@@ -132,7 +132,8 @@ def _texto_de_pagina(pagina):
     for i, caja in enumerate(cajas):
         partes += tabla_en_caja.get(i, [])
         partes.append("".join(l.get_text() for l in caja if id(l) not in en_tabla))
-    return "".join(partes)
+    # Texto justificado (Protexa): el hueco estirado entre palabras sale como 2+ espacios.
+    return re.sub(r"[ \t]{2,}", " ", "".join(partes))
 
 
 def _clave_de_linea(linea):

@@ -260,6 +260,11 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
   - **Precios:** el único precio es el del catálogo, en la tarjeta (`show_product_card` lo saca por
     sku). `_texto_prohibido` rechaza "$número", "precio", "pesos", "MXN", "USD" en el texto de las
     tarjetas y en las citas: los catálogos de marca traen su propio "precio de lista".
+- **Pendiente: encabezados de tabla que son imagen.** En Protexa (pág. 20, Shield F.V.) los
+  títulos de columna ("Garantía", "Espesor", "Color") están dibujados como imagen; solo "Refuerzo"
+  es texto. Las filas salen bien (`3 años | F.V. | 3.0 mm | Blanco`), pero sin saber qué es cada
+  columna. Por ahora: el superadmin escribe la fila de encabezados en la vista previa al subir la
+  ficha. Opciones si hace falta automatizarlo: leer esa página como imagen con Claude al subir, u OCR.
 - **Listas de precios no son fichas** (Urrea, Dica): tablas de código/precio que se buscan mal y
   traen precios de la marca, no de la tienda. No subirlas.
 - `buscar_fichas` es un callback más de `server.py` (`_fichas_finder`), como `buscar_orden`: el
