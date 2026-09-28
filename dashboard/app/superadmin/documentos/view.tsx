@@ -1,13 +1,35 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Trash2, UploadCloud } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { borrarDocumento, extraerPdf, guardarDocumento, type Documento } from "./actions";
+import { borrarDocumento, ticketDeSubida, type Documento, type Extraccion } from "./actions";
+
+// El PDF va del navegador directo al backend con un ticket (ver actions.ts): así no pasa por el
+// límite de ~4.5 MB de Vercel. Regresa el JSON de la respuesta o lanza con el detalle del error.
+async function alBackend<T>(ruta: string, body: BodyInit, tipo: string): Promise<T> {
+  const { url, ticket } = await ticketDeSubida();
+  const res = await fetch(`${url}${ruta}`, {
+    method: "POST",
+    headers: { "X-Upload-Ticket": ticket, "Content-Type": tipo },
+    body,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data?.detail === "string" ? data.detail : `error ${res.status}`);
+  return data as T;
+}
+
+async function aBase64(f: File): Promise<string> {
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
 
 // "1Cisternas y Tanques.pdf" -> "Cisternas y Tanques": los PDFs de Retex vienen numerados.
 function tituloDeArchivo(nombre: string) {
@@ -24,6 +46,7 @@ function SubirDocumento({ marcas }: { marcas: string[] }) {
   const [hecho, setHecho] = useState("");
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const router = useRouter();
 
   async function pick(f: File | null | undefined) {
     setFile(f ?? null);
@@ -34,26 +57,28 @@ function SubirDocumento({ marcas }: { marcas: string[] }) {
     if (!f) return;
     setTitulo(tituloDeArchivo(f.name));
     setBusy(true);
-    const d = new FormData();
-    d.set("file", f);
-    const r = await extraerPdf(d);
+    try {
+      const r = await alBackend<Extraccion>("/api/admin/documentos/extraer", f, "application/pdf");
+      setPaginas(r.paginas ?? []);
+      setWarnings(r.warnings ?? []);
+    } catch (e) {
+      setError(String(e instanceof Error ? e.message : e));
+    }
     setBusy(false);
-    if (r.error) return setError(r.error);
-    setPaginas(r.paginas ?? []);
-    setWarnings(r.warnings ?? []);
   }
 
   async function guardar() {
     if (!file || !paginas) return;
     setBusy(true);
-    const d = new FormData();
-    d.set("file", file);
-    d.set("marca", marca);
-    d.set("titulo", titulo);
-    d.set("paginas", JSON.stringify(paginas));
-    const r = await guardarDocumento(d);
+    try {
+      const body = JSON.stringify({ marca, titulo, pdf_base64: await aBase64(file), paginas });
+      await alBackend("/api/admin/documentos", body, "application/json");
+    } catch (e) {
+      setBusy(false);
+      return setError(String(e instanceof Error ? e.message : e));
+    }
     setBusy(false);
-    if (r.error) return setError(r.error);
+    router.refresh(); // la biblioteca se lee en el server component
     setHecho(`«${titulo}» guardada.`);
     setFile(null);
     setPaginas(null);

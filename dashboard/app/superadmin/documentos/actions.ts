@@ -1,12 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { apiDelete, apiGet, apiPost, apiPut, apiUpload } from "@/lib/api";
+import { apiDelete, apiGet, apiPost, apiPut, urlDelBackend } from "@/lib/api";
 
-// M13 — fichas técnicas en PDF. El <input type=file> vive en el client component;
-// estas acciones corren en el server (donde está el access token) y hablan con
-// documentos_routes.py. Subir es en dos pasos, como el CSV: extraer (no guarda) y
-// guardar con el texto ya revisado.
+// M13 — fichas técnicas en PDF. Estas acciones corren en el server (donde está el
+// access token) y hablan con documentos_routes.py. El PDF NO pasa por aquí: una
+// Server Action en Vercel acepta ~4.5 MB y los catálogos pesan hasta 24 MB. El
+// navegador pide un ticket (ticketDeSubida) y sube directo al backend (view.tsx).
 
 export type Documento = {
   id: string;
@@ -19,37 +19,10 @@ export type Documento = {
 
 export type Extraccion = { paginas?: string[]; warnings?: string[]; error?: string };
 
-function detalle(data: unknown, status: number): string {
-  const d = (data as { detail?: unknown })?.detail ?? data;
-  return typeof d === "string" ? d : `error ${status}`;
-}
-
-export async function extraerPdf(fd: FormData): Promise<Extraccion> {
-  const file = fd.get("file");
-  if (!(file instanceof File) || file.size === 0) return { error: "selecciona un PDF" };
-  const { status, data } = await apiUpload<Extraccion>(
-    "/api/admin/documentos/extraer",
-    await file.arrayBuffer(),
-    "application/pdf",
-  );
-  return status >= 400 ? { error: detalle(data, status) } : data;
-}
-
-export async function guardarDocumento(fd: FormData): Promise<{ error?: string }> {
-  const file = fd.get("file");
-  if (!(file instanceof File)) return { error: "falta el PDF" };
-  try {
-    await apiPost("/api/admin/documentos", {
-      marca: String(fd.get("marca") ?? ""),
-      titulo: String(fd.get("titulo") ?? ""),
-      pdf_base64: Buffer.from(await file.arrayBuffer()).toString("base64"),
-      paginas: JSON.parse(String(fd.get("paginas") ?? "[]")),
-    });
-  } catch (e) {
-    return { error: String(e) };
-  }
-  revalidatePath("/superadmin/documentos");
-  return {};
+// Vence en 15 minutos; se pide uno nuevo en cada subida.
+export async function ticketDeSubida(): Promise<{ url: string; ticket: string }> {
+  const { ticket } = await apiPost<{ ticket: string }>("/api/admin/documentos/ticket", {});
+  return { url: urlDelBackend(), ticket };
 }
 
 export async function borrarDocumento(id: string): Promise<void> {

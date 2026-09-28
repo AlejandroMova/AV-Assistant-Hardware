@@ -23,11 +23,15 @@ from pdfminer.layout import LTTextContainer
 
 import auth
 import db
+import embeddings
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(auth.require_superadmin)])
+# Subir y extraer: los llama el navegador directo (ticket), no el servidor de Next -- ver auth.crear_ticket.
+subida_router = APIRouter(prefix="/api/admin", dependencies=[Depends(auth.require_superadmin_o_ticket)])
 public_router = APIRouter()
 
-MAX_PDF_BYTES = 10 * 1024 * 1024
+# Los catálogos de producto pesan: Protexa 24 MB, Dica 22 MB. Llegan directo a Railway (ver arriba).
+MAX_PDF_BYTES = 50 * 1024 * 1024
 MIN_CARACTERES = 20  # menos que esto en una página = escaneada o de puras imágenes
 
 
@@ -63,6 +67,29 @@ def limpiar_paginas(paginas: list[str]) -> list[str]:
             for p in paginas]
 
 
+_MAYUSCULAS = re.compile(r"\b[A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ\-]{3,}\b")
+
+
+def productos_de_ficha(paginas: list[str]) -> list[str]:
+    """Nombres de producto que escribe la ficha: palabras en MAYÚSCULAS dentro de un renglón que
+    también trae minúsculas ("aplique SELLOTEX GRIS a razón de…") -- los títulos de sección son
+    renglones enteros en mayúsculas y no cuentan -- y que en la ficha van casi siempre en
+    mayúsculas (>= 80%): "HUMEDAD" o "JUNTAS" salen así a veces, pero casi siempre en minúsculas.
+    Con las 49 fichas de Retex salen ~60, casi todos productos (SELLOTEX, SELLOFLEX, AQUAPLUG…);
+    se cuelan unos pocos que no (CISTERNAS), sin daño: solo empujan páginas que los traen.
+    ponytail: supone que la marca escribe sus productos en mayúsculas; el catálogo de la tienda
+    es la otra fuente (agent._vocabulario_de_productos) para las marcas que no."""
+    dentro, mayus, total = set(), Counter(), Counter()
+    for texto in paginas:
+        for renglon in texto.splitlines():
+            if re.search(r"[a-záéíóúñ]{3,}", renglon):
+                dentro |= {m.group(0) for m in _MAYUSCULAS.finditer(renglon)}
+        for palabra in re.findall(r"\b[A-Za-zÁÉÍÓÚÑáéíóúñ\-]{4,}\b", texto):
+            total[palabra.lower()] += 1
+            mayus[palabra.lower()] += palabra.isupper()
+    return sorted({p.lower() for p in dentro if mayus[p.lower()] >= 0.8 * total[p.lower()]})
+
+
 def avisos(paginas: list[str]) -> list[str]:
     return [f"Página {n}: casi no trae texto (¿escaneada o de puras imágenes?). Si no sirve, déjala vacía."
             for n, p in enumerate(paginas, start=1) if len(p.strip()) < MIN_CARACTERES]
@@ -81,11 +108,17 @@ async def _pdf_del_body(request: Request) -> bytes:
     if not raw:
         raise HTTPException(400, "no llegó ningún archivo")
     if len(raw) > MAX_PDF_BYTES:
-        raise HTTPException(413, "el PDF pasa de 10MB")
+        raise HTTPException(413, "el PDF pasa de 50 MB")
     return raw
 
 
-@router.post("/documentos/extraer")
+@router.post("/documentos/ticket")
+async def ticket_de_subida(user: dict = Depends(auth.require_superadmin)):
+    """Lo pide el servidor de Next (con el token del superadmin) y se lo pasa al navegador."""
+    return {"ticket": auth.crear_ticket(user["email"]), "vence_en": auth.TICKET_TTL}
+
+
+@subida_router.post("/documentos/extraer")
 async def extraer(request: Request):
     """Body = el PDF crudo (application/pdf, sin multipart). No guarda nada."""
     paginas = limpiar_paginas(extraer_paginas(await _pdf_del_body(request)))
@@ -100,14 +133,14 @@ class DocumentoIn(BaseModel):
     paginas: list[str]
 
 
-@router.post("/documentos", status_code=201)
+@subida_router.post("/documentos", status_code=201)
 async def crear_documento(body: DocumentoIn):
     try:
         pdf = base64.b64decode(body.pdf_base64, validate=True)
     except ValueError:
         raise HTTPException(400, "pdf_base64 no es base64 válido")
     if len(pdf) > MAX_PDF_BYTES:
-        raise HTTPException(413, "el PDF pasa de 10MB")
+        raise HTTPException(413, "el PDF pasa de 50 MB")
     # El texto tiene que ser de ESTE PDF, página por página: el link abre el PDF en
     # el número de página que se cita.
     total = len(extraer_paginas(pdf))
@@ -115,7 +148,13 @@ async def crear_documento(body: DocumentoIn):
         raise HTTPException(400, f"el PDF tiene {total} páginas y llegaron {len(body.paginas)}")
     if not any(p.strip() for p in body.paginas):
         raise HTTPException(400, "todas las páginas están vacías")
-    return await db.guardar_documento(body.marca.strip(), body.titulo.strip(), pdf, body.paginas)
+    # Un vector por página no vacía (búsqueda híbrida). Sin VOYAGE_API_KEY o si Voyage falla se
+    # guarda igual, sin vectores: `python embeddings.py` los calcula después.
+    titulo = body.titulo.strip()
+    vectores = await embeddings.vectorizar(
+        [embeddings.texto_de_pagina(titulo, p.strip()) for p in body.paginas if p.strip()], "document")
+    return await db.guardar_documento(body.marca.strip(), titulo, pdf, body.paginas, vectores,
+                                      productos_de_ficha(body.paginas))
 
 
 @router.get("/documentos")

@@ -1641,6 +1641,10 @@ productos hay (eso sigue saliendo solo de `search_catalog`):
 - Segunda vuelta (mismo día): candado de "fichas antes que vendedor", revisor de citas (18/18 en
   frases fuera de sus ejemplos), aviso, citas enfocadas en pasos con producto y tarjetas con candado
   por página. Detalle y por qué de cada pieza en CLAUDE.md, "Fichas técnicas en PDF".
+- Tercera vuelta (mismo día): búsqueda híbrida con Voyage (palabras + vectores + frase del cliente +
+  productos exactos + empujón por guía; 93%/90% con 49 fichas), aviso de producto, `preguntar_guia`,
+  candado para no rendirse cuando ya eligió página, y subida directa a Railway con ticket (hasta 50
+  MB). Partir por secciones se probó y se descartó. Ver CLAUDE.md.
 
 **No construir:** "sobre pedido" (productos de los catálogos que la tienda no tiene en su CSV —
 pospuesto por decisión), OCR de PDFs escaneados, embeddings (solo si el eval baja de 90% con más

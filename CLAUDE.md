@@ -146,17 +146,36 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
   El superadmin revisa y corrige el texto de cada página antes de guardar: ese texto es lo que lee
   el modelo y contra lo que se verifican las citas. Página vacía = no se guarda, pero las demás
   conservan su número (el link abre el PDF en esa página). Sin OCR.
-- **Búsqueda: full-text de Postgres en español, sin embeddings.** `db.buscar_fichas`:
-  `tsvector` con el título pesando más que el texto, términos en OR, `ts_rank_cd`, top 3, solo las
-  fichas de la tienda. Acentos fuera con `agent._fold` al guardar y al buscar (sin `unaccent`).
-  `eval_fichas.py` lo mide: 97% de acierto en top 3 (ver `eval_resultados.md`). Si con más fichas
-  baja de 90%, el upgrade es `pgvector` en `documento_paginas` + mezclar los dos rankings —
-  confirmar antes que el Postgres de Railway tenga la extensión.
-- **Sin filtro por documento**, a propósito: con `documento_id` opcional, en el eval Haiku escogió
-  la ficha equivocada 3 de 3 veces ("llenar la cisterna" → Humedades) y el filtro nunca ayudó.
-  `<fichas_disponibles>` en `<store_profile>` lista solo "marca — título" (sin ids que copiar) para
-  que el modelo sepa qué marcas tienen guía. Sin fichas asignadas, el bloque no existe y el prompt
-  de la tienda queda byte por byte igual (su caché no se rompe).
+- **Búsqueda híbrida** (`db.buscar_fichas`, 2026-09-27). Con 2 fichas bastaba el full-text de
+  Postgres (97%); con las 49 de Retex bajó a 37%: vocabulario distinto ("manchas blancas" vs
+  "salitre") y palabras comunes repartidas en todas las guías. Hoy junta varios rankings con
+  reciprocal rank fusion (`_mezclar`, k=60), todos en paralelo:
+  - **palabras**: `tsvector` en español (título pesa más que el texto), términos en OR, `ts_rank_cd`;
+    acentos fuera con `agent._fold` (sin `unaccent`). Pega en nombres exactos y números.
+  - **significado**: vectores de Voyage (`embeddings.py`, `voyage-4`, 1024 dim, título + texto de
+    la página). Se calculan al subir la ficha y se guardan en `documento_paginas.embedding`
+    (`bytea`, migración 012); la similitud se calcula en Python sobre las páginas de la tienda, en
+    memoria 60 s (`_vectores_de_tienda`) — sin `pgvector`. Con miles de páginas por tienda, pasar a
+    `pgvector`. Costo: ~$0.01 por ~50 fichas una vez (dentro de lo gratis de Voyage) y ~$0.000001
+    por búsqueda. Sin `VOYAGE_API_KEY` o si Voyage falla, solo palabras. Voyage sin método de pago
+    limita a 3 peticiones y 10k tokens por minuto: en producción hace falta la tarjeta.
+  - **Con la consulta del modelo Y con la frase del cliente tal cual** (`turno["mensaje"]`): en el
+    eval Haiku cambió "sellotex" por "Selloflex"; la frase del cliente lo conserva. La frase sola
+    daba 83%: reescribir la búsqueda casi no aporta; lo que suma es que el modelo elija la guía.
+  - **Productos exactos**: los nombres de producto que dijo el cliente suman un ranking por palabra.
+  - **Empujón por guía** (`guia` en `consultar_fichas`, `EMPUJON_GUIA`): el modelo nombra la guía
+    que cree que aplica y sus páginas suben, sin descartar las demás. Como *filtro* (primera
+    versión) Haiku escogió la guía equivocada 3 de 3 veces en una pregunta y la página se perdía.
+  - `eval_fichas.py` (41 preguntas, califica por contenido: la página tiene que traer el dato, o
+    ser de la guía correcta en síntomas; cachea las consultas de Haiku en `eval_fichas_cache.json`
+    para re-calificar gratis): **híbrida + guía + frase + productos: 93% y 90%** en dos corridas
+    (~260 ms por búsqueda). Detalle en `eval_resultados.md`.
+  - **Se probó y se descartó partir por secciones** en vez de páginas: gana los datos que están en
+    un solo párrafo (Aquaplug, 30–45 s) y pierde otras preguntas; en promedio igual. En catálogos de
+    producto (Protexa, Aquaplas, EMMSA) cada página ya es un producto.
+- `<fichas_disponibles>` en `<store_profile>` lista solo "marca — título" (sin ids que copiar). Sin
+  fichas asignadas, el bloque no existe y el prompt de la tienda queda byte por byte igual (su caché
+  no se rompe).
 - **El schema de `consultar_fichas` no trae un ejemplo concreto de búsqueda.** Traía "manchas
   blancas → salitre eflorescencia humedad muro" y Haiku lo copiaba (metía "salitre" en preguntas de
   cisterna): el acierto bajó a 90% en una corrida. Misma lección que "Ejemplos en el system prompt".
@@ -164,7 +183,26 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
   tienda con fichas, `mandar_a_vendedor(diagnostico)` sin `consultar_fichas` antes en el turno se
   rechaza (`turno["consulto_fichas"]`) — con solo el prompt, Haiku se saltaba las fichas 2 de 5
   veces. Además la regla "Complex" de `SYSTEM_GENERIC` decía "right away, without searching" y le
-  ganaba al bullet de las fichas; se reescribió. Sin fichas asignadas, nada cambia.
+  ganaba al bullet de las fichas; se reescribió. Sin fichas asignadas, nada cambia. Y si en el turno
+  ya eligió una página (`turno["ficha_elegida"]`), rendirse con `mandar_a_vendedor` también se
+  rechaza: en vivo encontró la página, falló dos veces las citas y mandó al cliente sin guía. Si no
+  encuentra ninguna guía que aplique, el vendedor normal está bien (decisión del usuario).
+- **Aviso de producto** (`_aviso_de_producto`, en `consultar_fichas`, una vez por turno). Si el
+  cliente nombró un producto de las fichas y la búsqueda lo deja fuera, o la guía que eligió el
+  modelo es de otro producto que se escribe parecido (SELLOTEX vs SELLOFLEX: 0.82 de parecido), error
+  y el modelo corrige. Los nombres de producto salen de las fichas: `documentos_routes.productos_de_ficha`
+  (palabras en MAYÚSCULAS dentro de oraciones normales y casi siempre en mayúsculas en esa ficha; en
+  `documentos.productos`, migración 013). Se probó sumar las palabras "distintivas" del catálogo de
+  la tienda y con un catálogo chico casi todas lo eran: el aviso saltó en 13 de 41 preguntas por
+  "agua", "piso", "jardín". Sin "parecidos" para el cliente ("primera" se tomaba por PRIMER); solo
+  singular/plural. Con esto, 3–4 de 41 preguntas del eval, casi todas el caso real de Sellotex.
+  Techo: supone que la marca escribe sus productos en mayúsculas.
+- **`preguntar_guia`** (tool final): cuando la búsqueda trae varias guías que podrían ser el caso y
+  el cliente no dijo cuál ("tengo humedad": muro, techo, sótano), pregunta "¿Cuál se parece más al
+  tuyo?" con un botón por guía y "No estoy seguro". Opciones: títulos de guías asignadas a la tienda,
+  validados en código (2 distintas o más, y haber consultado las fichas en el turno). Primero solo
+  valían las del top 3 de la búsqueda y en vivo eso rechazó opciones buenas y terminó ofreciendo
+  "Nivelación de Pisos" para una humedad.
 - **`mandar_a_vendedor_con_ficha`** (tool final, sin `strict` por los acentos): lo que ve el
   cliente lo escribe el código, en este orden: las 2 primeras líneas de `VENDEDOR["diagnostico"]`,
   "Mientras, esto dice la guía de …", 1–2 citas, el aviso `AVISO_CITAS` ("Esto es parte del
@@ -175,9 +213,10 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
     mayúsculas, saltos de línea ni tipo de comillas, y tolera errores de copia (≥`SIMILITUD_CITA`
     0.95 con un tramo de la página: en vivo Haiku escribió "desaprender" por "desprender"); se
     muestra el tramo del PDF extendido a palabras completas, nunca lo que escribió el modelo. Un
-    resumen solo se podría revisar con otra llamada al LLM. Más de 250 caracteres tiene su propio
+    resumen solo se podría revisar con otra llamada al LLM. Más de 300 caracteres tiene su propio
     error ("cita solo una parte"): las frases de Retex son largas y "no está en la página" hacía
-    que reintentara la misma frase.
+    que reintentara la misma frase. Si la cita está en OTRA página que salió en la búsqueda, el
+    error dice en cuál (en vivo citó una frase de la pág. 3 diciendo que era de la 2).
   - **Revisor de citas** (`revisar_cita`, `REVISOR_CITAS`): una llamada corta a Haiku por cita
     (~$0.0005), "¿leída sola puede llevar al cliente a algo peligroso?" (ácidos, solventes, gas,
     electricidad, calor, demoler). Salió de probar: con solo el prompt de `citas`, Haiku citaba el
@@ -204,8 +243,17 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
   - Prueba en vivo final (2026-09-27, tienda local con 3 productos Retex): 3/3 con citas útiles,
     sin el ácido, tarjetas correctas.
 - **El PDF vive en Postgres** (`documentos.pdf`, `bytea`) y lo sirve `GET /public/documentos/{id}.pdf`
-  (público: son fichas que el fabricante ya publica). No en Vercel Blob: son ~200 KB y así se prueba
-  igual en local, donde no hay `BLOB_READ_WRITE_TOKEN`.
+  (público: son fichas que el fabricante ya publica). No en Vercel Blob: así se prueba igual en local.
+  Revisar el espacio de la base en Railway si se suben muchos catálogos grandes.
+- **Subida directa a Railway, hasta 50 MB.** Una Server Action en Vercel acepta ~4.5 MB por petición
+  y los catálogos pesan hasta 24 MB (Protexa). El navegador pide un ticket (`ticketDeSubida` →
+  `POST /api/admin/documentos/ticket`, superadmin) y manda el PDF directo al backend en el header
+  `X-Upload-Ticket` (`documentos_routes.subida_router`, `auth.require_superadmin_o_ticket`). Ticket
+  HMAC (`UPLOAD_TICKET_SECRET`), vence en 15 min, solo sirve para subir fichas. Sin la variable se
+  usa un secreto al azar por proceso (sirve con una sola instancia). Requiere que el dominio del
+  dashboard esté en `ALLOWED_ORIGINS` y que `API_URL` de Vercel sea la URL pública del backend.
+- **Listas de precios no son fichas** (Urrea, Dica): tablas de código/precio que se buscan mal y
+  traen precios de la marca, no de la tienda. No subirlas.
 - `buscar_fichas` es un callback más de `server.py` (`_fichas_finder`), como `buscar_orden`: el
   notebook no tiene DB, su `consultar_fichas` regresa `[]` (con `store_documentos = []`), pero valida
   igual en `mandar_a_vendedor_con_ficha`.
@@ -585,7 +633,8 @@ docker compose up -d db                  # Postgres 16 en localhost:5433
 ../venv/bin/python db.py                  # aplica schema/*.sql + siembra el superadmin (idempotente)
 ../venv/bin/python seed_store.py          # tienda de prueba "Ferretería Chiconcuac" desde catalog.csv
 ../venv/bin/python tests.py               # checks del cerebro + MC + M2 — sin DB, sin llave, sin internet
-../venv/bin/python eval_fichas.py "<tienda>"  # M13: acierto de búsqueda en fichas (DB local + llave, ~30 llamadas a Haiku)
+../venv/bin/python embeddings.py          # M13: completa las fichas (vectores de Voyage y nombres de producto que falten)
+../venv/bin/python eval_fichas.py "<tienda>"  # M13: acierto de búsqueda en fichas (DB local + llaves; --nuevo = 41 llamadas a Haiku)
 ../venv/bin/python auth.py                # self-check offline de la verificación RS256
 ../venv/bin/python admin_routes.py        # self-check offline de validators y qr_token
 ../venv/bin/python catalog_routes.py      # self-check offline del parseo/normalización de CSV (M3)

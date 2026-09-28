@@ -10,9 +10,13 @@ se salta la verificación del JWT y el email sale de la env var o del header
 X-Dev-Email — pero el lookup en `users` y el 403 de email no pre-autorizado corren
 igual, así que la aceptación de M0 se puede probar sin Auth0.
 """
+import base64
+import hashlib
+import hmac
 import logging
 import os
 import secrets
+import time
 
 import httpx
 import jwt
@@ -115,6 +119,45 @@ async def require_superadmin(user: dict = Depends(current_user)) -> dict:
     if user["role"] != "superadmin":
         raise HTTPException(403, "requiere superadmin")
     return user
+
+
+# Tickets de subida (M13): el navegador del superadmin sube los PDFs directo a Railway -- pasar por
+# el servidor de Next en Vercel limita el cuerpo a ~4.5 MB -- y ahí no tiene el token de Auth0, que
+# vive del lado del servidor. El servidor de Next pide un ticket (con el token) y el navegador lo
+# manda en X-Upload-Ticket. Firmado con HMAC, vence en TICKET_TTL, solo sirve para subir fichas.
+# Sin UPLOAD_TICKET_SECRET se usa uno al azar por proceso: funciona con una sola instancia; con
+# varias (o para que un reinicio no invalide tickets vivos), definirlo en Railway.
+TICKET_SECRET = (os.getenv("UPLOAD_TICKET_SECRET", "").strip() or secrets.token_hex(32)).encode()
+TICKET_TTL = 15 * 60
+
+
+def crear_ticket(email: str) -> str:
+    datos = f"{email}|{int(time.time()) + TICKET_TTL}"
+    firma = hmac.new(TICKET_SECRET, datos.encode(), hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(f"{datos}|{firma}".encode()).decode()
+
+
+def verificar_ticket(ticket: str) -> str | None:
+    """El email del ticket, o None si está alterado o vencido."""
+    try:
+        email, vence, firma = base64.urlsafe_b64decode(ticket.encode()).decode().rsplit("|", 2)
+        esperada = hmac.new(TICKET_SECRET, f"{email}|{vence}".encode(), hashlib.sha256).hexdigest()
+        if hmac.compare_digest(firma, esperada) and int(vence) >= time.time():
+            return email
+    except (ValueError, UnicodeDecodeError):
+        pass
+    return None
+
+
+async def require_superadmin_o_ticket(request: Request) -> dict:
+    """Superadmin con su token de siempre, o un navegador con un ticket de subida vigente."""
+    ticket = request.headers.get("x-upload-ticket")
+    if not ticket:
+        return await require_superadmin(await current_user(request))
+    email = verificar_ticket(ticket)
+    if email is None:
+        raise HTTPException(401, "ticket de subida inválido o vencido")
+    return {"email": email, "role": "superadmin"}
 
 
 async def require_admin(user: dict = Depends(current_user)) -> dict:

@@ -33,6 +33,12 @@ export async function landingPath(): Promise<string> {
   }
 }
 
+// La URL del backend, para lo que el navegador llama directo (subir PDFs de fichas: ver
+// app/superadmin/documentos). Tiene que ser pública (la misma que usa chat.html).
+export function urlDelBackend(): string {
+  return API_URL;
+}
+
 export async function apiGet<T = unknown>(path: string): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     headers: await authHeaders(),

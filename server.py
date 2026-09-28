@@ -74,6 +74,7 @@ app.include_router(orders_routes.router)        # órdenes (admin/user) bajo /ap
 app.include_router(orders_routes.public_router) # POST /public/orders — lo llama el cliente desde chat.html
 app.include_router(team_routes.router)          # alta/baja de empleados bajo /api/team
 app.include_router(documentos_routes.router)        # M13: fichas técnicas en PDF bajo /api/admin
+app.include_router(documentos_routes.subida_router) # subir/extraer PDF: directo del navegador, con ticket
 app.include_router(documentos_routes.public_router) # GET /public/documentos/{id}.pdf — el link del chat
 
 
@@ -218,8 +219,8 @@ def _fichas_finder(store_id):
     """Callback async que agent.consultar_fichas usa para leer las páginas de las fichas en
     PDF de la tienda. A diferencia de buscar_orden, un fallo de la DB sí llega al modelo como
     error del tool: así manda al vendedor sin ficha en vez de creer que no hay nada."""
-    async def buscar_fichas(texto):
-        return await db.buscar_fichas(store_id, texto)
+    async def buscar_fichas(texto, documento_id=None, **extra):  # extra: frase, productos
+        return await db.buscar_fichas(store_id, texto, documento_id, **extra)
 
     return buscar_fichas
 

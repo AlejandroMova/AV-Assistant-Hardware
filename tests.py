@@ -27,6 +27,7 @@ os.chdir(AQUI)  # load_catalog("catalog.csv") y load_dotenv() son relativos
 
 import agent  # noqa: E402 — el cerebro (M2 lo separó de server.py)
 import db  # noqa: E402
+import embeddings  # noqa: E402
 import server  # noqa: E402
 
 
@@ -1303,7 +1304,7 @@ _PAGINA_FICHA = {
 
 
 def _buscar_fichas_falso(*paginas):
-    async def buscar(texto):
+    async def buscar(texto, documento_id=None, **extra):
         return list(paginas)
     return buscar
 
@@ -1360,6 +1361,31 @@ def test_fichas_en_prompt_de_tienda():
     assert con.replace("\n<fichas_disponibles>\n- Retex — Humedades y Salitre\n</fichas_disponibles>\n", "") == sin
 
 
+def test_busqueda_hibrida():
+    """_mezclar junta los rankings por posición: una página que sale en los dos gana a una que
+    sale 1º en uno solo; la guía que escogió el modelo empuja sus páginas sin descartar las demás.
+    _id_de_guia acepta el título o el renglón completo, sin acentos; una guía desconocida es None."""
+    palabras = [("A", 1), ("B", 2), ("C", 1)]
+    vectores = [("D", 4), ("B", 2), ("A", 1)]
+    assert db._mezclar([palabras, vectores]) == [("A", 1), ("B", 2), ("D", 4)]  # en los dos gana
+    una_lista = [("A", 1), ("B", 1), ("C", 1), ("D", 1)]
+    assert db._mezclar([una_lista], documento_id="D") == [("D", 1), ("A", 1), ("B", 1)]  # empujada, las demás siguen
+    assert db._mezclar([]) == []
+    # Sin VOYAGE_API_KEY no hay vectores: buscar_fichas sigue solo por palabras.
+    key = os.environ.pop("VOYAGE_API_KEY", None)
+    try:
+        assert asyncio.run(embeddings.vectorizar(["salitre"], "query")) is None
+    finally:
+        if key is not None:
+            os.environ["VOYAGE_API_KEY"] = key
+    docs = [{"id": "d1", "marca": "Retex", "titulo": "Humedades y Salitre"},
+            {"id": "d2", "marca": "Retex", "titulo": "Muros de Contención y Cimentaciones (1)"}]
+    assert agent._id_de_guia(docs, "Humedades y Salitre") == "d1"
+    assert agent._id_de_guia(docs, "Retex — HUMEDADES Y SALITRE") == "d1"
+    assert agent._id_de_guia(docs, "Muros de Contención y Cimentaciones") is None
+    assert agent._id_de_guia(docs, None) is None
+
+
 def test_consultar_fichas():
     """consultar_fichas regresa las páginas de la búsqueda (sin pdf_url: eso no lo necesita el
     modelo) y las anota en el turno. Sin callback (notebook, tests) no hay fichas."""
@@ -1367,7 +1393,7 @@ def test_consultar_fichas():
     st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre"}]
     turno = agent.nuevo_turno()
     buscar = _buscar_fichas_falso(_PAGINA_FICHA)
-    paginas = asyncio.run(agent.consultar_fichas(st, turno, "salitre", buscar))
+    paginas = asyncio.run(agent.consultar_fichas(st, turno, "salitre", buscar=buscar))
     assert [p["pagina"] for p in paginas] == [2] and "pdf_url" not in paginas[0]
     assert turno["fichas"] == [_PAGINA_FICHA]
     assert asyncio.run(agent.consultar_fichas(st, agent.nuevo_turno(), "salitre")) == []
@@ -1441,6 +1467,15 @@ def test_mandar_a_vendedor_con_ficha():
             except ValueError as e:
                 assert str(e).startswith(agent.NADA_SE_MANDO)
 
+        # Una frase que está en OTRA página del turno: el error dice en cuál.
+        turno = turno_con_pagina()
+        turno["fichas"].append({**_PAGINA_FICHA, "pagina": 3, "texto": "Aplicar la segunda capa de SELLOTEX BLANCO a razón de 1 kg/m2."})
+        try:
+            con_ficha(turno, ["Aplicar la segunda capa de SELLOTEX BLANCO a razón de 1 kg/m2"])
+            raise AssertionError("aceptó una cita de otra página")
+        except ValueError as e:
+            assert "page 3" in str(e)
+
         # Tercer intento malo en el mismo turno (aquí, insistir con la riesgosa): link, sin citas.
         turno = turno_con_pagina()
         for _ in range(agent.RECHAZOS_ANTES_DEL_RESPALDO - 1):
@@ -1479,8 +1514,15 @@ def test_diagnostico_revisa_fichas_primero():
     except ValueError as e:
         assert str(e).startswith(agent.NADA_SE_MANDO) and "consultar_fichas" in str(e)
     assert agent.mandar_a_vendedor(st, "trabajo_manual", turno)["handoff"]  # solo diagnóstico
-    asyncio.run(agent.consultar_fichas(st, turno, "gotea llave", _buscar_fichas_falso()))
+    asyncio.run(agent.consultar_fichas(st, turno, "gotea llave", buscar=_buscar_fichas_falso()))
     assert agent.mandar_a_vendedor(st, "diagnostico", turno)["handoff"]
+    # Si ya eligió una página de guía en el turno, no puede rendirse con el vendedor sin ficha.
+    turno["ficha_elegida"] = _PAGINA_FICHA
+    try:
+        agent.mandar_a_vendedor(st, "diagnostico", turno)
+        raise AssertionError("se rindió sin mandar la guía que ya eligió")
+    except ValueError as e:
+        assert "mandar_a_vendedor_con_ficha" in str(e)
 
     # En el loop: el primer intento se rechaza y el modelo consulta antes de mandar.
     final, llamadas = _correr_turno(st, "gotea la llave", [
@@ -1558,6 +1600,81 @@ def test_tarjetas_de_la_ficha():
         restaurar()
 
 
+def test_preguntar_guia():
+    """preguntar_guia: las opciones son guías de la tienda (tolera el renglón "marca — título" y
+    acentos), hacen falta 2 distintas y haber consultado las fichas en el turno; el cliente ve un
+    botón por guía más "No estoy seguro". Una guía inventada es error. Igual en el notebook."""
+    st = _fake_store()
+    st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre"},
+                     {"id": "doc-2", "marca": "Retex", "titulo": "Sótanos y Cavas"}]
+    turno = agent.nuevo_turno()
+    try:
+        agent.preguntar_guia(st, turno, ["Humedades y Salitre", "Sótanos y Cavas"])
+        raise AssertionError("preguntó sin consultar las fichas")
+    except ValueError:
+        pass
+    turno["consulto_fichas"] = True
+    fin = agent.preguntar_guia(st, turno, ["Retex — Humedades y Salitre", "sotanos y cavas"])
+    assert fin["messages"] == [agent.PREGUNTA_GUIA["es"]]
+    assert fin["suggestions"] == ["Humedades y Salitre", "Sótanos y Cavas", agent.CHIP_NO_SE["es"]]
+    for guias in (["Humedades y Salitre", "Humedades y Salitre"], ["Humedades y Salitre", "Albercas"]):
+        try:
+            agent.preguntar_guia(st, turno, guias)
+            raise AssertionError(f"aceptó {guias}")
+        except ValueError as e:
+            assert str(e).startswith(agent.NADA_SE_MANDO)
+    t_nb = NB["nuevo_turno"]()
+    t_nb["consulto_fichas"] = True
+    viejas = list(NB["store_documentos"])
+    NB["store_documentos"][:] = st.documentos
+    try:
+        assert NB["preguntar_guia"](t_nb, ["Humedades y Salitre", "Sótanos y Cavas"])["suggestions"] == fin["suggestions"]
+    finally:
+        NB["store_documentos"][:] = viejas
+
+
+def test_aviso_de_producto():
+    """El aviso salta si el cliente nombró un producto de las fichas y la búsqueda lo deja fuera, o
+    si la guía es de otro producto que se escribe parecido; no por palabras comunes ni por plural."""
+    vocab = agent._vocabulario_de_productos([{"productos": ["SELLOTEX", "SELLOFLEX", "aquaplug", "pisos"]}])
+    assert agent._productos_del_cliente("cuánto rinde el sellotex para la primera capa", vocab) == ["sellotex"]
+    assert agent._productos_del_cliente("quiero nivelar el piso", vocab) == ["piso"]
+    assert "sellotex" in agent._aviso_de_producto(["sellotex"], "selloflex rendimiento", None, vocab)
+    assert agent._aviso_de_producto(["sellotex"], "Sellotex rendimiento", None, vocab) is None
+    assert "selloflex" in agent._aviso_de_producto(["sellotex"], "sellotex agua", "Losas Selloflex Thermo", vocab)
+    assert agent._aviso_de_producto(["piso"], "nivelar piso", "Nivelación de Pisos Interiores", vocab) is None
+    # En el tool: una vez por turno, y la búsqueda recibe la frase del cliente y el producto.
+    st = _fake_store()
+    st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre", "productos": ["SELLOTEX"]}]
+    turno = agent.nuevo_turno([{"role": "user", "content": "cuánta agua lleva un saco de sellotex"}])
+    vistos = []
+
+    async def buscar(texto, documento_id=None, **extra):
+        vistos.append(extra)
+        return []
+    try:
+        asyncio.run(agent.consultar_fichas(st, turno, "selloflex agua", buscar=buscar))
+        raise AssertionError("no avisó")
+    except ValueError as e:
+        assert "sellotex" in str(e)
+    asyncio.run(agent.consultar_fichas(st, turno, "selloflex agua", buscar=buscar))  # 2a vez: pasa
+    assert vistos == [{"frase": "cuánta agua lleva un saco de sellotex", "productos": ["sellotex"]}]
+
+
+def test_ticket_de_subida():
+    """El ticket de subida trae el email de quien lo pidió; alterado o vencido no sirve."""
+    import auth
+    t = auth.crear_ticket("admin@altavision.ai")
+    assert auth.verificar_ticket(t) == "admin@altavision.ai"
+    assert auth.verificar_ticket(t[:-4] + "AAAA") is None and auth.verificar_ticket("basura") is None
+    real = auth.TICKET_TTL
+    auth.TICKET_TTL = -1
+    try:
+        assert auth.verificar_ticket(auth.crear_ticket("admin@altavision.ai")) is None
+    finally:
+        auth.TICKET_TTL = real
+
+
 def test_loop_con_ficha():
     """consultar_fichas -> mandar_a_vendedor_con_ficha en el loop: el turno cierra con el link,
     queda el evento `handoff`, y lo que vio el cliente (citas incluidas) queda en el historial."""
@@ -1625,9 +1742,13 @@ if __name__ == "__main__":
     test_limpiar_paginas()
     test_extraer_paginas()
     test_fichas_en_prompt_de_tienda()
+    test_busqueda_hibrida()
     test_consultar_fichas()
     test_mandar_a_vendedor_con_ficha()
     test_diagnostico_revisa_fichas_primero()
     test_tarjetas_de_la_ficha()
+    test_preguntar_guia()
+    test_aviso_de_producto()
+    test_ticket_de_subida()
     test_loop_con_ficha()
     print("todo OK")

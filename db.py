@@ -7,6 +7,7 @@ ponytail: subir a Alembic solo si el schema empieza a cambiar cada semana.
 El pool se abre en el lifespan de server.py, no al importar — tests.py importa
 server.py (y por lo tanto esto) sin Postgres a la mano.
 """
+import asyncio
 import logging
 import os
 import time
@@ -18,6 +19,7 @@ from psycopg_pool import AsyncConnectionPool
 
 import plans
 from agent import CANONICAL_FIELDS, Store, _fold
+import embeddings
 
 log = logging.getLogger("altavision.db")
 
@@ -156,7 +158,7 @@ async def _build_store(row) -> Store:
     # Fichas técnicas en PDF (M13): solo los títulos -- van al prompt de la tienda para
     # que el modelo sepa qué hay; las páginas se leen bajo demanda (buscar_fichas).
     documentos = await query(
-        "SELECT d.id::text AS id, d.marca, d.titulo FROM store_documentos sd"
+        "SELECT d.id::text AS id, d.marca, d.titulo, coalesce(d.productos, '{}') AS productos FROM store_documentos sd"
         " JOIN documentos d ON d.id = sd.documento_id WHERE sd.store_id = %s"
         " ORDER BY d.marca, d.titulo",
         (row["id"],),
@@ -315,29 +317,68 @@ def _pdf_url(documento_id):
     return f"/public/documentos/{documento_id}.pdf"
 
 
-async def guardar_documento(marca, titulo, pdf, paginas) -> dict:
+async def guardar_documento(marca, titulo, pdf, paginas, vectores=None, productos=None) -> dict:
     """Documento + sus páginas ya verificadas por el superadmin, en una transacción.
     `paginas[i]` es la página i+1 del PDF; una vacía (portada, página de puras imágenes) no se
     guarda, pero las demás conservan su número -- el link abre el PDF en esa página.
     `busqueda` pesa más el título (A) que el texto (B), y va sin acentos (_fold) de los
-    dos lados: aquí y en buscar_fichas."""
+    dos lados: aquí y en buscar_fichas. `vectores`: uno por página NO vacía, en orden (None =
+    sin vectores; `python embeddings.py` los calcula después). `productos`: los nombres de
+    producto que escribe la ficha (documentos_routes.productos_de_ficha)."""
+    llenas = [(n, t.strip()) for n, t in enumerate(paginas, start=1) if t.strip()]
+    vectores = vectores or [None] * len(llenas)
     async with pool.connection() as conn:
         async with conn.transaction():
             cur = await conn.execute(
-                "INSERT INTO documentos (marca, titulo, pdf) VALUES (%s, %s, %s)"
+                "INSERT INTO documentos (marca, titulo, pdf, productos) VALUES (%s, %s, %s, %s)"
                 " RETURNING id::text AS id, marca, titulo, created_at",
-                (marca, titulo, pdf),
+                (marca, titulo, pdf, productos),
             )
             doc = await cur.fetchone()
             async with conn.cursor() as c:
                 await c.executemany(
-                    "INSERT INTO documento_paginas (documento_id, pagina, texto, busqueda) VALUES"
+                    "INSERT INTO documento_paginas (documento_id, pagina, texto, busqueda, embedding) VALUES"
                     " (%s, %s, %s, setweight(to_tsvector('spanish', %s), 'A')"
-                    " || setweight(to_tsvector('spanish', %s), 'B'))",
-                    [(doc["id"], n, texto.strip(), _fold(titulo), _fold(texto))
-                     for n, texto in enumerate(paginas, start=1) if texto.strip()],
+                    " || setweight(to_tsvector('spanish', %s), 'B'), %s)",
+                    [(doc["id"], n, texto, _fold(titulo), _fold(texto), v and embeddings.a_bytes(v))
+                     for (n, texto), v in zip(llenas, vectores)],
                 )
-    return {**doc, "pdf_url": _pdf_url(doc["id"]), "paginas": sum(1 for t in paginas if t.strip())}
+    return {**doc, "pdf_url": _pdf_url(doc["id"]), "paginas": len(llenas),
+            "vectores": any(v is not None for v in vectores)}
+
+
+async def vectorizar_paginas_pendientes() -> int:
+    """Calcula el vector de las páginas que no lo tienen (subidas sin VOYAGE_API_KEY, o antes de
+    la búsqueda híbrida). Regresa cuántas actualizó; 0 si Voyage no está disponible."""
+    rows = await query(
+        "SELECT p.documento_id, p.pagina, d.titulo, p.texto FROM documento_paginas p"
+        " JOIN documentos d ON d.id = p.documento_id WHERE p.embedding IS NULL"
+    )
+    vectores = await embeddings.vectorizar(
+        [embeddings.texto_de_pagina(r["titulo"], r["texto"]) for r in rows], "document")
+    if not vectores:
+        return 0
+    async with pool.connection() as conn:
+        async with conn.cursor() as c:
+            await c.executemany(
+                "UPDATE documento_paginas SET embedding = %s WHERE documento_id = %s AND pagina = %s",
+                [(embeddings.a_bytes(v), r["documento_id"], r["pagina"]) for r, v in zip(rows, vectores)],
+            )
+    _vectores_cache.clear()
+    return len(rows)
+
+
+async def documentos_sin_productos() -> list[dict]:
+    """[{id, paginas: [texto, ...]}] de las fichas subidas antes de calcular sus productos."""
+    rows = await query(
+        "SELECT d.id::text AS id, array_agg(p.texto ORDER BY p.pagina) AS paginas FROM documentos d"
+        " JOIN documento_paginas p ON p.documento_id = d.id WHERE d.productos IS NULL GROUP BY d.id"
+    )
+    return [dict(r) for r in rows]
+
+
+async def guardar_productos(documento_id, productos):
+    await execute("UPDATE documentos SET productos = %s WHERE id = %s", (productos, documento_id))
 
 
 async def listar_documentos() -> list[dict]:
@@ -379,23 +420,97 @@ async def asignar_documentos(store_id, documento_ids) -> list[str]:
             return [r["id"] for r in await cur.fetchall()]
 
 
-async def buscar_fichas(store_id, texto, limite=3) -> list[dict]:
-    """Las páginas de las fichas de ESTA tienda que mejor le pegan a `texto`. Full-text de
-    Postgres en español (stemming: "humedades" encuentra "humedad"), términos en OR y
-    ordenado por ts_rank_cd -- con AND, una búsqueda de 4 palabras casi nunca pegaba.
-    ponytail: sin embeddings. Si eval_fichas.py da <90% de acierto en top-3, agregar
-    pgvector en documento_paginas y mezclar los dos rankings (confirmar pgvector en Railway)."""
+# Búsqueda híbrida: cada ranking aporta 1/(RRF_K + lugar) a cada página y se ordena por la suma
+# (reciprocal rank fusion) -- una página que sale arriba en los dos gana; una que sale en uno solo
+# todavía entra, más abajo. RRF_K = 60 es el valor estándar.
+RRF_K = 60
+CANDIDATOS = 20  # de cada ranking
+# La guía que el modelo cree que aplica suma lo mismo que salir 1º en otro ranking: empuja sus
+# páginas, pero no descarta las demás (con un filtro, Haiku escogía la guía equivocada y se perdía).
+EMPUJON_GUIA = 1 / (RRF_K + 1)
+VECTORES_TTL = 60  # igual que el caché de la tienda
+_vectores_cache: dict[str, tuple[float, list]] = {}
+
+
+def _mezclar(rankings, documento_id=None, limite=3):
+    """rankings: listas de (documento_id, pagina), la mejor primero -> las `limite` mejores claves."""
+    puntos = {}
+    for ranking in rankings:
+        for lugar, clave in enumerate(ranking, start=1):
+            puntos[clave] = puntos.get(clave, 0) + 1 / (RRF_K + lugar)
+    for clave in puntos:
+        if documento_id and clave[0] == documento_id:
+            puntos[clave] += EMPUJON_GUIA
+    return sorted(puntos, key=lambda c: puntos[c], reverse=True)[:limite]
+
+
+async def _vectores_de_tienda(store_id):
+    """[(documento_id, pagina, vector)] de las fichas de la tienda, en memoria VECTORES_TTL s.
+    ponytail: una copia por tienda (~4 KB por página); con miles de páginas por tienda, pasar a
+    pgvector en documento_paginas."""
+    hit = _vectores_cache.get(store_id)
+    if hit and time.monotonic() - hit[0] < VECTORES_TTL:
+        return hit[1]
+    rows = await query(
+        "SELECT p.documento_id::text AS documento_id, p.pagina, p.embedding FROM documento_paginas p"
+        " JOIN store_documentos sd ON sd.documento_id = p.documento_id AND sd.store_id = %s"
+        " WHERE p.embedding IS NOT NULL",
+        (store_id,),
+    )
+    paginas = [(r["documento_id"], r["pagina"], embeddings.de_bytes(r["embedding"])) for r in rows]
+    _vectores_cache[store_id] = (time.monotonic(), paginas)
+    return paginas
+
+
+async def _ranking_palabras(store_id, texto):
     consulta = "replace(plainto_tsquery('spanish', %(q)s)::text, '&', '|')::tsquery"
     rows = await query(
-        "SELECT d.id::text AS documento_id, d.marca, d.titulo, p.pagina, p.texto"
-        " FROM documento_paginas p"
-        " JOIN documentos d ON d.id = p.documento_id"
-        " JOIN store_documentos sd ON sd.documento_id = d.id AND sd.store_id = %(store)s"
+        "SELECT p.documento_id::text AS documento_id, p.pagina FROM documento_paginas p"
+        " JOIN store_documentos sd ON sd.documento_id = p.documento_id AND sd.store_id = %(store)s"
         f" WHERE p.busqueda @@ {consulta}"
-        f" ORDER BY ts_rank_cd(p.busqueda, {consulta}) DESC LIMIT %(limite)s",
-        {"q": _fold(texto), "store": store_id, "limite": limite},
+        f" ORDER BY ts_rank_cd(p.busqueda, {consulta}) DESC LIMIT %(n)s",
+        {"q": _fold(texto), "store": store_id, "n": CANDIDATOS},
     )
-    return [{**r, "pdf_url": _pdf_url(r["documento_id"])} for r in rows]
+    return [(r["documento_id"], r["pagina"]) for r in rows]
+
+
+async def buscar_fichas(store_id, texto, documento_id=None, limite=3, modo="hibrida", frase=None,
+                        productos=()) -> list[dict]:
+    """Las páginas de las fichas de ESTA tienda que mejor le pegan a `texto`. Búsqueda híbrida:
+    - palabras: full-text de Postgres en español (stemming: "humedades" encuentra "humedad"),
+      términos en OR, ts_rank_cd -- pega en nombres exactos (SELLORETEX) y números.
+    - significado: vectores de Voyage (embeddings.py) -- "manchas blancas" encuentra "salitre".
+    Se busca con la consulta del modelo (`texto`) Y con la `frase` del cliente tal cual: si el
+    modelo cambió una palabra (en el eval, "sellotex" -> "Selloflex"), la frase la conserva. Los
+    `productos` que nombró el cliente (agent._productos_del_cliente) suman un ranking por palabra
+    exacta. Todo se mezcla con _mezclar; `documento_id` (la guía que escogió el modelo) empuja sus
+    páginas. Sin Voyage, solo palabras. `modo` ("palabras" | "vectores" | "hibrida") es para
+    eval_fichas.py. Con 49 fichas: solo palabras 37%, híbrida + guía + frase ~88-90%."""
+    textos = [texto] + ([frase] if frase and _fold(frase).strip() != _fold(texto).strip() else [])
+    palabras = ([*textos, " ".join(productos)] if productos else textos) if modo in ("palabras", "hibrida") else []
+
+    async def por_vectores():
+        if modo not in ("vectores", "hibrida"):
+            return []
+        vs, paginas = await asyncio.gather(embeddings.vectorizar(textos, "query"), _vectores_de_tienda(store_id))
+        return [[(d, n) for d, n, _ in sorted(paginas, key=lambda p: embeddings.similitud(v, p[2]), reverse=True)[:CANDIDATOS]]
+                for v in vs or []]
+
+    # Todo en paralelo: 2-3 búsquedas por palabras y la llamada a Voyage.
+    *rankings, vectoriales = await asyncio.gather(*(_ranking_palabras(store_id, t) for t in palabras), por_vectores())
+    rankings += vectoriales
+
+    mejores = _mezclar(rankings, documento_id, limite)
+    if not mejores:
+        return []
+    rows = await query(
+        "SELECT d.id::text AS documento_id, d.marca, d.titulo, p.pagina, p.texto FROM documento_paginas p"
+        " JOIN documentos d ON d.id = p.documento_id"
+        " JOIN unnest(%s::uuid[], %s::int[]) AS x(doc, pag) ON x.doc = p.documento_id AND x.pag = p.pagina",
+        ([d for d, _ in mejores], [n for _, n in mejores]),
+    )
+    por_clave = {(r["documento_id"], r["pagina"]): r for r in rows}
+    return [{**por_clave[c], "pdf_url": _pdf_url(c[0])} for c in mejores if c in por_clave]
 
 
 def _clean_item(it):

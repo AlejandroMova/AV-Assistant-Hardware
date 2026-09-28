@@ -220,3 +220,20 @@ Historia de esta tabla:
 - Con la regla nueva: 97% en 3 corridas seguidas (la de arriba es una). Queda "mano" vs "capa" (la ficha dice "capa").
 
 Decisión: ≥90% → búsqueda de texto de Postgres, sin embeddings. Volver a correr con más fichas reales (Retex trae ~20) antes de concluir para todas las marcas: `../venv/bin/python eval_fichas.py "<tienda>"`.
+
+
+## Eval de fichas con 49 guías de Retex (2026-09-27, tercera vuelta)
+
+Mismas 41 preguntas, calificando por contenido (la página tiene que traer el dato, o ser de la guía correcta en síntomas). Consultas de Haiku guardadas; dos corridas.
+
+| Configuración | Corrida 1 | Corrida 2 |
+|---|---|---|
+| Solo palabras (antes) | 37% (frase del cliente) | — |
+| Híbrida, solo consulta de Haiku | 76% | 80% |
+| Híbrida + guía | 88% | 85% |
+| Solo vectores + guía | 90% | 83% |
+| **Híbrida + guía + frase del cliente + productos exactos (la que quedó)** | **93%** | **90%** |
+
+- Partir por secciones en vez de páginas: mismo promedio (gana Aquaplug, pierde otras); descartado.
+- Aviso de producto: salta en 3–4 de 41 preguntas, casi siempre el caso real (Haiku escribió "Selloflex" por "sellotex").
+- Prueba en vivo (6 casos): humedad → pregunta la guía → cita + tarjeta + link; salitre → citas sin el ácido; llave → vendedor; brochas → tarjeta normal.

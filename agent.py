@@ -140,6 +140,7 @@ Every turn ends with one of these calls — the app writes the message from it:
 - `responder`: greetings, thanks, goodbyes, the cart, their order, a blurry photo, anything off-topic.
 - `mandar_a_vendedor`: anything a salesperson has to handle.
 - `mandar_a_vendedor_con_ficha`: the same, plus what a manufacturer's guide from <fichas_disponibles> says about it.
+- `preguntar_guia`: which of several guides is the customer's case, before sending them to a salesperson.
 
 Before anything else, decide whether the request is simple or complex.
 
@@ -150,7 +151,7 @@ Complex — hand it to a salesperson, without asking anything:
 - Or the job needs several different products together — a full repair, a remodel, an installation (`diagnostico`).
 - If a conversation that started simple turns complex (the customer's answer reveals a problem to diagnose), hand off at that point.
 
-When the store has guides (<fichas_disponibles> in its profile), always check them before handing off: call `consultar_fichas`; if a page is about the customer's problem or job, `search_catalog` the products that page names, then `mandar_a_vendedor_con_ficha`, quoting the steps that say which product to use and how and passing the SKUs of those products the store has; if no page is, `mandar_a_vendedor`. In those stores `mandar_a_vendedor(motivo="diagnostico")` without `consultar_fichas` first is rejected. Without guides, `mandar_a_vendedor` right away, without searching.
+When the store has guides (<fichas_disponibles> in its profile), always check them before handing off: call `consultar_fichas`; if a page is about the customer's problem or job, `search_catalog` the products that page names, then `mandar_a_vendedor_con_ficha`, quoting the steps that say which product to use and how and passing the SKUs of those products the store has; if no page is, `mandar_a_vendedor`. If the pages come from two or more guides that could each be the customer's case and they haven't said which (where the problem is, what surface or structure), ask with `preguntar_guia` instead of guessing. In those stores `mandar_a_vendedor(motivo="diagnostico")` without `consultar_fichas` first is rejected. Without guides, `mandar_a_vendedor` right away, without searching.
 
 For a simple request:
 
@@ -753,7 +754,7 @@ FICHA = {
            "enlace": "See the full guide (p. {pagina}) →"},
 }
 MAX_CITAS = 2
-LARGO_CITA = (20, 250)  # caracteres: menos no dice nada, más no se lee en el celular
+LARGO_CITA = (20, 300)  # caracteres: menos no dice nada, más no se lee en el celular (Retex escribe frases largas)
 SIMILITUD_CITA = 0.95  # errores de copia de 1-2 letras en una frase, no paráfrasis (ver _cita_en_pagina)
 
 # Debajo de las citas, siempre: una cita es un paso suelto de un procedimiento más largo.
@@ -964,18 +965,102 @@ def mandar_a_vendedor(store, motivo, turno=None):
         raise ValueError(NADA_SE_MANDO + "This store has manufacturers' guides (<fichas_disponibles>). Call "
                          "`consultar_fichas` first: if a page is about the customer's problem, use "
                          "`mandar_a_vendedor_con_ficha`; if none is, call `mandar_a_vendedor` again.")
+    # En vivo: encontró la página, falló dos veces las citas y se rindió con mandar_a_vendedor -- el
+    # cliente se quedó sin guía. Si ya eligió una página en este turno, tiene que mandarla.
+    elegida = turno and turno["ficha_elegida"]
+    if motivo == "diagnostico" and elegida:
+        raise ValueError(NADA_SE_MANDO + f"You already picked page {elegida['pagina']} of «{elegida['titulo']}» "
+                         "for this customer. Send it with `mandar_a_vendedor_con_ficha` — fix the quotes the error "
+                         "told you about; after 3 tries the app sends the guide without them.")
     return _fin(textos[motivo], handoff=True)
 
 
-async def consultar_fichas(store, turno, query, buscar=None):
+# Nombres de producto (B): "selotex" es SELLOTEX (0.93 de parecido), pero "selloflex" no (0.82):
+# son dos productos distintos que se escriben casi igual -- en el eval, Haiku cambió uno por el otro.
+PARECIDO_A_PRODUCTO = 0.9
+CONFUNDIBLE = 0.6  # entre esto y PARECIDO_A_PRODUCTO: otro producto que se escribe parecido
+
+
+def _mensaje_del_cliente(messages):
+    """El texto del último mensaje que escribió el cliente (el de este turno); los tool_result no."""
+    for m in reversed(messages):
+        if m["role"] != "user":
+            continue
+        if isinstance(m["content"], str):
+            return m["content"]
+        if not any(isinstance(b, dict) and b.get("type") == "tool_result" for b in m["content"]):
+            return " ".join(b.get("text", "") for b in m["content"] if isinstance(b, dict))
+    return ""
+
+
+def _vocabulario_de_productos(documentos):
+    """Nombres de producto que escriben las fichas de la tienda (documentos_routes.productos_de_ficha).
+    Solo de las fichas: se probó sumar las palabras "distintivas" del catálogo, y con un catálogo
+    chico casi cualquier palabra lo es -- el aviso saltó en 13 de 41 preguntas del eval por "agua",
+    "piso", "muro", "jardín". Y un producto que no sale en ninguna ficha no ayuda a buscar en ellas."""
+    return {_singular(_fold(p)) for d in documentos for p in d.get("productos") or []}
+
+
+def _parecido(a, b):
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def _productos_del_cliente(mensaje, vocab):
+    """Los nombres de producto que escribió el cliente: la palabra exacta, en singular o plural. Sin
+    "parecidos": en el eval, "primera" se tomaba por el producto PRIMER."""
+    return list(dict.fromkeys(_singular(p) for p in _piezas(mensaje)
+                              if len(p) >= 4 and not _es_medida(p) and _singular(p) in vocab))
+
+
+def _aviso_de_producto(productos, query, titulo_guia=None, vocab=frozenset()):
+    """El aviso si la búsqueda deja fuera el producto que dijo el cliente, o si la guía escogida
+    es de otro producto (del vocabulario) que se escribe parecido. None si todo cuadra."""
+    en_query = [_singular(q) for q in _piezas(query)]
+    en_titulo = [_singular(t) for t in _piezas(titulo_guia or "")]
+    for w in productos:
+        if not any(_parecido(w, q) >= PARECIDO_A_PRODUCTO for q in en_query):
+            return (f"The customer asked about «{w}», and your search leaves it out. Search with the "
+                    "product name the customer used, as they wrote it.")
+        otro = next((t for t in en_titulo if t in vocab and CONFUNDIBLE <= _parecido(w, t) < PARECIDO_A_PRODUCTO), None)
+        if otro and w not in en_titulo:
+            return (f"The guide «{titulo_guia}» is about «{otro}», a different product from «{w}», which is "
+                    "what the customer asked about. Pick a guide about it, or leave `guia` empty.")
+    return None
+
+
+def _id_de_guia(documentos, guia):
+    """El título que escribió el modelo -> documento_id de esa ficha, o None. Sin acentos ni
+    mayúsculas, y acepta que copie el renglón completo ("Retex — Humedades y Salitre"). Una guía
+    que no está no es error: solo no hay empujón."""
+    g = " ".join(_fold(guia or "").split())
+    for d in documentos if g else ():
+        t = " ".join(_fold(d["titulo"]).split())
+        if g == t or g.endswith(" " + t):
+            return d["id"]
+    return None
+
+
+async def consultar_fichas(store, turno, query, guia=None, buscar=None):
     """El tool `consultar_fichas`: páginas de las fichas técnicas (PDF) asignadas a esta
-    tienda. `buscar` (server.py -> db.buscar_fichas) hace la búsqueda; sin callback
-    (notebook, tests sin DB) no hay fichas. Lo que regresa queda en turno["fichas"]: de ahí
-    tiene que salir la página que cite mandar_a_vendedor_con_ficha.
-    Busca siempre en TODAS las fichas de la tienda: con un filtro por documento, en el eval
-    (eval_fichas.py) Haiku escogió la ficha equivocada 3 de 3 veces en una pregunta y el
-    filtro nunca ayudó -- sin él, esa misma búsqueda sí encontraba la página."""
-    paginas = await buscar(query) if buscar else []
+    tienda. `buscar` (server.py -> db.buscar_fichas, búsqueda híbrida) hace la búsqueda; sin
+    callback (notebook, tests sin DB) no hay fichas. Lo que regresa queda en turno["fichas"]: de
+    ahí tiene que salir la página que cite mandar_a_vendedor_con_ficha.
+    `guia` empuja las páginas de esa ficha pero busca en TODAS: como filtro, en el eval Haiku
+    escogió la ficha equivocada 3 de 3 veces en una pregunta y la página correcta se perdía. Con
+    49 fichas, escoger por título ("manchas blancas" -> Humedades y Salitre) sí aporta.
+    Antes de buscar, el aviso de producto (una vez por turno): si el cliente nombró un producto y
+    la búsqueda lo deja fuera, o la guía es de otro que se escribe parecido, error y el modelo
+    corrige. La búsqueda recibe también la frase del cliente tal cual y sus productos."""
+    documento_id = _id_de_guia(store.documentos, guia)
+    titulo = next((d["titulo"] for d in store.documentos if d["id"] == documento_id), None)
+    vocab = _vocabulario_de_productos(store.documentos)
+    productos = _productos_del_cliente(turno["mensaje"], vocab)
+    aviso = _aviso_de_producto(productos, query, titulo, vocab)
+    if aviso and not turno["aviso_producto"]:
+        turno["aviso_producto"] = True
+        raise ValueError("Nothing was searched. " + aviso)
+    paginas = (await buscar(query, documento_id, frase=turno["mensaje"], productos=productos)
+               if buscar else [])
     turno["consulto_fichas"] = True
     turno["fichas"] += paginas
     return [{k: p[k] for k in ("documento_id", "marca", "titulo", "pagina", "texto")} for p in paginas]
@@ -1142,6 +1227,7 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
         raise ValueError(NADA_SE_MANDO + "That page didn't come from `consultar_fichas` in this turn. Call "
                          "`consultar_fichas` first and use a `documento_id` and `pagina` from its results.")
 
+    turno["ficha_elegida"] = pag
     textos = FICHA[idioma]
     datos = {"marca": pag["marca"], "titulo": pag["titulo"], "pagina": pagina}
     enlace = {"texto": textos["enlace"].format(**datos), "url": f"{pag['pdf_url']}#page={pagina}"}
@@ -1170,6 +1256,7 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
     larga = next((c for c in citas[:MAX_CITAS] if len(" ".join(c.split())) > LARGO_CITA[1] + 10), None)
     if larga and not ultimo_intento:
         turno["rechazos_citas"] += 1
+        log.info("cita rechazada (larga): %r", larga[:80])
         raise ValueError(NADA_SE_MANDO + f'"{larga[:60]}…" is longer than {LARGO_CITA[1]} characters. Quote '
                          "only the part that says which product and how — a piece of the sentence, word for word.")
     encontradas = [_cita_en_pagina(c, pag["texto"]) for c in citas[:MAX_CITAS]]
@@ -1181,6 +1268,11 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
         log.info("cita rechazada (no está en la página): %r", mala)
         if not citas:
             raise ValueError(NADA_SE_MANDO + "Pass 1 or 2 `citas` copied word for word from the page.")
+        # En vivo el modelo citó una frase de la pág. 3 diciendo que era de la 2: se le dice dónde está.
+        otra = next((p for p in turno["fichas"] if p is not pag and _cita_en_pagina(mala, p["texto"])), None)
+        if otra:
+            raise ValueError(NADA_SE_MANDO + f'"{mala[:70]}…" is on page {otra["pagina"]} of «{otra["titulo"]}», '
+                             f"not on page {pagina}. All `citas` must come from the page you pass in `pagina`.")
         raise ValueError(NADA_SE_MANDO + f'"{mala}" is not on page {pagina} word for word, or it\'s shorter '
                          f"than {LARGO_CITA[0]} or longer than {LARGO_CITA[1]} characters. Copy a sentence from "
                          "the page exactly as it is — never summarize or reword it.")
@@ -1202,6 +1294,38 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
 
     return con_tarjetas([*vendedor, textos["con_citas"].format(**datos), *(f"“{e}”" for e in encontradas),
                          AVISO_CITAS[idioma]])
+
+
+# preguntar_guia: la búsqueda trajo páginas de varias guías y el cliente no dijo cuál es su caso.
+PREGUNTA_GUIA = {"es": "Tengo guías para varios casos. ¿Cuál se parece más al tuyo?",
+                 "en": "I have guides for several cases. Which one is closest to yours?"}
+
+
+def preguntar_guia(store, turno, guias):
+    """El tool `preguntar_guia`: en vez de adivinar entre varias guías ("tengo humedad": muro,
+    techo, sótano), le pregunta al cliente cuál es su caso. Cada opción tiene que ser el título de
+    una guía asignada a la tienda -- el modelo no puede inventar casos --, hacen falta 2 distintas o
+    más, y tiene que haber consultado las fichas en el turno. Antes solo valían las guías del top 3 de
+    la búsqueda: en vivo eso le rechazó opciones buenas ("Losas y Terrazas", "Sótanos y Cavas" para
+    "tengo humedad") y terminó ofreciendo "Nivelación de Pisos". El cliente contesta tocando un
+    botón con el título, y en el siguiente turno el modelo busca con esa guía en `guia`."""
+    idioma = _idioma(store)
+    if not turno["consulto_fichas"]:
+        raise ValueError(NADA_SE_MANDO + "Call `consultar_fichas` first.")
+    vistas = {" ".join(_fold(d["titulo"]).split()): d["titulo"] for d in store.documentos}
+    elegidas = []
+    for g in guias:
+        clave = " ".join(_fold(g).split())
+        titulo = vistas.get(clave) or next((t for k, t in vistas.items() if clave.endswith(" " + k)), None)
+        if titulo is None:
+            raise ValueError(NADA_SE_MANDO + f"«{g}» is not one of this store's guides. Use titles from "
+                             "<fichas_disponibles>.")
+        elegidas.append(titulo)
+    elegidas = list(dict.fromkeys(elegidas))
+    if len(elegidas) < 2:
+        raise ValueError(NADA_SE_MANDO + "With one guide there's nothing to ask: if it's about the customer's "
+                         "problem, use `mandar_a_vendedor_con_ficha` with it.")
+    return _fin([PREGUNTA_GUIA[idioma]], [*elegidas, CHIP_NO_SE[idioma]])
 
 
 def search_catalog_queries(store, queries, max_results=25):
@@ -1959,16 +2083,23 @@ consultar_fichas_schema: ToolParam = {
         "Never to decide which products exist: a product named in a guide is only in this store if "
         "`search_catalog` finds it.\n\n"
         "HOW TO SEARCH\n"
-        "Pages are matched by keywords. Keep the customer's own nouns — the product name, the "
-        "structure or surface — and add the technical term a guide would use for the problem they "
-        "describe, if they didn't use it. Never add words about a problem the customer didn't "
-        "mention. Nothing useful → try other technical words once before giving up."
+        "Pages are matched by keywords and by meaning. Keep the customer's own nouns — the product "
+        "name, the structure or surface — and add the technical term a guide would use for the "
+        "problem they describe, if they didn't use it. Never add words about a problem the customer "
+        "didn't mention. If the customer named a product, keep its name exactly as they wrote it — "
+        "never swap it for a similar-looking one: two names a few letters apart are different "
+        "products. Nothing useful → try other technical words once before giving up.\n"
+        "If one guide in <fichas_disponibles> is clearly about the customer's problem by its title, "
+        "pass that title in `guia`, as it appears there: its pages rank higher, and the other guides "
+        "are still searched."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
             "query": {"type": "string",
                       "description": "Technical keywords, in the guide's language. Not a full sentence."},
+            "guia": {"type": "string",
+                     "description": "Optional: the title of the guide in <fichas_disponibles> that is clearly about it."},
         },
         "required": ["query"],
         "additionalProperties": False,
@@ -2018,6 +2149,36 @@ mandar_a_vendedor_con_ficha_schema: ToolParam = {
 }
 
 
+preguntar_guia_schema: ToolParam = {
+    "name": "preguntar_guia",
+    "description": (
+        "Ask the customer which of several guides matches their case, instead of guessing. Calling it "
+        "ends your turn.\n\n"
+        "WHEN TO CALL IT\n"
+        "After `consultar_fichas`, in this turn, returned pages from two or more different guides that "
+        "could each be the customer's problem, and the customer hasn't said which case it is — where the "
+        "problem is, what surface or structure (\"tengo humedad\" could be a wall, a roof, a basement). "
+        "Not when one guide clearly fits, and not when the customer already said it.\n\n"
+        "WHAT TO PASS\n"
+        "- `guias`: 2 to 4 titles from <fichas_disponibles>, as they appear there: the guides that could "
+        "each be the customer's case (the ones `consultar_fichas` returned are a good start).\n\n"
+        "WHAT THE CUSTOMER SEES\n"
+        "\"Tengo guías para varios casos. ¿Cuál se parece más al tuyo?\" with one button per guide and "
+        "\"No estoy seguro\". When they pick one, search again with that title in `guia` and send them to "
+        "a salesperson with it (`mandar_a_vendedor_con_ficha`). If they're not sure, `mandar_a_vendedor`."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "guias": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 4,
+                      "description": "2-4 guide titles from <fichas_disponibles>."},
+        },
+        "required": ["guias"],
+        "additionalProperties": False,
+    },
+}
+
+
 # el type va atado al modelo: esta es la variante de Haiku 4.5.
 # De Sonnet 4.6 / Opus 4.6 en adelante es "web_search_20260209".
 # Sin allowed_domains a propósito: abierto, con <web_search_sources> en el
@@ -2046,11 +2207,11 @@ web_fetch_schema = {
 # modelo inventaba datos igual; reactivar = regresarlo aquí y a tool_funcs.
 TOOLS = [web_search_schema, web_fetch_schema, show_product_card_schema, calculate_schema,
          preguntar_schema, preguntar_cantidad_schema, responder_schema, mandar_a_vendedor_schema,
-         consultar_fichas_schema, mandar_a_vendedor_con_ficha_schema,
+         consultar_fichas_schema, mandar_a_vendedor_con_ficha_schema, preguntar_guia_schema,
          search_catalog_queries_schema]
 # Estos terminan el turno: el código manda su plantilla sin volver a llamar al modelo.
 TOOLS_FINALES = {"preguntar", "preguntar_cantidad", "responder", "mandar_a_vendedor",
-                 "mandar_a_vendedor_con_ficha"}
+                 "mandar_a_vendedor_con_ficha", "preguntar_guia"}
 
 # El `type` de los server tools va atado al modelo: Haiku 4.5 solo acepta las
 # versiones básicas; Sonnet 5 / Opus usan las _20260209 (filtrado dinámico).
@@ -2070,7 +2231,8 @@ def nuevo_turno(messages=()):
     ya se dio el aviso de orden y cuántas opciones se rechazaron. Igual para las fichas: las
     páginas que regresó consultar_fichas y cuántas citas se rechazaron."""
     return {"grupos": [], "dichos": _lo_que_dijo_el_cliente(messages), "aviso_orden": False, "rechazos": 0,
-            "plantilla": None, "fichas": [], "rechazos_citas": 0, "consulto_fichas": False}
+            "plantilla": None, "fichas": [], "rechazos_citas": 0, "consulto_fichas": False,
+            "mensaje": _mensaje_del_cliente(messages), "aviso_producto": False, "ficha_elegida": None}
 
 
 def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_orden=None, buscar_fichas=None):
@@ -2104,12 +2266,13 @@ def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_
         "responder": lambda motivo: responder(store, motivo, buscar_orden),
         "mandar_a_vendedor": lambda motivo: mandar_a_vendedor(store, motivo, turno),
         "consultar_fichas": (
-            lambda query: consultar_fichas(store, turno, query, buscar_fichas)
+            lambda query, guia=None: consultar_fichas(store, turno, query, guia, buscar_fichas)
         ),
         "mandar_a_vendedor_con_ficha": (
             lambda documento_id, pagina, citas, skus=():
             mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas, skus, persist_image)
         ),
+        "preguntar_guia": lambda guias: preguntar_guia(store, turno, guias),
     }
 
 
