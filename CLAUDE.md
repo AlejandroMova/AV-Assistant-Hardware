@@ -263,6 +263,14 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
   - **Precios:** el único precio es el del catálogo, en la tarjeta (`show_product_card` lo saca por
     sku). `_texto_prohibido` rechaza "$número", "precio", "pesos", "MXN", "USD" en el texto de las
     tarjetas y en las citas: los catálogos de marca traen su propio "precio de lista".
+- **Pendiente (después del piloto): citas sin contexto.** Una cita puede empezar con "Este
+  tratamiento consistirá…" sin decir de qué sección es ("II.- Fallas superficiales en concreto y/o
+  aplanado"), y el cliente no sabe a qué tratamiento se refiere. Opciones: pedir en el prompt de
+  `citas` frases que se entiendan solas, o mostrar el título de la sección arriba de la cita.
+- **Pendiente (después del piloto): no salen todos los productos de la página.** El modelo escoge
+  qué `skus` manda y a veces deja fuera alguno que la página sí nombra (Cisternas pág. 3: salió
+  AQUAPLUG, no SELLOTEX GRIS). Opciones: pedirlo en el prompt, o que el código agregue los productos
+  del catálogo que `_nombrado_en_pagina` encuentra en la página citada.
 - **Pendiente: encabezados de tabla que son imagen.** En Protexa (pág. 20, Shield F.V.) los
   títulos de columna ("Garantía", "Espesor", "Color") están dibujados como imagen; solo "Refuerzo"
   es texto. Las filas salen bien (`3 años | F.V. | 3.0 mm | Blanco`), pero sin saber qué es cada
