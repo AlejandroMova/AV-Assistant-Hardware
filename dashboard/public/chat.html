@@ -324,56 +324,118 @@
     overflow: hidden;
   }
 
-  /* M13: la caja de la guía -- lo que dice el fabricante, separado de lo que dice el asistente. */
+  /* M13 (handoff 5a): la guía como tarjeta de fuente -- neutra, sin el acento: el color de marca
+     queda para las acciones de compra. */
   .guia {
     flex-shrink: 0;
     margin: 0 16px;
-    padding: 14px 16px;
-    border-left: 4px solid var(--accent);
-    border-radius: 12px;
-    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: #fff;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    overflow: hidden;
   }
 
-  .guia p { margin: 0; }
+  .guia-fuente {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--divider);
+    color: var(--ink);
+    text-decoration: none;
+  }
 
-  .guia-encabezado {
-    font-size: 13px;
-    font-weight: 700;
+  .guia-fuente:last-child { border-bottom: 0; }
+
+  .guia-icono {
+    flex-shrink: 0;
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: var(--surface-2);
+    color: var(--ink-2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .guia-textos {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .guia-titulo {
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .guia-sub { font-size: 12px; color: var(--muted); }
+
+  .guia-abrir {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 8px 4px;
+    font-size: 14px;
+    font-weight: 600;
     color: var(--ink-2);
   }
 
-  .guia-cita {
-    font-size: 15px;
+  .guia-abrir span { font-size: 17px; color: var(--chevron); }
+
+  .guia-pasos {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px 14px 12px;
+  }
+
+  .guia-paso {
+    display: flex;
+    gap: 10px;
+    font-size: 14px;
     line-height: 1.5;
     color: var(--ink);
     text-wrap: pretty;
   }
 
+  .guia-num {
+    flex-shrink: 0;
+    width: 22px;
+    height: 22px;
+    margin-top: 1px;
+    border-radius: 50%;
+    background: var(--surface-2);
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
   .guia-aviso {
-    padding: 8px 10px;
-    border-radius: 8px;
+    margin: 0 12px 12px;
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    padding: 10px 12px;
+    border-radius: 10px;
     background: var(--warn-bg);
     color: var(--warn-text);
     font-size: 13px;
     line-height: 1.4;
   }
 
-  .guia-boton {
-    display: block;
-    padding: 12px;
-    border-radius: 10px;
-    background: var(--accent);
-    color: var(--on-accent);
-    font-size: 15px;
-    font-weight: 700;
-    text-align: center;
-    text-decoration: none;
-  }
-
-  .guia-boton:hover { opacity: 0.9; }
+  .guia-aviso svg { flex-shrink: 0; margin-top: 1px; }
 
   .product-row {
     display: flex;
@@ -1857,34 +1919,80 @@
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
-  // M13: la caja de la ficha técnica que cita mandar_a_vendedor_con_ficha (ver agent._guia):
-  // encabezado, citas, aviso y botón al PDF. La url la arma el backend (relativa a API_URL,
-  // con #page=N), nunca el modelo. Después, el renglón que presenta las tarjetas.
-  function renderGuia(guia) {
+  // M13 (handoff 5a): la tarjeta de la ficha técnica que cita mandar_a_vendedor_con_ficha (ver
+  // agent._guia). Todo el encabezado abre el PDF en la página; cada cita es un paso (sin
+  // comillas, texto literal del PDF) y el aviso va una sola vez, al final. La url la arma el
+  // backend (relativa a API_URL, con #page=N), nunca el modelo. Después, el renglón que
+  // presenta las tarjetas de producto.
+  const ICONO_GUIA = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>';
+  const ICONO_AVISO = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.01"/></svg>';
+
+  // Los productos van en negritas: palabras que la guía escribe en MAYÚSCULAS y que salen en
+  // el nombre de alguna tarjeta del turno ("AQUAPLUG", "SELLOTEX"). Sin tarjetas, nada.
+  function pasoConProductos(texto, cards) {
+    const enTarjetas = new Set((cards || []).flatMap((c) => (c.nombre || "").toUpperCase().split(/[^\p{L}\d]+/u)));
+    const el = document.createElement("span");
+    texto.split(/(\p{Lu}{3,})/u).forEach((trozo, i) => {
+      if (i % 2 && enTarjetas.has(trozo)) {
+        const b = document.createElement("strong");
+        b.textContent = trozo;
+        el.appendChild(b);
+      } else {
+        el.appendChild(document.createTextNode(trozo));
+      }
+    });
+    return el;
+  }
+
+  function renderGuia(guia, cards) {
     if (!guia || !guia.url) return;
     const url = new URL(guia.url, API_URL);
     if (url.protocol !== "https:" && url.protocol !== "http:") return;
     const box = document.createElement("div");
     box.className = "guia";
-    const parrafo = (clase, texto) => {
-      const p = document.createElement("p");
-      p.className = clase;
-      p.textContent = texto;
-      box.appendChild(p);
-    };
-    parrafo("guia-encabezado", guia.encabezado);
-    (guia.citas || []).forEach((c) => parrafo("guia-cita", "“" + c + "”"));
-    if (guia.aviso) parrafo("guia-aviso", "⚠ " + guia.aviso);
-    const a = document.createElement("a");
-    a.className = "guia-boton";
-    a.href = url.href;
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
-    a.textContent = "📄 " + (guia.boton || "Ver guía");
-    box.appendChild(a);
+
+    const fuente = document.createElement("a");
+    fuente.className = "guia-fuente";
+    fuente.href = url.href;
+    fuente.target = "_blank";
+    fuente.rel = "noopener noreferrer";
+    fuente.innerHTML = '<span class="guia-icono">' + ICONO_GUIA + "</span>" +
+      '<span class="guia-textos"><span class="guia-titulo"></span><span class="guia-sub"></span></span>' +
+      '<span class="guia-abrir">Abrir<span aria-hidden="true">›</span></span>';
+    fuente.querySelector(".guia-titulo").textContent = guia.titulo;
+    fuente.querySelector(".guia-sub").textContent = guia.fuente;
+    box.appendChild(fuente);
+
+    const citas = guia.citas || [];
+    if (citas.length) {
+      const pasos = document.createElement("div");
+      pasos.className = "guia-pasos";
+      citas.forEach((cita, i) => {
+        const paso = document.createElement("div");
+        paso.className = "guia-paso";
+        if (citas.length > 1) { // un solo paso va sin número
+          const num = document.createElement("span");
+          num.className = "guia-num";
+          num.textContent = i + 1;
+          paso.appendChild(num);
+        }
+        paso.appendChild(pasoConProductos(cita, cards));
+        pasos.appendChild(paso);
+      });
+      box.appendChild(pasos);
+    }
+
+    if (guia.aviso) {
+      const aviso = document.createElement("div");
+      aviso.className = "guia-aviso";
+      aviso.innerHTML = ICONO_AVISO + "<span></span>";
+      aviso.lastChild.textContent = guia.aviso;
+      box.appendChild(aviso);
+    }
     messagesEl.appendChild(box);
+
     if (guia.tarjetas) {
-      // Sin addMessage: la caja no es .msg y repetiría la etiqueta "Asistente".
+      // Sin addMessage: la tarjeta no es .msg y repetiría la etiqueta "Asistente".
       const intro = document.createElement("div");
       intro.className = "msg assistant";
       intro.textContent = guia.tarjetas;
@@ -1969,8 +2077,8 @@
             loadingEl._label.remove();
             loadingEl.remove();
             (data.messages || []).forEach((texto) => addMessage("assistant", texto));
-            // Con ficha: vendedor -> caja de la guía -> "…esto sí lo tenemos:" -> tarjetas.
-            renderGuia(data.guia);
+            // Con ficha: vendedor -> tarjeta de la guía -> "Lo que necesitas, en tienda:" -> productos.
+            renderGuia(data.guia, data.cards);
             renderProductCards(data.cards);
             renderSuggestions(data.suggestions);
           }

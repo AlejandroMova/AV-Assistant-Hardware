@@ -1461,9 +1461,9 @@ def test_mandar_a_vendedor_con_ficha():
         fin = con_ficha(turno_con_pagina(), ["aplicar como capa base una mano de sellotex gris, a razon de 1-1.25 kg/m2"])
         assert fin["messages"] == vendedor, fin
         assert fin["handoff"] and fin["guia"] == {
-            "encabezado": "Guía de Retex · «Humedades y Salitre» · pág. 2",
+            "titulo": "Humedades y Salitre", "fuente": "Guía Retex · pág. 2",
             "citas": ["Aplicar como capa base una mano de SELLOTEX GRIS, a razón de 1-1.25 kg/m2"],
-            "aviso": agent.FICHA["es"]["aviso"], "boton": "Ver guía completa (pág. 2)",
+            "aviso": "Confírmalo con un vendedor antes de aplicar.",
             "url": "/public/documentos/doc-1.pdf#page=2", "tarjetas": None}
         # Errores de copia de una letra o comillas rectas: pasa, y se muestra el texto del PDF.
         fin2 = con_ficha(turno_con_pagina(), ["Aplicar como capa base una mano de SELLOTEZ GRIS, a razón de 1-1.25 kg/m2"])
@@ -1600,7 +1600,7 @@ def test_tarjetas_de_la_ficha():
         fin = con_ficha(turno_buscado("sellotex", "pintura gris"), ["SLTX-25"])
         assert [c["sku"] for c in fin["cards"]] == ["SLTX-25"]
         assert fin["cards"][0]["texto"] == "" and fin["cards"][0]["cantidad_sugerida"] is None
-        assert fin["guia"]["tarjetas"] == "De la guía, esto sí lo tenemos:"
+        assert fin["guia"]["tarjetas"] == "Lo que necesitas, en tienda:"
         # Sin skus: sin tarjetas ni el renglón que las presenta.
         fin = con_ficha(turno_buscado("sellotex"), [])
         assert fin["cards"] == [] and fin["guia"]["tarjetas"] is None

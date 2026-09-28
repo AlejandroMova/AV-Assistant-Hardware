@@ -748,23 +748,21 @@ VENDEDOR = {
 
 INTRO_CARDS = {"es": "Esto es lo que tenemos:", "en": "Here's what we have:"}
 
-# mandar_a_vendedor_con_ficha: el vendedor en una línea y la guía en su propia caja (ver _guia).
+# mandar_a_vendedor_con_ficha: el vendedor en una línea y la guía en su propia tarjeta (ver _guia).
 # El aviso va solo si hay citas: una cita es un paso suelto de un procedimiento más largo.
 # Las tarjetas de los productos que nombra la página van sin texto ni cantidad -- el renglón
 # "tarjetas" ya dice de dónde salen, y cuánto llevar lo confirma el vendedor.
 FICHA = {
     "es": {"vendedor": "Para esto te conviene hablar con uno de nuestros vendedores, para confirmar que es "
                        "correcto y exactamente lo que necesitas.",
-           "encabezado": "Guía de {marca} · «{titulo}» · pág. {pagina}",
-           "aviso": "Es un paso de la guía: confírmalo con el vendedor antes de aplicarlo.",
-           "boton": "Ver guía completa (pág. {pagina})",
-           "tarjetas": "De la guía, esto sí lo tenemos:"},
+           "fuente": "Guía {marca} · pág. {pagina}",
+           "aviso": "Confírmalo con un vendedor antes de aplicar.",
+           "tarjetas": "Lo que necesitas, en tienda:"},
     "en": {"vendedor": "For this, it's best to talk to one of our salespeople, to confirm it's right and "
                        "exactly what you need.",
-           "encabezado": "{marca} guide · «{titulo}» · p. {pagina}",
-           "aviso": "It's one step of the guide: check it with a salesperson before applying it.",
-           "boton": "See the full guide (p. {pagina})",
-           "tarjetas": "From the guide, we carry these:"},
+           "fuente": "{marca} guide · p. {pagina}",
+           "aviso": "Check it with a salesperson before applying.",
+           "tarjetas": "What you need, in store:"},
 }
 MAX_CITAS = 2
 LARGO_CITA = (20, 300)  # caracteres: menos no dice nada, más no se lee en el celular (Retex escribe frases largas)
@@ -802,21 +800,20 @@ def _fin(mensajes, chips=(), handoff=False, guia=None, cards=()):
 
 
 def _guia(pag, idioma, citas=(), con_tarjetas=False):
-    """La caja de la guía que chat.html pinta aparte (renderGuia): encabezado, citas, aviso y
-    botón al PDF en esa página. La url la arma el backend, nunca el modelo."""
+    """La tarjeta de la guía que chat.html pinta aparte (renderGuia): título y fuente (el
+    encabezado abre el PDF en esa página), las citas como pasos y el aviso. La url la arma el
+    backend, nunca el modelo."""
     textos = FICHA[idioma]
-    datos = {"marca": pag["marca"], "titulo": pag["titulo"], "pagina": pag["pagina"]}
-    return {"encabezado": textos["encabezado"].format(**datos), "citas": list(citas),
-            "aviso": textos["aviso"] if citas else None,
-            "boton": textos["boton"].format(**datos), "url": f"{pag['pdf_url']}#page={pag['pagina']}",
-            "tarjetas": textos["tarjetas"] if con_tarjetas else None}
+    return {"titulo": pag["titulo"], "fuente": textos["fuente"].format(marca=pag["marca"], pagina=pag["pagina"]),
+            "citas": list(citas), "aviso": textos["aviso"] if citas else None,
+            "url": f"{pag['pdf_url']}#page={pag['pagina']}", "tarjetas": textos["tarjetas"] if con_tarjetas else None}
 
 
 def _lineas_guia(guia):
-    """La caja como texto: para el historial (el modelo sabe qué vio el cliente) y el notebook."""
+    """La tarjeta como texto: para el historial (el modelo sabe qué vio el cliente) y el notebook."""
     if not guia:
         return []
-    return [guia["encabezado"], *(f"“{c}”" for c in guia["citas"]), *filter(None, [guia["aviso"], guia["tarjetas"]])]
+    return [f'{guia["titulo"]} ({guia["fuente"]})', *(f"“{c}”" for c in guia["citas"]), *filter(None, [guia["aviso"], guia["tarjetas"]])]
 
 
 def _clave(palabra):

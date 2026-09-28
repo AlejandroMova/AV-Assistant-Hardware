@@ -204,11 +204,14 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
   valían las del top 3 de la búsqueda y en vivo eso rechazó opciones buenas y terminó ofreciendo
   "Nivelación de Pisos" para una humedad.
 - **`mandar_a_vendedor_con_ficha`** (tool final, sin `strict` por los acentos): lo que ve el
-  cliente lo escribe el código, en este orden: las 2 primeras líneas de `VENDEDOR["diagnostico"]`,
-  "Mientras, esto dice la guía de …", 1–2 citas, el aviso `AVISO_CITAS` ("Esto es parte del
-  procedimiento completo… Confírmalo con el vendedor"), "De la guía, esto sí lo tenemos:" + las
-  tarjetas, y el botón al PDF (`enlace`; `chat.html` pinta tarjetas y luego el botón). Mismo evento
-  `handoff`; las tarjetas cuentan como `card_shown`.
+  cliente lo escribe el código (textos en `FICHA`): una línea al vendedor (`messages`), y aparte
+  la tarjeta de la guía (`guia`, armada por `_guia`: `titulo`, `fuente`, `citas`, `aviso`, `url`,
+  `tarjetas`). `chat.html` (`renderGuia`, handoff de diseño 5a, 2026-09-27) la pinta como tarjeta
+  neutra: encabezado que abre el PDF en la página, cada cita como paso numerado (texto literal, sin
+  comillas; en negritas las palabras en MAYÚSCULAS que salen en el nombre de una tarjeta), el aviso
+  una sola vez al final, y luego "Lo que necesitas, en tienda:" + las tarjetas (sin texto propio).
+  `_lineas_guia` la pasa a texto para el historial. Mismo evento `handoff`; las tarjetas cuentan
+  como `card_shown`.
   - **Citas y no resumen**: `_cita_en_pagina` busca la cita en el texto guardado sin acentos,
     mayúsculas, saltos de línea ni tipo de comillas, y tolera errores de copia (≥`SIMILITUD_CITA`
     0.95 con un tramo de la página: en vivo Haiku escribió "desaprender" por "desprender"); se
