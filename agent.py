@@ -1382,8 +1382,8 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
     no lo que escribió el modelo. Citas y no resumen: un resumen no se puede revisar en código.
     Después, revisar_cita: una cita que leída sola puede llevar a algo peligroso también se
     rechaza. Si el revisor falla (API), se manda sin citas -- ante la duda, no se muestra.
-    Cada sku tiene que venir del search_catalog de este turno y la página tiene que nombrarlo
-    (_nombrado_en_pagina): nunca "un parecido de otra marca" -- eso ya es recomendar. Los que
+    Cada sku tiene que venir del search_catalog de este turno y una cita tiene que nombrarlo
+    (_nombrado_en_pagina contra las citas; la tarjeta va con su paso): nunca "un parecido de otra marca" -- eso ya es recomendar. Los que
     no cumplen se quitan sin error.
     Si una cita falla, error y el modelo corrige; a los RECHAZOS_ANTES_DEL_RESPALDO intentos se
     manda sin citas (o, si ni la página es válida, como mandar_a_vendedor): ir al vendedor
@@ -1402,15 +1402,12 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
     turno["ficha_elegida"] = pag
 
     buscados = {p["sku"] for g in turno["grupos"] for p in g["productos"]} | set(turno["sugeridas"])
-    malos = [s for s in skus if s not in buscados or s not in store.catalog_by_sku
-             or not _nombrado_en_pagina(store.catalog_by_sku[s]["name"], pag["texto"], store.catalog)]
-    # Una tarjeta que la página no nombra se quita sin rechazar: rechazarla gastaba los intentos
-    # de las citas (en vivo, 2 de 5 respuestas se fueron sin citas por insistir con el BLANCO).
-    if malos:
-        log.info("tarjeta descartada (la página no la nombra o no salió de search_catalog): %r", malos)
-    skus = [s for s in dict.fromkeys(skus) if s not in malos]
-
-    tarjetas = [await show_product_card(store, s, "", persist_image=persist_image) for s in skus]
+    fuera = [s for s in skus if s not in buscados or s not in store.catalog_by_sku]
+    skus = [s for s in dict.fromkeys(skus) if s not in fuera]
+    # Las tarjetas se arman al final, con las citas ya revisadas: una tarjeta va con el paso que la
+    # nombra. Con la página, en vivo salían tarjetas de SELLOTEX junto a citas del cepillo y del
+    # AQUAPLUG, porque la página lo nombraba en otro paso. Sin citas, sin tarjetas.
+    tarjetas = []
 
     def con_guia(citas=()):
         return _fin([FICHA[idioma]["intro" if citas else "intro_sin_citas"]], handoff=True, guia=_guia(pag, idioma, citas, bool(tarjetas)),
@@ -1467,6 +1464,13 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
                          "it could lead the customer to do something dangerous. Pick a different sentence — "
                          "a step that says which product to use and how.")
 
+    # Una tarjeta que las citas no nombran se quita sin rechazar: rechazarla gastaba los intentos de
+    # las citas (en vivo, 2 de 5 respuestas se fueron sin citas por insistir con el BLANCO).
+    malos = fuera + [s for s in skus if not _nombrado_en_pagina(store.catalog_by_sku[s]["name"], " ".join(encontradas), store.catalog)]
+    if malos:
+        log.info("tarjeta descartada (las citas no la nombran o no salió de search_catalog): %r", malos)
+    skus = [s for s in skus if s not in malos]
+
     # Tarjetas: una cita nombra un producto que la tienda tiene y no trae tarjeta, o la tarjeta no es
     # la variante que nombra la guía (la cita dice SELLOTEX "R", la tarjeta es G GRIS o UH FINO GRIS).
     # Aviso UNA vez por turno con lo que encontró el código; el modelo escoge. Si después del aviso sigue
@@ -1479,8 +1483,17 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
         quitar = {d[0] for d in dudosas}
         if quitar:
             log.info("tarjeta descartada (otra variante, después del aviso): %r", sorted(quitar))
-        tarjetas[:] = [t for t in tarjetas if t["sku"] not in quitar]
-        return con_guia(encontradas)
+        skus = [s for s in skus if s not in quitar]
+    else:
+        faltan = _faltan_en_tarjetas(encontradas, skus, store.catalog, store.catalog_by_sku, vocab)
+        if faltan or dudosas:
+            turno["aviso_tarjetas"] = True
+            turno["sugeridas"] = [r["sku"] for _, r in faltan] + [r["sku"] for d in dudosas for r in d[3]]
+            log.info("tarjetas que faltan: %r; variante dudosa: %r", [r["sku"] for _, r in faltan], [d[0] for d in dudosas])
+            raise ValueError(NADA_SE_MANDO + _aviso_de_tarjetas(faltan, dudosas, store.catalog_by_sku))
+
+    tarjetas += [await show_product_card(store, s, "", persist_image=persist_image) for s in skus]
+    return con_guia(encontradas)
     faltan = _faltan_en_tarjetas(encontradas, skus, store.catalog, store.catalog_by_sku, vocab)
     if faltan or dudosas:
         turno["aviso_tarjetas"] = True

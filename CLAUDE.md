@@ -229,11 +229,13 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
     otros riesgos): 18/18 después de aceptar herramientas de mano como seguras (el cepillo de
     alambre salía riesgoso). Lo que no sea exactamente "SEGURA" cuenta como riesgosa, y si la API
     falla se manda sin citas. Techo conocido: es cauteloso ("ranurar la grieta" salió riesgoso).
-  - **Tarjetas** (`skus`): solo productos que salieron del `search_catalog` del turno y que la
-    página nombra (`_nombrado_en_pagina`): una palabra del nombre que sale en la página (con
-    `_igual`, que tolera abreviaturas del POS) y es distintiva en el catálogo (≤ max(5, 1%) de los
-    productos: "SELLOTEX" sí, "gris" no). Si la página distingue variantes del mismo producto (dice
-    GRIS y el catálogo tiene GRIS y BLANCO), la tarjeta tiene que ser la variante que nombra; si no
+  - **Tarjetas** (`skus`): solo productos que salieron del `search_catalog` del turno y que **las
+    citas** nombran (`_nombrado_en_pagina` contra el texto de las citas; hasta 2026-09-28 era contra
+    la página y en vivo salían tarjetas de SELLOTEX junto a citas del cepillo y del AQUAPLUG, porque
+    la página lo nombraba en otro paso). Sin citas, sin tarjetas. Nombrar = una palabra del nombre que
+    sale en las citas (con `_igual`, que tolera abreviaturas del POS) y es distintiva en el catálogo
+    (≤ max(5, 1%) de los productos: "SELLOTEX" sí, "gris" no). Si las citas distinguen variantes del
+    mismo producto (dicen GRIS y el catálogo tiene GRIS y BLANCO), la tarjeta tiene que ser la variante que nombran; si no
     las distingue (saco/cubeta), pasan todas. Sin cantidad: la confirma el vendedor. Una tarjeta que
     no cumple **se quita sin error** — rechazarla gastaba los intentos de las citas y 2 de 5
     respuestas se iban sin citas. La primera `search_catalog` del turno no necesita "otro nombre"

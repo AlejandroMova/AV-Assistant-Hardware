@@ -1650,6 +1650,11 @@ def test_tarjetas_de_la_ficha():
         assert turno["rechazos_citas"] == 0
         fin = con_ficha(turno_buscado("brocha"), ["SLTX-25"])  # no salió en la búsqueda
         assert fin["cards"] == [] and fin["guia"]["tarjetas"] is None
+        # La página nombra SELLOTEX GRIS, pero la cita no: la tarjeta va con el paso que la nombra.
+        fin = asyncio.run(agent.mandar_a_vendedor_con_ficha(
+            st, turno_buscado("sellotex"), "doc-1", 2,
+            ["La superficie de concreto deberá estar libre de yeso, astillas, arena"], ["SLTX-25"]))
+        assert fin["cards"] == [] and fin["guia"]["citas"]
 
         # La cita nombra SELLOTEX GRIS y la tienda lo tiene, sin tarjeta: aviso UNA vez con la lista (sin
         # el BLANCO), sin gastar intentos de citas; lo listado cuenta como buscado.
