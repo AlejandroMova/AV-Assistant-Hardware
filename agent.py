@@ -778,14 +778,18 @@ FICHA = {
            "fuente": "Guía {marca} · pág. {pagina}",
            "aviso": "Confírmalo con un vendedor antes de aplicar.",
            "riesgo": "Este paso puede ser riesgoso. Es mejor que lo haga un profesional.",
-           "tarjetas": "Lo que necesitas, en tienda:"},
+           "tarjetas": "Lo que necesitas:",
+           "no_en_catalogo": "No lo encontré actualmente en el catálogo, pero en el mostrador puedes preguntar "
+                             "si se puede pedir."},
     "en": {"intro": "Here's what the manufacturer's guide says:",
            "intro_sin_citas": "For this, it's best to talk to one of our salespeople. Meanwhile, here's the "
                               "manufacturer's guide:",
            "fuente": "{marca} guide · p. {pagina}",
            "aviso": "Check it with a salesperson before applying.",
            "riesgo": "This step can be risky. It's best done by a professional.",
-           "tarjetas": "What you need, in store:"},
+           "tarjetas": "What you need:",
+           "no_en_catalogo": "I couldn't find it in our catalog right now, but you can ask at the counter if it "
+                             "can be ordered."},
 }
 MAX_CITAS = 2
 LARGO_CITA = (20, 300)  # caracteres: menos no dice nada, más no se lee en el celular (Retex escribe frases largas)
@@ -1471,6 +1475,27 @@ def _variantes_dudosas(skus, citas, texto_pagina, catalogo, por_sku, vocab):
     return dudosas
 
 
+def _variantes_que_no_hay(citas, catalogo, vocab):
+    """[cómo lo dice la guía] de las variantes que nombran las citas y que ningún producto de la tienda
+    trae: la guía dice SELLOTEX R GRIS y la tienda tiene G GRIS, G BLANCO y UH FINO. La palabra del
+    producto tiene que estar en el catálogo (SELLOTEX sí es producto de la tienda); si no está en
+    ningún nombre (PLSTITEX), la tienda no maneja esa línea y no hay tarjeta. Sin variante escrita
+    ("SELLOTEX, a razón de…") tampoco: la tienda tiene el producto.
+    ponytail: la variante son las MAYÚSCULAS que siguen (ver _variante_en): "SELLOTEX Y AQUAPLUG"
+    daría una variante que nadie trae -- mismo techo que _variantes_dudosas."""
+    texto = " ".join(citas)
+    faltan = []
+    for w in _productos_del_cliente(texto, vocab):
+        hermanos = [r for r in catalogo if _trae_palabra(r["name"], w, catalogo)]
+        if not hermanos:
+            continue
+        for dice, variante in _variante_en(texto, w, catalogo):
+            if variante and dice not in faltan and not any(
+                    all(any(_igual(v, p) for p in _piezas(r["name"])) for v in variante) for r in hermanos):
+                faltan.append(dice)
+    return faltan
+
+
 def _aviso_de_tarjetas(faltan, dudosas, por_sku):
     def renglon(w, r):
         dedo = f" (written differently from {w.upper()}: check it's the same product)" \
@@ -1609,6 +1634,11 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
             raise ValueError(NADA_SE_MANDO + _aviso_de_tarjetas(faltan, dudosas, store.catalog_by_sku))
 
     tarjetas += [await show_product_card(store, s, "", persist_image=persist_image) for s in skus]
+    # La variante que dice la guía y la tienda no tiene: tarjeta sin sku ni precio (sin carrito), con
+    # el nombre como lo escribe la guía. El aviso va en aviso_stock: chat.html ya lo pinta en amarillo.
+    tarjetas += [{"type": "product_card", "sku": None, "nombre": n, "texto": "", "precio": None, "imagen": None,
+                  "aviso_stock": FICHA[idioma]["no_en_catalogo"]}
+                 for n in _variantes_que_no_hay(encontradas, store.catalog, vocab)]
     return con_guia(encontradas)
 
 
@@ -3259,7 +3289,9 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
             # Si pregunta, no hay cards: las que pidió en la misma respuesta no se muestran. Solo
             # las que armó el propio tool final (mandar_a_vendedor_con_ficha).
             eventos = [e for e in eventos if e["kind"] != "card_shown"]
-            eventos += [{"kind": "card_shown", "skus": [c["sku"]]} for c in final["cards"]]
+            # Sin sku = variante de la guía que la tienda no tiene: demanda que no cubre, no un card_shown.
+            eventos += [{"kind": "card_shown", "skus": [c["sku"]]} if c["sku"]
+                        else {"kind": "no_en_catalogo", "query": c["nombre"]} for c in final["cards"]]
         if log_event:
             for e in eventos:
                 await log_event(**e)

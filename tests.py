@@ -1646,7 +1646,7 @@ def test_tarjetas_de_la_ficha():
         fin = con_ficha(turno_buscado("sellotex", "pintura gris"), ["SLTX-25"])
         assert [c["sku"] for c in fin["cards"]] == ["SLTX-25"]
         assert fin["cards"][0]["texto"] == "" and fin["cards"][0]["cantidad_sugerida"] is None
-        assert fin["guia"]["tarjetas"] == "Lo que necesitas, en tienda:"
+        assert fin["guia"]["tarjetas"] == "Lo que necesitas:"
         # Sin skus: sin tarjetas ni el renglón que las presenta.
         fin = con_ficha(turno_buscado("sellotex"), [])
         assert fin["cards"] == [] and fin["guia"]["tarjetas"] is None
@@ -1694,11 +1694,22 @@ def test_tarjetas_de_la_ficha():
             assert False, "la tarjeta no es la variante R: debió avisar"
         except ValueError as e:
             assert "«SELLOTEX R»" in str(e) and "SLTX-B" in str(e)
-        # Después del aviso, si insiste con otra variante, la tarjeta se quita sin error.
+        # Después del aviso, si insiste con otra variante, la tarjeta se quita sin error. La tienda no
+        # tiene la R: va su tarjeta "no lo encontré", sin sku ni precio (sin carrito).
         fin = asyncio.run(agent.mandar_a_vendedor_con_ficha(
             st2, turno, "doc-1", 2, ['Si el muro llora, aplique una mano de SELLOTEX "R", a razón de 1 kg/m2'],
             ["SLTX-25"]))
-        assert fin["cards"] == [] and fin["guia"]["tarjetas"] is None
+        assert [(c["sku"], c["nombre"], c["precio"]) for c in fin["cards"]] == [(None, "SELLOTEX R", None)]
+        assert fin["cards"][0]["aviso_stock"] == agent.FICHA["es"]["no_en_catalogo"]
+        assert fin["guia"]["tarjetas"] == "Lo que necesitas:"
+        # Variante que la tienda sí tiene (GRIS): sin tarjeta extra. Producto que el catálogo no trae en
+        # ningún nombre (PLSTITEX): la tienda no maneja esa línea, sin tarjeta.
+        vocab = agent._vocabulario_de_productos(st2.documentos + [{"productos": ["PLSTITEX"]}], st2.catalog)
+        assert agent._variantes_que_no_hay(["una mano de SELLOTEX GRIS, a razón de 1 kg"], st2.catalog, vocab) == []
+        assert agent._variantes_que_no_hay(["aplique PLSTITEX SEAL con aspersor"], st2.catalog, vocab) == []
+        assert agent._variantes_que_no_hay(["una mano de SELLOTEX R GRIS, a razón de 1-1.25 kg/m2",
+                                            "una mano de SELLOTEX, a razón de 1 kg"], st2.catalog, vocab) \
+            == ["SELLOTEX R GRIS"]
 
         # Nombres reales de Materiales Américas: con la guía en SELLOTEX GRIS pasa el G GRIS (le sobra "g")
         # y no el UH FINO GRIS (le sobran "uh" y "fino"). SELLO ABIERTO no es una variante de SELLOTEX; un
@@ -1750,6 +1761,24 @@ def test_tarjetas_de_la_ficha():
         ], log_event=log_event, buscar_fichas=_buscar_fichas_falso(_PAGINA_FICHA))
         assert [c["sku"] for c in final["cards"]] == ["SLTX-25"]
         assert ("card_shown", ["SLTX-25"]) in vistos
+        # La tarjeta "no lo encontré" (sin sku) no es un card_shown: es demanda que la tienda no cubre.
+        st.documentos[0]["productos"] = ["SELLOTEX"]
+        vistos.clear()
+
+        async def log_event(kind, query=None, results_count=None, skus=None):
+            vistos.append((kind, query, skus))
+
+        # 1a llamada: aviso con los SELLOTEX de la tienda; 2a, sin skus (no tiene la R): tarjeta "no lo encontré".
+        cita_r = dict(documento_id="doc-1", pagina=2,
+                      citas=['Si el muro llora, aplique una mano de SELLOTEX "R", a razón de 1 kg/m2'])
+        final, _ = _correr_turno(st, "el muro llora", [
+            ("tool_use", [_uso("f1", "consultar_fichas", query="muro llora")]),
+            ("tool_use", [_uso("f2", "mandar_a_vendedor_con_ficha", **cita_r)]),
+            ("tool_use", [_uso("f3", "mandar_a_vendedor_con_ficha", **cita_r)]),
+        ], log_event=log_event, buscar_fichas=_buscar_fichas_falso(pag_r))
+        assert [c["sku"] for c in final["cards"]] == [None]
+        assert ("no_en_catalogo", "SELLOTEX R", None) in vistos
+        assert not any(k == "card_shown" for k, _, _ in vistos)
     finally:
         restaurar()
 
