@@ -777,12 +777,14 @@ FICHA = {
                               "la guía del fabricante:",
            "fuente": "Guía {marca} · pág. {pagina}",
            "aviso": "Confírmalo con un vendedor antes de aplicar.",
+           "riesgo": "Este paso puede ser riesgoso. Es mejor que lo haga un profesional.",
            "tarjetas": "Lo que necesitas, en tienda:"},
     "en": {"intro": "Here's what the manufacturer's guide says:",
            "intro_sin_citas": "For this, it's best to talk to one of our salespeople. Meanwhile, here's the "
                               "manufacturer's guide:",
            "fuente": "{marca} guide · p. {pagina}",
            "aviso": "Check it with a salesperson before applying.",
+           "riesgo": "This step can be risky. It's best done by a professional.",
            "tarjetas": "What you need, in store:"},
 }
 MAX_CITAS = 2
@@ -845,22 +847,26 @@ def _fin(mensajes, chips=(), handoff=False, guia=None, cards=(), despues=()):
             "guia": guia, "cards": list(cards), "despues": list(despues)}
 
 
-def _guia(pag, idioma, citas=(), con_tarjetas=False, aviso=True):
+def _guia(pag, idioma, citas=(), con_tarjetas=False, aviso=True, riesgosas=()):
     """La tarjeta de la guía que chat.html pinta aparte (renderGuia): título y fuente (el
     encabezado abre el PDF en esa página), las citas como pasos y el aviso. La url la arma el
     backend, nunca el modelo. `aviso=False` (rendimiento): el aviso es para pasos de aplicación;
-    cuánto rinde no hace falta confirmarlo con el vendedor."""
+    cuánto rinde no hace falta confirmarlo con el vendedor. `riesgosas`: índices de las citas que el
+    revisor marcó (revisar_cita); chat.html les pone debajo la nota `riesgo` en rojo."""
     textos = FICHA[idioma]
     return {"titulo": pag["titulo"], "fuente": textos["fuente"].format(marca=pag["marca"], pagina=pag["pagina"]),
             "citas": list(citas), "aviso": textos["aviso"] if citas and aviso else None,
-            "url": f"{pag['pdf_url']}#page={pag['pagina']}", "tarjetas": textos["tarjetas"] if con_tarjetas else None}
+            "url": f"{pag['pdf_url']}#page={pag['pagina']}", "tarjetas": textos["tarjetas"] if con_tarjetas else None,
+            "riesgosas": list(riesgosas), "riesgo": textos["riesgo"] if riesgosas else None}
 
 
 def _lineas_guia(guia):
     """La tarjeta como texto: para el historial (el modelo sabe qué vio el cliente) y el notebook."""
     if not guia:
         return []
-    return [f'{guia["titulo"]} ({guia["fuente"]})', *(f"“{c}”" for c in guia["citas"]), *filter(None, [guia["aviso"], guia["tarjetas"]])]
+    citas = [linea for i, c in enumerate(guia["citas"])
+             for linea in [f"“{c}”", *([guia["riesgo"]] if i in guia.get("riesgosas", ()) else [])]]
+    return [f'{guia["titulo"]} ({guia["fuente"]})', *citas, *filter(None, [guia["aviso"], guia["tarjetas"]])]
 
 
 def _clave(palabra):
@@ -1317,8 +1323,8 @@ async def revisar_cita(cita):
 
 def _nombrado_en_pagina(nombre, texto, catalogo):
     """¿La página nombra este producto? Alguna palabra de su nombre (4+ letras, sin medidas ni
-    conectores) sale en la página -- comparada con _igual, que tolera las abreviaturas del POS
-    ("IMPERM" = impermeabilizante) -- Y esa palabra es distintiva en el catálogo: la tienen a lo
+    conectores) sale en la página -- completa, abreviada por el catálogo o con error de dedo
+    (_misma_palabra) -- Y esa palabra es distintiva en el catálogo: la tienen a lo
     más max(5, 1%) de los productos. "SELLOTEX" cuenta; "gris" o "cemento" no, porque casi
     cualquier página y muchos productos las traen.
     ponytail: el conteo recorre el catálogo en cada llamada (~decenas de ms con 9k productos);
@@ -1332,18 +1338,18 @@ def _nombrado_en_pagina(nombre, texto, catalogo):
         if _es_medida(w) or len(w) < 4 or w in _CONECTORES or w in _UNIDADES:
             continue
         hermanos = [set(_piezas(r["name"])) for r in catalogo if w in _piezas(r["name"])]
-        if not any(_igual(w, p) for p in en_pagina) or len(hermanos) > tope:
+        if not any(_misma_palabra(w, p, catalogo) for p in en_pagina) or len(hermanos) > tope:
             continue
         # Variantes del mismo producto (SELLOTEX GRIS / SELLOTEX BLANCO): si la página nombra una
         # -- una palabra que unos hermanos tienen y otros no, JUSTO DESPUÉS del producto ("SELLOTEX
         # GRIS", "SELLOTEX U.H. GRIS o BLANCO") --, esta tiene que ser una de las que nombra. Si no
         # nombra ninguna (saco/cubeta), pasan todas. Solo junto al producto: en producción
         # "impermeabilizante" en otra parte de la página dejaba pasar al BLANCO por su "IMPER".
-        despues = [p for i, x in enumerate(secuencia) if _igual(w, x)
+        despues = [p for i, x in enumerate(secuencia) if _misma_palabra(w, x, catalogo)
                    for p in [y for y in secuencia[i + 1:i + 8] if len(y) >= 3][:3]]
         distinguen = {d for h in hermanos for d in h
                       if not _es_medida(d) and len(d) >= 3 and not all(d in o for o in hermanos)
-                      and any(_igual(d, p) for p in despues)}
+                      and any(_misma_palabra(d, p, catalogo, variante=True) for p in despues)}
         veredictos.append(not distinguen or bool(propias & distinguen))
     # Pasa solo si alguna palabra la nombra y NINGUNA la descarta. Con "basta una", en producción
     # el SELLOTEX G BLANCO se descartaba por "sellotex" (la página dice GRIS) pero pasaba por "imper"
@@ -1357,20 +1363,37 @@ def _nombrado_en_pagina(nombre, texto, catalogo):
 PARECIDO_DE_DEDO = 0.85
 
 
+def _misma_palabra(w, p, catalogo=(), variante=False):
+    """¿`p` (de la cita o la página) es la palabra `w` (del catálogo)? La ficha escribe la palabra
+    completa; solo el catálogo abrevia -- nunca al revés: por prefijo, el «con» de «con AQUAPLUG»
+    contaba como CONCREPATCH.
+    1. Igual, en singular o plural.
+    2. Abreviatura del catálogo: `w` es el principio de `p` y se parecen >= PARECIDO_DE_DEDO
+       (SELLOT = SELLOTEX, 0.86; SELLO no, 0.77).
+    3. Error de dedo: se parecen >= PARECIDO_DE_DEDO y `w` sale en un solo nombre del catálogo -- un
+       error de dedo pasa una vez; SELLOMEX (0.875) sale en varios productos: es otro producto.
+    4. Solo variantes (lo que va después del producto): letras en orden -- `w` de 3+ letras, misma
+       primera letra, sus letras en orden dentro de `p` (BCO = BLANCO, NGO = NEGRO; G no es GRIS)."""
+    w, p = _singular(_fold(w)), _singular(_fold(p))
+    if w == p:
+        return True
+    if not w or not p or w[0] != p[0] or _es_medida(w) or _es_medida(p):
+        return False
+    parecido = _parecido(w, p) if min(len(w), len(p)) >= 4 else 0
+    if parecido >= PARECIDO_DE_DEDO and (p.startswith(w) or sum(
+            w in {_singular(q) for q in _piezas(r["name"])} for r in catalogo) <= 1):
+        return True
+    letras = iter(p)
+    return variante and len(w) >= 3 and all(c in letras for c in w)
+
+
 def _trae_palabra(nombre, w, catalogo=()):
-    """"igual" si `nombre` trae la palabra `w` completa, "dedo" si solo con un error de dedo, None si no.
-    Error de dedo = se parece (>= PARECIDO_DE_DEDO) y esa palabra sale en un solo nombre del catálogo:
-    un error de dedo pasa una vez. SELLOMEX se parece 0.875 a SELLOTEX, pero sale en varios productos
-    (BLANCO, LASTIK GRIS): es otro producto, y en producción se colaba en el aviso."""
-    w = _singular(w)
-    piezas = [_singular(p) for p in _piezas(nombre)]
-    if w in piezas:
+    """"igual" si el nombre del catálogo trae la palabra `w` completa, "dedo" si abreviada o con error de
+    dedo (_misma_palabra; el aviso lo marca para que el modelo lo revise), None si no."""
+    piezas = _piezas(nombre)
+    if _singular(w) in {_singular(p) for p in piezas}:
         return "igual"
-    for p in piezas:
-        if len(p) >= 4 and _parecido(w, p) >= PARECIDO_DE_DEDO \
-                and sum(p in {_singular(q) for q in _piezas(r["name"])} for r in catalogo) <= 1:
-            return "dedo"
-    return None
+    return "dedo" if any(_misma_palabra(p, w, catalogo) for p in piezas) else None
 
 
 def _faltan_en_tarjetas(citas, skus, catalogo, por_sku, vocab):
@@ -1397,7 +1420,7 @@ def _variante_en(texto, w, catalogo=()):
     tokens = re.findall(r"\d+(?:[/.]\d+)?|[^\W\d_]+", texto)
     out = []
     for i, t in enumerate(tokens):
-        if not _trae_palabra(t, w, catalogo):
+        if not _misma_palabra(w, t, catalogo):
             continue
         tomadas = []
         for x in tokens[i + 1:i + 4]:
@@ -1437,7 +1460,8 @@ def _variantes_dudosas(skus, citas, texto_pagina, catalogo, por_sku, vocab):
             hermanos = [r for r in catalogo if _trae_palabra(r["name"], w, catalogo)]
             buenas = set()
             for _, variante in dichas:
-                con = [r for r in hermanos if all(any(_igual(v, p) for p in _piezas(r["name"])) for v in variante)]
+                con = [r for r in hermanos if all(any(_misma_palabra(p, v, catalogo, variante=True)
+                                                      for p in _piezas(r["name"])) for v in variante)]
                 if con:
                     menos = min(_de_mas(r["name"], variante, hermanos, w) for r in con)
                     buenas |= {r["sku"] for r in con if _de_mas(r["name"], variante, hermanos, w) == menos}
@@ -1501,10 +1525,10 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
     # Las tarjetas se arman al final, con las citas ya revisadas: una tarjeta va con el paso que la
     # nombra. Con la página, en vivo salían tarjetas de SELLOTEX junto a citas del cepillo y del
     # AQUAPLUG, porque la página lo nombraba en otro paso. Sin citas, sin tarjetas.
-    tarjetas = []
+    tarjetas, riesgosas = [], []
 
     def con_guia(citas=()):
-        return _fin([FICHA[idioma]["intro" if citas else "intro_sin_citas"]], handoff=True, guia=_guia(pag, idioma, citas, bool(tarjetas)),
+        return _fin([FICHA[idioma]["intro" if citas else "intro_sin_citas"]], handoff=True, guia=_guia(pag, idioma, citas, bool(tarjetas), riesgosas=riesgosas if citas else ()),
                     cards=tarjetas)
 
     sin_citas = con_guia()
@@ -1548,15 +1572,13 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
     except Exception:  # API caída, o un cambio del SDK (en producción: `temperature`): nunca un reintento
         log.exception("el revisor de citas falló; se manda la ficha sin citas")
         return sin_citas  # ante la duda, no se muestra
-    riesgosa = next((e for e, ok in zip(encontradas, seguras) if not ok), None)
-    if riesgosa:
-        if ultimo_intento:
-            return sin_citas
-        turno["rechazos_citas"] += 1
-        log.info("cita rechazada (riesgosa): %r", riesgosa)
-        raise ValueError(NADA_SE_MANDO + f'"{riesgosa}" can\'t be shown alone: read out of the guide, '
-                         "it could lead the customer to do something dangerous. Pick a different sentence — "
-                         "a step that says which product to use and how.")
+    # Una cita riesgosa se muestra con una nota en rojo (FICHA "riesgo"), no se rechaza: muchas son
+    # justo la advertencia útil, y rechazarla gastaba intentos -- en vivo, el tercer intento traía
+    # una buena y una riesgosa y el cliente se quedó sin citas ni tarjetas. Decisión del usuario,
+    # 2026-09-29, sabiendo que el paso del ácido muriático ("tengo salitre") sale, con la nota.
+    riesgosas += [i for i, ok in enumerate(seguras) if not ok]
+    if riesgosas:
+        log.info("cita riesgosa (se muestra con nota): %r", [encontradas[i] for i in riesgosas])
 
     # Una tarjeta que las citas no nombran se quita sin rechazar: rechazarla gastaba los intentos de
     # las citas (en vivo, 2 de 5 respuestas se fueron sin citas por insistir con el BLANCO).
@@ -2697,7 +2719,7 @@ mandar_a_vendedor_con_ficha_schema: ToolParam = {
         "characters each). Pick steps that tell the customer which product to use and how — the "
         "product, how much, how to apply it — in the guide's order. A sentence that could lead the "
         "customer to do something dangerous on their own (acids, solvents, gas, electricity, "
-        "drilling walls) is rejected: the salesperson explains those. Never summarize, shorten or "
+        "drilling walls) is shown with a note that it's best done by a professional. Never summarize, shorten or "
         "reword: a quote that isn't on the page is rejected.\n"
         "- `skus`: the SKUs, from this turn's `search_catalog` results, of the products that page "
         "names — only products the page really mentions, never a similar one of another brand. "

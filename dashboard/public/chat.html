@@ -19,6 +19,7 @@
     --send-disabled: #E2E2E6;
     --warn-bg: #FEF3C7;
     --warn-text: #92400E;
+    --danger-text: #B91C1C;
     --ok-bg: #DCFCE7;
     --ok: #16A34A;
     --online-dot: #22C55E;
@@ -436,6 +437,14 @@
   }
 
   .guia-aviso svg { flex-shrink: 0; margin-top: 1px; }
+
+  /* Nota bajo un paso que el revisor de citas marcó como riesgoso (agent.FICHA "riesgo"). */
+  .guia-riesgo {
+    margin-top: 4px;
+    color: var(--danger-text);
+    font-size: 13px;
+    font-weight: 600;
+  }
 
   .product-row {
     display: flex;
@@ -1990,7 +1999,15 @@
           num.textContent = i + 1;
           paso.appendChild(num);
         }
-        paso.appendChild(pasoConProductos(cita, cards));
+        const cuerpo = document.createElement("div");
+        cuerpo.appendChild(pasoConProductos(cita, cards));
+        if ((guia.riesgosas || []).includes(i) && guia.riesgo) {
+          const riesgo = document.createElement("div");
+          riesgo.className = "guia-riesgo";
+          riesgo.textContent = "⚠ " + guia.riesgo;
+          cuerpo.appendChild(riesgo);
+        }
+        paso.appendChild(cuerpo);
         pasos.appendChild(paso);
       });
       box.appendChild(pasos);

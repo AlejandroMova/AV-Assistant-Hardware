@@ -230,11 +230,17 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
     otros riesgos): 18/18 después de aceptar herramientas de mano como seguras (el cepillo de
     alambre salía riesgoso). Lo que no sea exactamente "SEGURA" cuenta como riesgosa, y si la API
     falla se manda sin citas. Techo conocido: es cauteloso ("ranurar la grieta" salió riesgoso).
+    **Desde 2026-09-29 una cita riesgosa ya no se rechaza: se muestra con una nota en rojo debajo**
+    (`FICHA["riesgo"]`: «Este paso puede ser riesgoso. Es mejor que lo haga un profesional.»;
+    `guia["riesgosas"]` = índices, `chat.html` `.guia-riesgo`). Decisión del usuario: muchas frases
+    riesgosas son justo la advertencia útil, y rechazarlas gastaba intentos (en vivo, el tercer intento
+    traía una buena y una riesgosa y el cliente se quedó sin citas ni tarjetas). Sabiendo que el paso
+    del ácido muriático en «tengo salitre» sale, con la nota. Log: `cita riesgosa (se muestra con nota)`.
   - **Tarjetas** (`skus`): solo productos que salieron del `search_catalog` del turno y que **las
     citas** nombran (`_nombrado_en_pagina` contra el texto de las citas; hasta 2026-09-28 era contra
     la página y en vivo salían tarjetas de SELLOTEX junto a citas del cepillo y del AQUAPLUG, porque
     la página lo nombraba en otro paso). Sin citas, sin tarjetas. Nombrar = una palabra del nombre que
-    sale en las citas (con `_igual`, que tolera abreviaturas del POS) y es distintiva en el catálogo
+    sale en las citas (`_misma_palabra`, ver abajo) y es distintiva en el catálogo
     (≤ max(5, 1%) de los productos: "SELLOTEX" sí, "gris" no). Si las citas distinguen variantes del
     mismo producto (dicen GRIS y el catálogo tiene GRIS y BLANCO), la tarjeta tiene que ser la variante que nombran; si no
     las distingue (saco/cubeta), pasan todas. Sin cantidad: la confirma el vendedor. Una tarjeta que
@@ -284,13 +290,18 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
   letras sueltas y la página decía GRIS en otro paso. Se compara con las citas (la página solo si no
   nombran el producto) y el aviso lista las variantes de la tienda; si ninguna es, el modelo quita la
   tarjeta. Techo: supone variantes en mayúsculas. Ajustes tras la prueba en vivo (2026-09-28):
-  - **Palabra completa** (`_trae_palabra`): el producto se busca en los nombres como palabra entera
-    (singular/plural) o con error de dedo (≥ `PARECIDO_DE_DEDO` 0.85), no por prefijo: con `_igual`
-    salía «SELLO ABIERTO PARA FLEJE» como variante de SELLOTEX. Lo que pasa por error de dedo va
-    marcado en el aviso para que el modelo lo revise. Y solo cuenta como error de dedo una palabra que
-    sale en un solo nombre del catálogo: SELLOMEX (0.875) sale en varios productos y se colaba en el
-    aviso como SELLOTEX mal escrito. Techo: un nombre mal capturado igual en varios productos no se
-    reconoce.
+  - **Regla de palabras** (`_misma_palabra`, 2026-09-29; la usan todos los filtros de tarjetas y
+    avisos). La ficha escribe la palabra completa; solo el catálogo abrevia. Una palabra de la ficha
+    es la del catálogo si: (1) es igual, en singular o plural; (2) el catálogo la abrevió: es el
+    principio y se parecen ≥ `PARECIDO_DE_DEDO` 0.85 (SELLOT = SELLOTEX, 0.86; SELLO no, 0.77);
+    (3) error de dedo: se parecen ≥ 0.85 y esa forma sale en un solo nombre del catálogo (SELOTEX sí;
+    SELLOMEX, 0.875, sale en varios productos: es otro producto); (4) solo para variantes (lo que va
+    después del producto): letras en orden, 3+ letras y misma primera letra (BCO = BLANCO; G no es
+    GRIS). Nunca al revés: con el prefijo en las dos direcciones, el «con» de «con AQUAPLUG» contaba
+    como CONCREPATCH (en vivo). Abreviatura y error de dedo van marcados en el aviso para que el
+    modelo los revise. Techos: una errata de la guía (PLSTITEX) no se reconoce si el nombre correcto
+    sale en varios productos; una abreviatura que se salta letras en el nombre del producto (no en la
+    variante) tampoco.
   - **La variante más cercana** (`_de_mas`): de las que traen lo que dice la guía, pasa la que tiene
     menos palabras de más. Con «SELLOTEX GRIS», G GRIS sí (le sobra «g») y UH FINO GRIS no.
   - **Después del aviso, el código decide**: en vivo el modelo cambió la cita en vez de la tarjeta y el

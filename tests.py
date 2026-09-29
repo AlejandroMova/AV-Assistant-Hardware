@@ -1482,8 +1482,8 @@ def _revisor_falso():
 def test_mandar_a_vendedor_con_ficha():
     """Las citas se muestran como las dice el PDF y solo si están en la página, aunque el modelo
     cambie acentos, mayúsculas o saltos de línea, y siempre con el aviso debajo. Parafrasear,
-    citar una página que no salió en el turno, o una frase que el revisor marca como riesgosa es
-    error; al tercer intento se manda sin citas -- ir al vendedor nunca se bloquea."""
+    o citar una página que no salió en el turno es error; al tercer intento se manda sin citas -- ir
+    al vendedor nunca se bloquea. Una frase que el revisor marca como riesgosa se muestra con la nota."""
     st = _fake_store()
     intro, intro_sin_citas = [agent.FICHA["es"]["intro"]], [agent.FICHA["es"]["intro_sin_citas"]]
     restaurar = _revisor_falso()
@@ -1504,7 +1504,7 @@ def test_mandar_a_vendedor_con_ficha():
             "titulo": "Humedades y Salitre", "fuente": "Guía Retex · pág. 2",
             "citas": ["Aplicar como capa base una mano de SELLOTEX GRIS, a razón de 1-1.25 kg/m2"],
             "aviso": "Confírmalo con un vendedor antes de aplicar.",
-            "url": "/public/documentos/doc-1.pdf#page=2", "tarjetas": None}
+            "url": "/public/documentos/doc-1.pdf#page=2", "tarjetas": None, "riesgosas": [], "riesgo": None}
         # Errores de copia de una letra o comillas rectas: pasa, y se muestra el texto del PDF.
         fin2 = con_ficha(turno_con_pagina(), ["Aplicar como capa base una mano de SELLOTEZ GRIS, a razón de 1-1.25 kg/m2"])
         assert fin2["guia"]["citas"][0] == "Aplicar como capa base una mano de SELLOTEX GRIS, a razón de 1-1.25 kg/m2"
@@ -1520,11 +1520,10 @@ def test_mandar_a_vendedor_con_ficha():
         assert NB["mandar_a_vendedor_con_ficha"](t_nb, "doc-1", 2, [
             "aplicar como capa base una mano de sellotex gris, a razon de 1-1.25 kg/m2"]) == fin
 
-        # Parafraseada, muy corta, de una página que no salió en el turno, o riesgosa: error.
+        # Parafraseada, muy corta o de una página que no salió en el turno: error.
         for turno, citas in ((turno_con_pagina(), ["Hay que poner Sellotex gris a 1 kg por metro"]),
                              (turno_con_pagina(), ["SELLOTEX"]),
-                             (agent.nuevo_turno(), ["Aplicar como capa base una mano de SELLOTEX GRIS"]),
-                             (turno_con_pagina(), ["se podrá utilizar ácido muriático al 10% para limpiar"])):
+                             (agent.nuevo_turno(), ["Aplicar como capa base una mano de SELLOTEX GRIS"])):
             try:
                 con_ficha(turno, citas)
                 raise AssertionError(f"aceptó {citas}")
@@ -1540,14 +1539,21 @@ def test_mandar_a_vendedor_con_ficha():
         except ValueError as e:
             assert "page 3" in str(e)
 
-        # Tercer intento malo en el mismo turno (aquí, insistir con la riesgosa): link, sin citas.
+        # Riesgosa: se muestra, con la nota debajo de ese paso (y en el historial).
+        fin = con_ficha(turno_con_pagina(), ["Aplicar como capa base una mano de SELLOTEX GRIS",
+                                             "se podrá utilizar ácido muriático al 10% para limpiar"])
+        assert len(fin["guia"]["citas"]) == 2 and fin["guia"]["riesgosas"] == [1]
+        assert fin["guia"]["riesgo"] == agent.FICHA["es"]["riesgo"]
+        assert agent._lineas_guia(fin["guia"])[3] == agent.FICHA["es"]["riesgo"]
+
+        # Tercer intento malo en el mismo turno (aquí, insistir con una paráfrasis): link, sin citas.
         turno = turno_con_pagina()
         for _ in range(agent.RECHAZOS_ANTES_DEL_RESPALDO - 1):
             try:
-                con_ficha(turno, ["se podrá utilizar ácido muriático al 10% para limpiar"])
+                con_ficha(turno, ["Hay que poner Sellotex gris a 1 kg por metro"])
             except ValueError:
                 pass
-        fin = con_ficha(turno, ["se podrá utilizar ácido muriático al 10% para limpiar"])
+        fin = con_ficha(turno, ["Hay que poner Sellotex gris a 1 kg por metro"])
         assert fin["messages"] == intro_sin_citas and fin["guia"]["citas"] == [] and fin["guia"]["aviso"] is None
         assert fin["guia"]["url"].endswith("#page=2")
         # Si ni la página es válida, el mandar_a_vendedor de siempre.
@@ -1709,6 +1715,21 @@ def test_tarjetas_de_la_ficha():
         # SELLOMEX se parece a SELLOTEX, pero sale en varios productos: es otro producto, no error de dedo.
         assert not {"FLEJE", "MEXB", "MEXG"} & {r["sku"] for r in dudosas[0][3]}
         assert "DEDO: SELOTEX G GRIS 25 KG IMPER CEMENTICIO (written differently" in agent._aviso_de_tarjetas([], dudosas, por_sku)
+        # La regla de palabras, renglón por renglón (la ficha escribe completo; solo el catálogo abrevia):
+        assert not agent._nombrado_en_pagina("CONCREPATCH 10kg MORTERO RESTAURADOR GAL",
+                                             "sellarla completamente con AQUAPLUG hasta la superficie", reales)
+        assert agent._misma_palabra("sellot", "sellotex")        # abreviatura del catálogo (0.86)
+        assert not agent._misma_palabra("sello", "sellotex")     # otra palabra (0.77)
+        assert not agent._misma_palabra("sellomex", "sellotex", reales)  # otro producto: sale en 2 nombres
+        assert agent._misma_palabra("bco", "blanco", variante=True)      # letras en orden, solo variantes
+        assert not agent._misma_palabra("bco", "blanco")
+        assert not agent._misma_palabra("g", "gris", variante=True)      # menos de 3 letras
+        # U.H. BLANCO: la tarjeta con BCO es la variante; el G BLANCO no (no trae UH).
+        reales.append({"sku": "UHB2", "name": "SELLOTEX UH FINO 30KG BCO IMPER CEMENTIC"})
+        por_sku["UHB2"] = reales[-1]
+        cita_uh = ["aplique SELLOTEX U.H. BLANCO como acabado"]
+        assert agent._variantes_dudosas(["UHB2"], cita_uh, "", reales, por_sku, {"sellotex"}) == []
+        assert [d[0] for d in agent._variantes_dudosas(["GB"], cita_uh, "", reales, por_sku, {"sellotex"})] == ["GB"]
         vocab = agent._vocabulario_de_productos(st2.documentos, st2.catalog)
         assert agent._variantes_dudosas(["SLTX-25"], ["una mano de SELLOTEX GRIS, a razón"], "", st2.catalog,
                                         st2.catalog_by_sku, vocab) == []
