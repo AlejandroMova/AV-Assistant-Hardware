@@ -677,6 +677,19 @@ async def last_order_for_session(store_id, session_id) -> dict | None:
         return await cur.fetchone()
 
 
+async def insert_costos(store_id, session_id, filas):
+    """Las filas que costos.TURNO juntó en un turno del chat (server.procesar_turno)."""
+    from psycopg.types.json import Jsonb
+
+    async with pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.executemany(
+                "INSERT INTO api_costos (store_id, session_id, proveedor, usd, detalle)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                [(store_id, session_id, f["proveedor"], f["usd"], Jsonb(f["detalle"])) for f in filas],
+            )
+
+
 async def insert_event(store_id, session_id, kind, query=None, results_count=None, skus=None):
     """Único writer de `events` — server.py._event_logger y el endpoint de
     /public/cart (orders_routes.py) pasan por aquí en vez de repetir el INSERT."""

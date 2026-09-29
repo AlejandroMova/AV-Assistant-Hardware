@@ -25,6 +25,7 @@ import assets_routes  # noqa: E402
 import auth  # noqa: E402 — leen env a nivel módulo; van después de load_dotenv()
 import branding_routes  # noqa: E402
 import catalog_routes  # noqa: E402
+import costos  # noqa: E402
 import db  # noqa: E402
 import documentos_routes  # noqa: E402
 import orders_routes  # noqa: E402
@@ -255,6 +256,10 @@ async def procesar_turno(session_id, mensaje, store, log_event=None, persist_ima
     if sess.lock.locked():
         yield {"status": "Espera, sigo con lo anterior…"}
     async with sess.lock:
+        # Costo del turno (costos.py): cada llamada que cuesta anota aquí; se guarda al final,
+        # también si venció el deadline (lo gastado se gastó igual).
+        filas = []
+        costos.TURNO.set(filas)
         try:
             async with asyncio.timeout(TURN_DEADLINE):
                 async for paso in agent.responder_stream(
@@ -274,6 +279,12 @@ async def procesar_turno(session_id, mensaje, store, log_event=None, persist_ima
             log.warning("turno excedió %ss (sesión %s)", TURN_DEADLINE, session_id)
             yield {"messages": ["Esto está tardando más de lo normal. ¿Me repites la pregunta?"],
                    "cards": [], "suggestions": []}
+        finally:
+            if filas:
+                try:
+                    await db.insert_costos(store.id, session_id, filas)
+                except Exception:
+                    log.exception("no se pudo guardar el costo del turno (sesión %s)", session_id)
 
 
 # M12: fotos del cliente en el chat — solo planes con `chat_photos` (plans.py).

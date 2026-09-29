@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 
 import anthropic
 import httpx
+
+import costos
 from anthropic.types import ToolParam
 
 log = logging.getLogger("altavision.agent")
@@ -1308,6 +1310,7 @@ async def revisar_cita(cita):
     u = r.usage
     log.info("usage input=%s cache_read=%s cache_write=%s output=%s (revisor de citas)", u.input_tokens,
              u.cache_read_input_tokens, u.cache_creation_input_tokens, u.output_tokens)
+    costos.claude("claude-haiku-4-5", u)
     texto = "".join(b.text for b in r.content if b.type == "text").split()
     return bool(texto) and texto[0].strip(".").upper() == "SEGURA"  # a veces sigue con una explicación
 
@@ -2102,6 +2105,7 @@ async def search_product_image(brand, name):
                 "engine": "google_images", "q": query, "api_key": key, "num": 1,
             })
             resp.raise_for_status()
+            costos.anotar("serpapi", costos.SERPAPI, q=query)
             resultados = resp.json().get("images_results") or []
             return resultados[0]["original"] if resultados else None
     except (httpx.HTTPError, KeyError, IndexError, ValueError):
@@ -3090,6 +3094,7 @@ async def _una_llamada(messages, store, modelo=None):
             u = message.usage  # cache_read > 0 = el caché sí está pegando
             log.info("usage input=%s cache_read=%s cache_write=%s output=%s", u.input_tokens,
                      u.cache_read_input_tokens, u.cache_creation_input_tokens, u.output_tokens)
+            costos.claude(modelo or model, u)
             yield message
 
 

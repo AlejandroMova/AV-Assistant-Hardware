@@ -15,6 +15,8 @@ from array import array
 
 import httpx
 
+import costos
+
 log = logging.getLogger("altavision.embeddings")
 
 VOYAGE_URL = "https://api.voyageai.com/v1/embeddings"
@@ -35,6 +37,8 @@ async def vectorizar(textos, tipo):
                 r = await c.post(VOYAGE_URL, headers={"Authorization": f"Bearer {key}"},
                                  json={"model": MODELO, "input": textos[i:i + POR_LLAMADA], "input_type": tipo})
                 r.raise_for_status()
+                tokens = r.json().get("usage", {}).get("total_tokens", 0)
+                costos.anotar("voyage", tokens * costos.VOYAGE, tokens=tokens, tipo=tipo)
                 datos = sorted(r.json()["data"], key=lambda d: d["index"])
                 vectores += [array("f", d["embedding"]) for d in datos]
     except (httpx.HTTPError, KeyError, ValueError):

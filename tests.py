@@ -26,6 +26,7 @@ AQUI = Path(__file__).parent
 os.chdir(AQUI)  # load_catalog("catalog.csv") y load_dotenv() son relativos
 
 import agent  # noqa: E402 — el cerebro (M2 lo separó de server.py)
+import costos  # noqa: E402
 import db  # noqa: E402
 import embeddings  # noqa: E402
 import server  # noqa: E402
@@ -2170,6 +2171,33 @@ def test_preguntar_cantidad_candados():
         restaurar()
         NB["store_documentos"] = documentos_nb
 
+def test_costos():
+    """Costo por conversación: el USD de una llamada a Claude (tokens, caché de 5 min y 1 h,
+    web_search) y que solo se anota dentro de un turno del chat."""
+    usage = SimpleNamespace(
+        input_tokens=1_000, output_tokens=200, cache_read_input_tokens=10_000,
+        cache_creation_input_tokens=3_000,
+        cache_creation=SimpleNamespace(ephemeral_5m_input_tokens=2_000, ephemeral_1h_input_tokens=1_000),
+        server_tool_use=SimpleNamespace(web_search_requests=2),
+    )
+    costos.claude("claude-haiku-4-5", usage)  # fuera de un turno: no truena ni guarda nada
+    filas = []
+    costos.TURNO.set(filas)
+    try:
+        costos.claude("claude-haiku-4-5", usage)
+        # sin desglose del caché (SDK viejo) y sin server_tool_use: todo lo escrito a 5 min
+        costos.claude("claude-haiku-4-5", SimpleNamespace(input_tokens=0, output_tokens=0,
+                      cache_read_input_tokens=None, cache_creation_input_tokens=1_000_000))
+        costos.anotar("serpapi", costos.SERPAPI)
+    finally:
+        costos.TURNO.set(None)
+    # 1000*1 + 200*5 + 10000*0.1 + 2000*1.25 + 1000*2 = 7500 -> $0.0075, + 2 búsquedas web a $0.01
+    assert abs(filas[0]["usd"] - 0.0275) < 1e-9, filas[0]
+    assert filas[0]["detalle"]["web_search"] == 2
+    assert abs(filas[1]["usd"] - 1.25) < 1e-9, filas[1]
+    assert [f["proveedor"] for f in filas] == ["claude", "claude", "serpapi"]
+
+
 if __name__ == "__main__":
     test_catalogo()
     test_search_catalog()
@@ -2231,4 +2259,5 @@ if __name__ == "__main__":
     test_rendimiento()
     test_loop_rendimiento()
     test_preguntar_cantidad_candados()
+    test_costos()
     print("todo OK")

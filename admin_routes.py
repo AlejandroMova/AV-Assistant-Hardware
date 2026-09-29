@@ -8,11 +8,12 @@ y estas rutas solo las toca altavision.
 """
 import base64
 import secrets
-from datetime import date
+from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+import analytics_routes
 import auth
 import db
 import plans
@@ -374,6 +375,37 @@ async def update_status(tid: str, body: StatusIn):
     if row is None:
         raise HTTPException(404, "tenant no encontrado")
     return row
+
+
+@router.get("/costos")
+async def costos_por_conversacion(from_: str | None = Query(None, alias="from"), to: str | None = None):
+    """Cuánto costó cada conversación del chat (Claude + SerpAPI + Voyage), de `api_costos`
+    (ver costos.py). Resumen del periodo y las 100 conversaciones más caras."""
+    from_d, to_d = analytics_routes._parse_range(from_, to)
+    # ponytail: agrupa todas las conversaciones del periodo y suma en Python; con decenas de
+    # miles por periodo, sacar el resumen con su propia query.
+    filas = await db.query(
+        "SELECT c.session_id, s.name AS store, t.name AS tenant, min(c.ts) AS inicio,"
+        "       coalesce(sum(c.usd) FILTER (WHERE c.proveedor = 'claude'), 0)::float AS claude,"
+        "       coalesce(sum(c.usd) FILTER (WHERE c.proveedor = 'serpapi'), 0)::float AS serpapi,"
+        "       coalesce(sum(c.usd) FILTER (WHERE c.proveedor = 'voyage'), 0)::float AS voyage,"
+        "       sum(c.usd)::float AS total"
+        "  FROM api_costos c JOIN stores s ON s.id = c.store_id JOIN tenants t ON t.id = s.tenant_id"
+        " WHERE c.ts >= %s AND c.ts < %s"
+        " GROUP BY c.session_id, s.name, t.name ORDER BY total DESC",
+        (from_d, to_d + timedelta(days=1)),
+    )
+    total = sum(f["total"] for f in filas)
+    return {
+        "from": from_d, "to": to_d,
+        "resumen": {
+            "conversaciones": len(filas),
+            "total": total,
+            "promedio": total / len(filas) if filas else 0,
+            **{p: sum(f[p] for f in filas) for p in ("claude", "serpapi", "voyage")},
+        },
+        "conversaciones": filas[:100],
+    }
 
 
 if __name__ == "__main__":
