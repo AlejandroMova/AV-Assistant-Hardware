@@ -1416,7 +1416,9 @@
       const actionEl = row.querySelector(".product-action");
       actionEl.innerHTML = "";
       const item = CART.get(sku);
-      if (item) {
+      if (row.dataset.accion === "calcular") {
+        actionEl.appendChild(buildCalcButton(row)); // elegir_producto: escoger, no agregar
+      } else if (item) {
         actionEl.appendChild(buildStepper(sku));
       } else {
         actionEl.appendChild(buildAddButton(row));
@@ -1432,6 +1434,17 @@
       imagen: row.dataset.imagen || "",
       aviso_stock: row.dataset.avisoStock || "",
     };
+  }
+
+  // elegir_producto (agent.py): el cliente escoge cuál es su producto para ver cuánto rinde.
+  // Manda el nombre del catálogo, así el modelo sabe cuál escogió.
+  function buildCalcButton(row) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "product-add";
+    btn.textContent = "Calcular este";
+    btn.addEventListener("click", () => sendMessage("Calcular: " + row.dataset.nombre));
+    return btn;
   }
 
   function buildAddButton(row) {
@@ -1907,6 +1920,7 @@
       // — el cliente la puede seguir ajustando con +/- en el carrito.
       row.dataset.suggestedQty =
         Number.isInteger(card.cantidad_sugerida) && card.cantidad_sugerida > 0 ? card.cantidad_sugerida : 1;
+      if (card.accion === "calcular") row.dataset.accion = "calcular";
     }
 
     return row;
@@ -2080,6 +2094,8 @@
             // Con ficha: vendedor -> tarjeta de la guía -> "Lo que necesitas, en tienda:" -> productos.
             renderGuia(data.guia, data.cards);
             renderProductCards(data.cards);
+            // rendimiento: la pregunta del área va abajo de la tarjeta, no arriba de la guía.
+            (data.despues || []).forEach((texto) => addMessage("assistant", texto));
             renderSuggestions(data.suggestions);
           }
         }

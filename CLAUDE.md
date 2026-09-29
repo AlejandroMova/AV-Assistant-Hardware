@@ -305,6 +305,61 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
 - `buscar_fichas` es un callback más de `server.py` (`_fichas_finder`), como `buscar_orden`: el
   notebook no tiene DB, su `consultar_fichas` regresa `[]` (con `store_documentos = []`), pero valida
   igual en `mandar_a_vendedor_con_ficha`.
+- **Rendimiento con la ficha: `elegir_producto` + `rendimiento`** (tools finales, 2026-09-28). Salió en
+  producción: "¿cuánto rinde un adhesivo kleb?" → `consultar_fichas` → `responder(saludo)` 3 de 3
+  veces ("¡Hola! ¿Qué producto buscas?"): no había camino para dar un rendimiento más que el `texto`
+  libre de la tarjeta, sin candado sobre el número. Decisión del usuario: plantilla + la frase del PDF,
+  nunca el número en el `texto`; solo con fichas PDF (sin ficha de la marca, `<quantities>` sigue como
+  antes: web + tarjeta).
+  - **`elegir_producto(skus)`**: varios productos pueden ser el que pregunta (5 adhesivos KLEB). "¿Cuál
+    de estos es? Toca «Calcular este» en el tuyo." + tarjetas sin texto con `accion: "calcular"`:
+    `chat.html` (`buildCalcButton`) pone «Calcular este» en vez de «Agregar», y el botón manda
+    "Calcular: <nombre del catálogo>". Skus del `search_catalog` del turno, 2 o más.
+  - **`rendimiento(sku, documento_id, pagina, cita, area?, manos?, unidad?)`**: sin `area`, "Esto dice
+    la guía de <marca> sobre cuánto rinde:" + la caja de la guía con la cita (`_guia(..., aviso=False)`:
+    el aviso es para pasos de aplicación) + la tarjeta + la pregunta del área (`UNIDADES`, en `despues`:
+    `_fin`/SSE/`chat.html` la pintan abajo de la tarjeta). Con `area`, "Para 30 m² necesitas 2, según la
+    guía de <marca>:" + la caja + la tarjeta con «Agregar 2».
+    **La cuenta la hace el código, no el modelo** (`_cuantos`, 2026-09-28): en vivo Haiku dividió 30 m²
+    entre "1.25 kg/m2" y dio 24 sacos en vez de 2 — el candado de entonces (la cuenta usa un número de la
+    cita) hasta lo empujó a ese 24. La operación sale de la unidad de la cita (`_rendimientos`, tabla
+    cerrada `UNIDADES_MEDIDA`: área, longitud, peso, volumen, galón — no crece con el catálogo): producto
+    por área (kg/m²) → área × consumo (extremo alto del rango); área por producto (m²/L) → área ÷
+    cobertura (extremo bajo); área por presentación (m² por saco) → ya son unidades; "por saco de 20 kg"
+    se convierte con lo que trae el producto; "por mano/capa" → × `manos`. Lo que trae el producto sale
+    del nombre (`_presentacion`: "25 KG", "19 LTS"; "1801 GALON" = 1 galón, el 1801 es la clave). El galón
+    no se convierte a litros (4 L en pintura de México). Si la unidad no deja hacer la cuenta, o el nombre no
+    dice cuánto trae en esa unidad: la cita + "pregúntale a uno de nuestros vendedores" (handoff), nunca un
+    número. Techo: "m² por saco" sin tamaño supone que el saco de la ficha es la presentación del producto;
+    el espesor ("a 3 mm") no entra en la cuenta, solo se ve en la cita.
+    Candados: la página salió de `consultar_fichas` **en la conversación** — las del turno o las del
+    historial (`_paginas_leidas` → `turno["fichas_previas"]`; la url se rearma con `_pdf_url`, que se
+    movió de `db.py` a `agent.py`), así el turno del cálculo no vuelve a leer la guía; la página nombra el
+    producto (`_nombrado_en_pagina`); la cita está en la página (`_cita_en_pagina`), trae un rendimiento
+    (número pegado a m² o metros: en vivo citó "adicione de 4.5 a 5.5 litros de agua" como rendimiento
+    del KLEB CERÁMICO), no es prohibida y pasa el revisor; **es de este producto y su variante**, con los
+    mismos candados que las tarjetas de `mandar_a_vendedor_con_ficha` (`_nombrado_en_pagina` contra la
+    cita si nombra un producto, `_variantes_dudosas` con el aviso una vez por turno) — en vivo citó
+    "SELLOTEX BLANCO, a razón de 1 kg/m2" para el G GRIS; aquí la tarjeta no se puede quitar, así que se
+    rechaza la cita. `area` y `manos` tienen que ser números que escribió el cliente
+    (`_numeros_del_cliente`, sin los de "Calcular: <nombre>"). Cada rechazo cuenta en `rechazos_citas`; al
+    tercero, `mandar_a_vendedor(sin_dato)`.
+  - **`preguntar_cantidad`**, dos candados: (1) el producto se buscó en este turno **o en uno anterior**
+    (`busco_antes`, del historial) — con «Calcular este» se buscó en el turno anterior y el candado, que
+    solo veía el turno actual, lo rechazaba; (2) si en el turno se leyó la ficha del producto que pide el
+    cliente (sus palabras de producto salen en la página), se rechaza: la medida la pide `rendimiento`,
+    que solo pregunta si la ficha trae el dato. En vivo, con KLEB, preguntó los m², el cliente midió y
+    luego le dijo que la ficha no traía el rendimiento.
+  - **Candado de saludo** (`responder`): `saludo` después de `search_catalog` o `consultar_fichas` en el
+    turno se rechaza — si buscó, el cliente preguntó por algo.
+  - El log de Railway ahora trae el input también en `tool <nombre> ok | input=...` (antes solo en los
+    rechazados): sin eso no se veía qué `motivo` había mandado el modelo.
+  - Prueba en vivo (2026-09-28, Sucursal Centro local: 48 guías Retex + las 4 fichas KLEB subidas con
+    `crear_documento`, búsqueda híbrida real, catálogo de Materiales Américas; ~$0.49 en 4 corridas):
+    Sellotex 30 m² → 2 sacos y 50 m² → 3, Niveltex "25 kg por cada 5.5 m2" 20 m² → 4, "hola, cuánto rinde
+    el sellotex gris?" sin saludo y con la variante correcta. Las tablas de rendimiento de las fichas KLEB
+    son imagen: el texto no trae cifras y la respuesta es `sin_dato` (el superadmin tendría que escribir la
+    tabla al subirla).
 
 ## `web_search` — server tool
 

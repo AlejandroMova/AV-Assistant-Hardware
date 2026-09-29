@@ -1888,6 +1888,288 @@ def test_loop_con_ficha():
     assert "SELLOTEX GRIS" in final["historial"][-1]["content"][0]["text"]
 
 
+def _catalogo_con_sellotex():
+    """catalog.csv + un SELLOTEX (lo nombra _PAGINA_FICHA) + 10 pinturas grises ("gris" es común)."""
+    return agent.load_catalog("catalog.csv") + [
+        {"sku": "SLTX-25", "name": "SELLOTEX GRIS SACO 25 KG", "description": "", "category": "Impermeabilizantes",
+         "brand": "Retex", "price": 389.0, "stock": 12, "unit": None, "image": "x.jpg", "manual_url": None},
+    ] + [
+        {"sku": f"GR-{i}", "name": f"PINTURA GRIS MODELO {i}", "description": "", "category": "Pintura",
+         "brand": "X", "price": 100.0, "stock": 1, "unit": None, "image": "x.jpg", "manual_url": None}
+        for i in range(10)
+    ]
+
+
+def _con_catalogo_nb(catalogo):
+    """Pone `catalogo` como el catálogo global del notebook. Regresa la función que lo deja como estaba."""
+    originales = NB["CATALOG"], NB["CATALOG_BY_SKU"]
+    NB["CATALOG"], NB["CATALOG_BY_SKU"] = catalogo, {r["sku"]: r for r in catalogo}
+
+    def restaurar():
+        NB["CATALOG"], NB["CATALOG_BY_SKU"] = originales
+    return restaurar
+
+
+def test_saludo_despues_de_buscar():
+    """En producción "¿cuánto rinde un adhesivo kleb?" leyó la guía y contestó con el saludo 3 de 3
+    veces. `saludo` después de buscar (catálogo o fichas) en el turno es error; sin buscar, pasa."""
+    st = _fake_store()
+    saludo = ["¡Hola! ¿Qué producto buscas?"]
+    assert asyncio.run(agent.responder(st, "saludo"))["messages"] == saludo
+    assert asyncio.run(agent.responder(st, "saludo", turno=agent.nuevo_turno()))["messages"] == saludo
+    assert NB["responder"]("saludo", NB["nuevo_turno"]())["messages"] == saludo
+    fichas, buscado = agent.nuevo_turno(), agent.nuevo_turno()
+    fichas["consulto_fichas"] = True
+    agent.tool_funcs(st, turno=buscado)["search_catalog"](["pintura"])
+    for turno in (fichas, buscado):
+        for responde in (lambda: asyncio.run(agent.responder(st, "saludo", turno=turno)),
+                         lambda: NB["responder"]("saludo", turno)):
+            try:
+                responde()
+                raise AssertionError("aceptó el saludo después de buscar")
+            except ValueError as e:
+                assert "search_catalog" in str(e)
+    # Lo demás de `responder` no cambia después de buscar.
+    assert asyncio.run(agent.responder(st, "gracias", turno=buscado))["messages"] == agent.RESPUESTAS["es"]["gracias"][0]
+
+
+def test_elegir_producto():
+    """Tarjetas de los candidatos con «Calcular este» (`accion`), sin texto ni chips. Los skus tienen
+    que salir del search_catalog del turno, y tienen que ser 2 o más."""
+    st = _fake_store(_catalogo_con_sellotex())
+    turno = agent.nuevo_turno()
+    agent.tool_funcs(st, turno=turno)["search_catalog"](["sellotex", "pintura gris"])
+    fin = asyncio.run(agent.elegir_producto(st, turno, ["SLTX-25", "GR-1", "GR-1"]))
+    assert fin["messages"] == ["¿Cuál de estos es? Toca «Calcular este» en el tuyo."] and fin["suggestions"] == []
+    assert [(c["sku"], c["accion"], c["texto"]) for c in fin["cards"]] == [("SLTX-25", "calcular", ""), ("GR-1", "calcular", "")]
+    assert not fin["handoff"]
+    restaurar = _con_catalogo_nb(st.catalog)
+    try:
+        t_nb = NB["nuevo_turno"]()
+        t_nb["grupos"] = turno["grupos"]
+        fin_nb = NB["elegir_producto"](t_nb, ["SLTX-25", "GR-1"])
+        assert fin_nb["messages"] == fin["messages"] and [c["sku"] for c in fin_nb["cards"]] == ["SLTX-25", "GR-1"]
+        for skus in (["SLTX-25", "TL-1055"], ["SLTX-25"], ["SLTX-25", "SLTX-25"], ["SLTX-25", "NO-EXISTE"]):
+            for elige in (lambda: asyncio.run(agent.elegir_producto(st, turno, skus)),
+                          lambda: NB["elegir_producto"](t_nb, skus)):
+                try:
+                    elige()
+                    raise AssertionError(f"aceptó {skus}")
+                except ValueError as e:
+                    assert str(e).startswith(agent.NADA_SE_MANDO)
+    finally:
+        restaurar()
+
+
+def test_cuantos():
+    """La cuenta del rendimiento la hace el código con la unidad de la cita, nunca el modelo (en vivo Haiku
+    dividió 30 m² entre 1.25 kg/m² y dio 24 sacos). Consumo: multiplica (el extremo alto del rango);
+    cobertura: divide (el extremo bajo); por mano: × manos. Sin unidad legible, o si el nombre no dice
+    cuánto trae en esa unidad: no hay cuenta."""
+    for cita, medida, manos, nombre, esperado in (
+        ("una mano de SELLOTEX GRIS, a razón de 1-1.25 kg/m2", 30, 1, "SELLOTEX G GRIS 25 KG IMPER CEMENTICIO", 2),
+        ("Rinde de 4 a 5 m² por saco", 30, 1, "KLEB ADHESIVO CERAMICO GRIS 20KG", 8),
+        ("rinde 10 m2/L por mano", 100, 2, "PINTURA X CUB 19 LTS", 2),
+        ("Rendimiento: 40 a 50 m2 por galón a una mano", 90, 1, "1801 GALON MULTITONO", 3),  # 1801 es la clave
+        ("rinde 20 m2 por cubeta de 19 litros", 30, 1, "PINTURA 4 L", 8),
+        ("Rendimiento aproximado 1 kg/m2 por capa", 30, 2, "SELLOTEX UH FINO 30KG", 2),
+        ("25 metros lineales por cartucho", 60, 1, "SELLADOR CARTUCHO 300 ML", 3),
+    ):
+        tipo = "longitud" if "lineal" in cita else "area"
+        assert agent._cuantos(cita, medida, tipo, manos, nombre) == (esperado, None), (cita, agent._cuantos(cita, medida, tipo, manos, nombre))
+        assert NB["_cuantos"](cita, medida, tipo, manos, nombre) == (esperado, None)
+    for cita, nombre in (("adicione de 4.5 a 5.5 litros de agua limpia", "KLEB 20KG"),  # no es un rendimiento
+                         ("Rendimiento aproximado 4 m2", "KLEB 20KG"),                  # ¿por qué? no lo dice
+                         ("rinde 12 m2/l", "4702 GALON MULTITONO BASE TINT")):          # un galón no se vuelve litros
+        cuantos, por_que = agent._cuantos(cita, 30, "area", 1, nombre)
+        assert cuantos is None and por_que, cita
+    assert not agent._rendimientos("2.1 N/mm2 de adherencia") and not agent._rendimientos("4.5 a 5.5 litros de agua")
+
+
+def test_rendimiento():
+    """El rendimiento sale con la frase del PDF en la caja de la guía (sin aviso), la tarjeta y la
+    pregunta del área; con `area`, la cantidad que calcula el código y la tarjeta con «Agregar n».
+    Candados: página leída en la conversación y que nombre el producto, cita literal con un rendimiento
+    (número pegado a m²) y no riesgosa, de ese producto y variante, y un área que escribió el cliente.
+    Al tercer rechazo, al vendedor."""
+    catalogo = _catalogo_con_sellotex()
+    catalogo.append({**catalogo[-11], "sku": "SLTX-B", "name": "SELLOTEX BLANCO SACO 25 KG"})
+    st = _fake_store(catalogo)
+    # Los nombres de producto de las fichas (documentos.productos): de ahí sabe que SELLOTEX es un producto.
+    st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre", "productos": ["SELLOTEX"]},
+                     {"id": "doc-2", "marca": "Retex", "titulo": "Muros", "productos": ["SELLOTEX"]}]
+    cita_pdf = "Aplicar como capa base una mano de SELLOTEX GRIS, a razón de 1-1.25 kg/m2"
+    muros = {"documento_id": "doc-2", "marca": "Retex", "titulo": "Muros", "pagina": 4, "pdf_url": "/public/documentos/doc-2.pdf",
+             "texto": "Aplicar una mano de SELLOTEX GRIS como base. Después se aplicará una segunda capa "
+                      "utilizando SELLOTEX BLANCO, a razón de 1 kg/m2 por capa."}
+    restaurar = _revisor_falso()
+    restaurar_nb = _con_catalogo_nb(st.catalog)
+    documentos_nb, NB["store_documentos"] = NB["store_documentos"], st.documentos
+
+    def turno_con_pagina(cliente="son 30 m2"):
+        t = agent.nuevo_turno([{"role": "user", "content": cliente}])
+        t["fichas"] += [_PAGINA_FICHA, muros]
+        return t
+
+    def rinde(turno, cita="aplicar como capa base una mano de sellotex gris, a razon de 1-1.25 kg/m2",
+              sku="SLTX-25", pagina=2, documento_id="doc-1", **kw):
+        return asyncio.run(agent.rendimiento(st, turno, sku, documento_id, pagina, cita, **kw))
+
+    def rechazado(turno, **kw):
+        try:
+            rinde(turno, **kw)
+            raise AssertionError(f"aceptó {kw}")
+        except ValueError as e:
+            assert str(e).startswith(agent.NADA_SE_MANDO)
+            return str(e)
+
+    try:
+        fin = rinde(turno_con_pagina())
+        assert fin["messages"] == ["Esto dice la guía de Retex sobre cuánto rinde:"] and not fin["handoff"]
+        assert fin["guia"]["citas"] == [cita_pdf] and fin["guia"]["aviso"] is None
+        assert fin["guia"]["url"] == "/public/documentos/doc-1.pdf#page=2"
+        assert [(c["sku"], c["texto"], c["cantidad_sugerida"]) for c in fin["cards"]] == [("SLTX-25", "", None)]
+        assert fin["despues"] == ["¿Cuántos metros cuadrados necesitas cubrir?"]
+        assert rinde(turno_con_pagina(), unidad="litros")["despues"] == ["¿Cuántos litros necesitas?"]
+        t_nb = NB["nuevo_turno"]([{"role": "user", "content": "son 30 m2"}])
+        t_nb["fichas"].append(_PAGINA_FICHA)
+        fin_nb = NB["rendimiento"](t_nb, "SLTX-25", "doc-1", 2, cita_pdf)
+        assert {k: v for k, v in fin_nb.items() if k != "cards"} == {k: v for k, v in fin.items() if k != "cards"}
+
+        # Con el área: la cuenta la hace el código. 30 m² × 1.25 kg/m² = 37.5 kg ÷ 25 kg = 2 sacos (no 24).
+        fin = rinde(turno_con_pagina(), area=30)
+        assert fin["messages"] == ["Para 30 m² necesitas 2, según la guía de Retex:"] and fin["despues"] == []
+        assert fin["cards"][0]["cantidad_sugerida"] == 2 and not fin["handoff"]
+        assert NB["rendimiento"](t_nb, "SLTX-25", "doc-1", 2, cita_pdf, area=30)["messages"] == fin["messages"]
+        # Un área que el cliente no escribió, o que solo sale en el botón «Calcular este»: error.
+        assert "never wrote" in rechazado(turno_con_pagina("¿cuánto rinde?"), area=30)
+        assert "never wrote" in rechazado(turno_con_pagina("Calcular: SELLOTEX GRIS SACO 25 KG"), area=25)
+
+        # La página leída en un turno anterior (del historial) también cuenta; la url sale del id.
+        historial = [
+            {"role": "user", "content": "¿cuánto rinde el sellotex?"},
+            {"role": "assistant", "content": [_uso("f1", "consultar_fichas", query="sellotex rendimiento")]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "f1", "is_error": False, "content": json.dumps(
+                [{k: _PAGINA_FICHA[k] for k in ("documento_id", "marca", "titulo", "pagina", "texto")}])}]},
+            {"role": "assistant", "content": [{"type": "text", "text": "Esto dice la guía de Retex sobre cuánto rinde:"}]},
+            {"role": "user", "content": "son 50 m2"},
+        ]
+        previo = agent.nuevo_turno(historial)
+        fin = rinde(previo, area=50)
+        assert fin["cards"][0]["cantidad_sugerida"] == 3 and fin["guia"]["url"] == "/public/documentos/doc-1.pdf#page=2"
+        assert NB["nuevo_turno"](historial)["fichas_previas"] == previo["fichas_previas"]
+
+        # Candados de la cita: de otra variante (la página nombra el GRIS, la cita es del BLANCO), sin
+        # rendimiento (números sin m²), parafraseada, riesgosa, de una página no leída, o de otro producto.
+        cita_blanco = "utilizando SELLOTEX BLANCO, a razón de 1 kg/m2 por capa"
+        assert "another product" in rechazado(turno_con_pagina(), cita=cita_blanco, documento_id="doc-2", pagina=4)
+        rechazado(turno_con_pagina(), cita="La superficie de concreto deberá estar libre de yeso, astillas, arena")
+        rechazado(turno_con_pagina(), cita="El sellotex rinde un kilo por metro cuadrado")
+        rechazado(turno_con_pagina(), cita="se podrá utilizar ácido muriático al 10% para limpiar la superficie")
+        rechazado(agent.nuevo_turno())
+        assert "another product" in rechazado(turno_con_pagina(), sku="GR-3")
+        rechazado(turno_con_pagina(), sku="NO-EXISTE")
+        # El BLANCO sí puede citar su frase; por capa y con las manos que dijo el cliente: 30 × 1 × 2 ÷ 25 = 3.
+        fin = rinde(turno_con_pagina("son 30 m2 a 2 manos"), sku="SLTX-B", cita=cita_blanco, documento_id="doc-2",
+                    pagina=4, area=30, manos=2)
+        assert fin["messages"] == ["Para 30 m² a 2 mano(s) necesitas 3, según la guía de Retex:"]
+
+        # Sin cuenta posible (el nombre no dice cuánto trae): la frase, y cuántos llevar lo dice el mostrador.
+        st.catalog_by_sku["SLTX-25"] = {**st.catalog_by_sku["SLTX-25"], "name": "SELLOTEX GRIS SACO"}
+        fin = rinde(turno_con_pagina(), area=30)
+        assert fin["handoff"] and fin["despues"] == [agent.RENDIMIENTO["es"]["sin_cuenta"]]
+        assert fin["cards"][0]["cantidad_sugerida"] is None
+        st.catalog_by_sku["SLTX-25"] = {**st.catalog_by_sku["SLTX-25"], "name": "SELLOTEX GRIS SACO 25 KG"}
+
+        # Tercer rechazo en el turno: al vendedor (sin_dato), nunca se bloquea.
+        turno = turno_con_pagina()
+        rechazado(turno, cita="una frase que no está en la página")
+        rechazado(turno, cita="otra frase que tampoco está en la página")
+        fin = rinde(turno, cita="y una tercera que tampoco está ahí")
+        assert fin["handoff"] and fin["messages"] == agent.VENDEDOR["es"]["sin_dato"]
+    finally:
+        restaurar()
+        restaurar_nb()
+        NB["store_documentos"] = documentos_nb
+
+
+def test_loop_rendimiento():
+    """El flujo completo en el loop: lee la guía, el saludo se rechaza, busca y da el rendimiento
+    (con la pregunta del área abajo de la tarjeta); en el siguiente turno el cliente da el área y el
+    código calcula, con la página del turno anterior, sin volver a leer la guía."""
+    st = _fake_store(_catalogo_con_sellotex())
+    st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre"}]
+    cita = "Aplicar como capa base una mano de SELLOTEX GRIS, a razón de 1-1.25 kg/m2"
+    rinde = dict(sku="SLTX-25", documento_id="doc-1", pagina=2, cita=cita)
+    restaurar = _revisor_falso()
+    try:
+        final, llamadas = _correr_turno(st, "¿cuánto rinde el sellotex?", [
+            ("tool_use", [_uso("f1", "consultar_fichas", query="sellotex rendimiento")]),
+            ("tool_use", [_uso("r1", "responder", motivo="saludo")]),
+            ("tool_use", [_uso("s1", "search_catalog", queries=["sellotex"])]),
+            ("tool_use", [_uso("r2", "rendimiento", **rinde)]),
+        ], buscar_fichas=_buscar_fichas_falso(_PAGINA_FICHA))
+        assert len(llamadas) == 4 and final["messages"] == ["Esto dice la guía de Retex sobre cuánto rinde:"]
+        assert final["despues"] == ["¿Cuántos metros cuadrados necesitas cubrir?"] and final["guia"]["citas"] == [cita]
+        assert "¿Cuántos metros cuadrados" in final["historial"][-1]["content"][0]["text"]
+
+        final, llamadas = _correr_turno(st, "son 30 m2", [
+            ("tool_use", [_uso("r3", "rendimiento", area=30, **rinde)]),
+        ], historial=final["historial"], buscar_fichas=_buscar_fichas_falso(_PAGINA_FICHA))
+        assert len(llamadas) == 1 and final["messages"] == ["Para 30 m² necesitas 2, según la guía de Retex:"]
+        assert final["cards"][0]["cantidad_sugerida"] == 2
+    finally:
+        restaurar()
+
+
+def test_preguntar_cantidad_candados():
+    """preguntar_cantidad: (1) el producto se buscó, en este turno o en uno anterior -- con «Calcular
+    este» se buscó en el turno anterior; (2) si en el turno se leyó la ficha del producto que pide el
+    cliente, se rechaza: la medida la pide `rendimiento`, solo si la ficha trae el dato (en vivo, con
+    KLEB, el cliente midió y luego le dijeron que la ficha no traía el rendimiento)."""
+    st = _fake_store(_catalogo_con_sellotex())
+    st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre", "productos": ["SELLOTEX"]}]
+    m2 = ["¿Cuántos metros cuadrados necesitas cubrir?"]
+    anterior = [
+        {"role": "user", "content": "¿cuánto rinde el sellotex?"},
+        {"role": "assistant", "content": [_uso("s1", "search_catalog", queries=["sellotex"])]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "s1", "is_error": False, "content": "[]"}]},
+        {"role": "assistant", "content": [{"type": "text", "text": "¿Cuál de estos es?"}]},
+    ]
+    restaurar = _con_catalogo_nb(st.catalog)
+    documentos_nb, NB["store_documentos"] = NB["store_documentos"], st.documentos
+    try:
+        def pregunta(turno):
+            fin = agent.preguntar_cantidad(st, turno, "metros_cuadrados")["messages"]
+            assert NB["preguntar_cantidad"](turno, "metros_cuadrados")["messages"] == fin
+            return fin
+
+        def rechazada(turno):
+            for pregunta_ in (lambda: agent.preguntar_cantidad(st, turno, "metros_cuadrados"),
+                              lambda: NB["preguntar_cantidad"](turno, "metros_cuadrados")):
+                try:
+                    pregunta_()
+                    raise AssertionError("preguntó la medida")
+                except ValueError as e:
+                    msg = str(e)
+            return msg
+
+        # Sin buscar en ninguna parte: error. Con la búsqueda en un turno anterior: pasa.
+        assert "search_catalog" in rechazada(agent.nuevo_turno([{"role": "user", "content": "son 20 m2"}]))
+        clic = anterior + [{"role": "user", "content": "Calcular: SELLOTEX GRIS SACO 25 KG"}]
+        assert pregunta(agent.nuevo_turno(clic)) == m2
+        # Leyó la ficha del producto que pide (SELLOTEX está en la página): error, que lo pida rendimiento.
+        turno = agent.nuevo_turno(clic)
+        turno["consulto_fichas"], turno["fichas"] = True, [_PAGINA_FICHA]
+        assert "rendimiento" in rechazada(turno)
+        # Leyó fichas, pero ninguna nombra lo que pide (una pintura sin guía): pasa.
+        pintura = agent.nuevo_turno(anterior + [{"role": "user", "content": "Calcular: PINTURA GRIS MODELO 3"}])
+        pintura["consulto_fichas"], pintura["fichas"] = True, [_PAGINA_FICHA]
+        assert pregunta(pintura) == m2
+    finally:
+        restaurar()
+        NB["store_documentos"] = documentos_nb
+
 if __name__ == "__main__":
     test_catalogo()
     test_search_catalog()
@@ -1943,4 +2225,10 @@ if __name__ == "__main__":
     test_candados_garantia_y_precio()
     test_respaldo_con_ficha()
     test_loop_con_ficha()
+    test_saludo_despues_de_buscar()
+    test_elegir_producto()
+    test_cuantos()
+    test_rendimiento()
+    test_loop_rendimiento()
+    test_preguntar_cantidad_candados()
     print("todo OK")

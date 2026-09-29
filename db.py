@@ -18,7 +18,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 import plans
-from agent import CANONICAL_FIELDS, Store, _fold
+from agent import CANONICAL_FIELDS, Store, _fold, _pdf_url
 import embeddings
 
 log = logging.getLogger("altavision.db")
@@ -312,11 +312,6 @@ async def delete_product_fact(store_id, sku, clave) -> int:
 
 
 # --- Fichas técnicas en PDF (M13) ---
-
-def _pdf_url(documento_id):
-    # Relativa al backend: chat.html la resuelve contra su API_URL.
-    return f"/public/documentos/{documento_id}.pdf"
-
 
 async def guardar_documento(marca, titulo, pdf, paginas, vectores=None, productos=None, minusculas=None,
                             palabras=None) -> dict:

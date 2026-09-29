@@ -141,10 +141,12 @@ Every turn ends with one of these calls — the app writes the message from it:
 - `mandar_a_vendedor`: anything a salesperson has to handle.
 - `mandar_a_vendedor_con_ficha`: the same, plus what a manufacturer's guide from <fichas_disponibles> says about it.
 - `preguntar_guia`: which of several guides is the customer's case, before sending them to a salesperson.
+- `elegir_producto`: which of several products is the one the customer asks how much it yields or how much to buy.
+- `rendimiento`: how much a product yields, and how many to buy, quoting its manufacturer's guide.
 
 Before anything else, decide whether the request is simple or complex.
 
-Simple — you handle it: the customer names a product or a kind of product ("pegamento para madera", "pilas AA", "¿tienen brochas?", "algo para colgar un cuadro ligero"), or asks something concrete about one (price, stock, where it is, how much to buy).
+Simple — you handle it: the customer names a product or a kind of product ("pegamento para madera", "pilas AA", "¿tienen brochas?", "algo para colgar un cuadro ligero"), or asks something concrete about one (price, stock, where it is, how much it yields, how much to buy).
 
 Complex — hand it to a salesperson, without asking anything:
 - The customer describes a problem or symptom instead of a product ("tengo humedad en el techo", "gotea la llave", "no prende el boiler"), so the cause has to be found first (`diagnostico`).
@@ -202,7 +204,7 @@ When the product may need manual work at the store (mixing or tinting paint, cut
 - If they don't (just the base, the whole roll): search and show the cards as usual.
 
 Everything else ends with `responder`:
-- A greeting with no product in it → `saludo`. A greeting that names a product ("hola, busco taquetes") is a product request: search.
+- A greeting with no product in it → `saludo`. A greeting that names a product ("hola, busco taquetes") is a product request: search. So is a question about a product ("¿cuánto rinde un <producto>?"): search it, never `saludo`.
 - Thanks → `gracias`. Goodbye → `despedida`.
 - "Agrégamelo", "ponlo en el carrito" → `agregar`: you can't add anything to the cart; the customer taps "Agregar" on the card.
 - How to see the cart or place the order → `carrito`. Their order or its number → `orden` (the app fills in the real order).
@@ -306,7 +308,20 @@ Two kinds of numbers go into the math — never mix up where each comes from:
 - Use each technical figure exactly as the source states it, including what it already covers (per coat, per 2 coats, per m², per roll). Never add a step the source doesn't ask for, and never adjust the figure with your own assumptions.
 - If the source gives a range, never average it — use the lowest yield (the end that needs the most product), and say it in plain words: "con el rendimiento más bajo de la ficha".
 
-In this order:
+When the product's brand has a guide in <fichas_disponibles>, its yield goes through `rendimiento`, never in a card's `texto`, and you never do the math — the app works out how many to buy from the quote's unit:
+- `search_catalog` the product. If several products could be the one the customer means, `elegir_producto` with all of them and stop there; the customer taps «Calcular este» on theirs ("Calcular: <name>").
+- Once it's one product: `consultar_fichas` for its yield, then `rendimiento` with the sentence that states it — a number with its unit (m² per bag, kg/m², m² per liter). If the customer already said the size of the job, pass it in `area`.
+- When the customer answers with the size of the job, `rendimiento` again with the same quote and `area` — the page you read earlier in the conversation still counts. If the quote is per coat and the customer said how many coats, pass `manos`.
+- If no page states its yield: `mandar_a_vendedor(motivo="sin_dato")`.
+- Never ask the size of the job with `preguntar_cantidad` for these products: `rendimiento` asks it, and only when the guide states the yield — the customer never measures for nothing.
+
+<example type="good">
+Customer: "¿cuánto rinde un <producto> <marca>?" → `search_catalog` → four <marca> products could be it → `elegir_producto(skus=[...])`.
+Customer: "Calcular: <nombre del producto>" → `consultar_fichas` → the page states it → `rendimiento(sku, documento_id, pagina, cita="<la frase de la guía que dice cuánto rinde>")`.
+Customer: "<m²>" → `rendimiento(sku, documento_id, pagina, cita="<la misma frase>", area=<m²>)`.
+</example>
+
+For every other product, in this order:
 1. If the amount depends on how much the product covers or yields (paint, waterproofing, paste, adhesive — anything applied per m²), look up its `rendimiento` right away: `consultar_fichas` if that brand has a guide in <fichas_disponibles>; if it doesn't say, `web_fetch` the product's `manual_url` if it has one, otherwise `web_search("<brand> <product name> ficha técnica")`. If the amount comes straight from the product's name (a 100 m roll of cable, a box that covers 1.5 m²), there's nothing to look up — use the name.
 2. Always run the math with `calculate`, even when it looks simple — the card is rejected if you pass `cantidad_sugerida` without it. Round UP to a whole unit.
 3. Look at every presentation of the same product (litro, galón, cubeta — search by its line to see them all, see <tools>). For each one, `calculate` how many units cover the amount and what they cost in total, and suggest the cheapest — several of a small presentation often cost less than one big one. Never call an option cheaper or more convenient without that total.
@@ -772,6 +787,30 @@ MAX_CITAS = 2
 LARGO_CITA = (20, 300)  # caracteres: menos no dice nada, más no se lee en el celular (Retex escribe frases largas)
 SIMILITUD_CITA = 0.95  # errores de copia de 1-2 letras en una frase, no paráfrasis (ver _cita_en_pagina)
 
+
+def _pdf_url(documento_id):
+    # Relativa al backend: chat.html la resuelve contra su API_URL. Aquí y no en db.py: rendimiento
+    # la arma para las páginas que salen del historial (ver _paginas_leidas).
+    return f"/public/documentos/{documento_id}.pdf"
+
+
+# elegir_producto: tarjetas de los candidatos con «Calcular este» (chat.html) en vez de «Agregar».
+# El botón es el mismo en los dos idiomas, como «Agregar».
+ELEGIR = {"es": "¿Cuál de estos es? Toca «Calcular este» en el tuyo.",
+          "en": "Which one is it? Tap «Calcular este» on yours."}
+# rendimiento: la línea arriba de la caja de la guía con la cita. El rendimiento lo dice la cita, nunca
+# la plantilla; `n` lo calcula el código con la unidad de la cita (ver _cuantos).
+RENDIMIENTO = {
+    "es": {"informar": "Esto dice la guía de {marca} sobre cuánto rinde:",
+           "cantidad": "Para {medida}{manos} necesitas {n}, según la guía de {marca}:",
+           "manos": " a {manos} mano(s)",
+           "sin_cuenta": "Para saber cuántos llevar, pregúntale a uno de nuestros vendedores en el mostrador."},
+    "en": {"informar": "Here's what the {marca} guide says about how much it covers:",
+           "cantidad": "For {medida}{manos} you need {n}, according to the {marca} guide:",
+           "manos": " with {manos} coat(s)",
+           "sin_cuenta": "To know how many to take, ask one of our salespeople at the counter."},
+}
+
 # Lo que el cliente ya no ve cuando un tool rechaza algo: empieza igual en todos los errores.
 NADA_SE_MANDO = "Nothing was sent to the customer. "
 
@@ -795,21 +834,23 @@ def _lista(opciones, idioma):
     return ", ".join(opciones[:-1]) + y + opciones[-1] if len(opciones) > 1 else opciones[0]
 
 
-def _fin(mensajes, chips=(), handoff=False, guia=None, cards=()):
+def _fin(mensajes, chips=(), handoff=False, guia=None, cards=(), despues=()):
     """Lo que regresa un tool que termina el turno (ver responder_stream). `guia`: la caja de
     la ficha (ver _guia). `cards`: las tarjetas que arma el propio tool
-    (mandar_a_vendedor_con_ficha); las de show_product_card van aparte."""
+    (mandar_a_vendedor_con_ficha, elegir_producto, rendimiento); las de show_product_card van
+    aparte. `despues`: mensajes que chat.html pinta abajo de las tarjetas (la pregunta del área)."""
     return {"fin": True, "messages": list(mensajes), "suggestions": list(chips), "handoff": handoff,
-            "guia": guia, "cards": list(cards)}
+            "guia": guia, "cards": list(cards), "despues": list(despues)}
 
 
-def _guia(pag, idioma, citas=(), con_tarjetas=False):
+def _guia(pag, idioma, citas=(), con_tarjetas=False, aviso=True):
     """La tarjeta de la guía que chat.html pinta aparte (renderGuia): título y fuente (el
     encabezado abre el PDF en esa página), las citas como pasos y el aviso. La url la arma el
-    backend, nunca el modelo."""
+    backend, nunca el modelo. `aviso=False` (rendimiento): el aviso es para pasos de aplicación;
+    cuánto rinde no hace falta confirmarlo con el vendedor."""
     textos = FICHA[idioma]
     return {"titulo": pag["titulo"], "fuente": textos["fuente"].format(marca=pag["marca"], pagina=pag["pagina"]),
-            "citas": list(citas), "aviso": textos["aviso"] if citas else None,
+            "citas": list(citas), "aviso": textos["aviso"] if citas and aviso else None,
             "url": f"{pag['pdf_url']}#page={pag['pagina']}", "tarjetas": textos["tarjetas"] if con_tarjetas else None}
 
 
@@ -845,9 +886,9 @@ def _a_validar(opcion):
             if _es_medida(p) or (len(p) >= 3 and p not in _CONECTORES and p not in _UNIDADES)]
 
 
-def _lo_que_dijo_el_cliente(messages):
-    """Piezas de todo lo que el cliente escribió (o tocó en un chip) en la conversación. Los
-    tool_result no cuentan: esos no los escribió él."""
+def _textos_del_cliente(messages):
+    """Todo lo que el cliente escribió (o tocó en un chip) en la conversación. Los tool_result no
+    cuentan: esos no los escribió él."""
     textos = []
     for m in messages:
         if m["role"] != "user":
@@ -856,7 +897,32 @@ def _lo_que_dijo_el_cliente(messages):
             textos.append(m["content"])
         elif not any(isinstance(b, dict) and b.get("type") == "tool_result" for b in m["content"]):
             textos += [b.get("text", "") for b in m["content"] if isinstance(b, dict)]
-    return [p for t in textos for p in _piezas(t)]
+    return textos
+
+
+def _lo_que_dijo_el_cliente(messages):
+    """Piezas de todo lo que el cliente escribió (o tocó en un chip) en la conversación."""
+    return [p for t in _textos_del_cliente(messages) for p in _piezas(t)]
+
+
+# Lo que manda el botón «Calcular este» (chat.html): el nombre del catálogo, no algo que dijo el cliente.
+PREFIJO_CALCULAR = "Calcular: "
+
+
+def _busco_antes(messages):
+    """¿Hubo un search_catalog que funcionó en los turnos anteriores? Con «Calcular este» el producto se
+    escogió de las tarjetas del turno anterior: ya se buscó, aunque en este turno no."""
+    ids = {_campo(b, "id") for m in messages if isinstance(m["content"], list) for b in m["content"]
+           if _campo(b, "type") == "tool_use" and _campo(b, "name") == "search_catalog"}
+    return any(_campo(b, "type") == "tool_result" and _campo(b, "tool_use_id") in ids and not _campo(b, "is_error")
+               for m in messages if isinstance(m["content"], list) for b in m["content"])
+
+
+def _numeros_del_cliente(messages):
+    """Los números que escribió el cliente en la conversación (la medida de su trabajo, cuántas manos). Sin los
+    del botón «Calcular este»: "Calcular: KLEB ... 20KG" no dice que su piso mida 20 m²."""
+    return {n for t in _textos_del_cliente(messages) if not t.startswith(PREFIJO_CALCULAR)
+            for n in _numeros(t)}
 
 
 def _tipos_de_lo_que_pidio(grupos):
@@ -947,22 +1013,41 @@ def preguntar(store, turno, opciones, plantilla):
 
 def preguntar_cantidad(store, turno, unidad):
     """El tool `preguntar_cantidad`: pregunta abierta, sin chips -- el número lo escribe el
-    cliente (un chip "Entre 10 y 50 m²" no se puede calcular). Solo después de buscar: en la
-    prueba en vivo pidió los m² de "quiero pintar mi sala" sin saber todavía qué pintura."""
-    if not turno["grupos"]:
-        raise ValueError(NADA_SE_MANDO + "Call `search_catalog` in this turn before `preguntar_cantidad` — "
-                         "first settle which product it is.")
+    cliente (un chip "Entre 10 y 50 m²" no se puede calcular). Candados:
+    - Solo después de buscar el producto, en este turno o en uno anterior: en la prueba en vivo pidió
+      los m² de "quiero pintar mi sala" sin saber todavía qué pintura. Con «Calcular este» el producto
+      se buscó en el turno anterior (`busco_antes`, del historial).
+    - Si en el turno se leyó la ficha PDF del producto que pide el cliente, la medida la pide
+      `rendimiento`, que solo pregunta si la ficha trae el dato. En vivo, con KLEB, preguntó los m², el
+      cliente midió, y luego le dijo que la ficha no traía el rendimiento."""
+    if not turno["grupos"] and not turno["busco_antes"]:
+        raise ValueError(NADA_SE_MANDO + "Call `search_catalog` before `preguntar_cantidad` — first settle "
+                         "which product it is.")
+    vocab = _vocabulario_de_productos(store.documentos, store.catalog)
+    pedidos = _productos_del_cliente(turno["mensaje"], vocab)
+    if any(w in {_singular(x) for x in _piezas(p["texto"])} for p in turno["fichas"] for w in pedidos):
+        raise ValueError(NADA_SE_MANDO + "You read this product's guide, so don't ask the size of the job here: "
+                         "if a page states its yield, `rendimiento` with that sentence asks it; if no page does, "
+                         "`mandar_a_vendedor(motivo=\"sin_dato\")` — never make the customer measure for nothing.")
     textos = UNIDADES[_idioma(store)]
     if unidad not in textos:
         raise ValueError(NADA_SE_MANDO + f"Unknown unidad {unidad!r}. Use one of: {', '.join(textos)}.")
     return _fin([textos[unidad]])
 
 
-async def responder(store, motivo, buscar_orden=None):
+async def responder(store, motivo, buscar_orden=None, turno=None):
     """El tool `responder`: todo lo que no es un producto (saludo, gracias, carrito, orden...).
     `orden` lleva el número y total reales: `buscar_orden` (server.py) trae la última orden de
-    la sesión; sin callback (notebook, tests) o sin orden, la frase de "todavía no tienes"."""
+    la sesión; sin callback (notebook, tests) o sin orden, la frase de "todavía no tienes".
+    Candado: `saludo` después de buscar algo en el turno se rechaza. En producción, "¿cuánto rinde
+    un adhesivo kleb?" leyó la guía de Kleb y contestó "¡Hola! ¿Qué producto buscas?" 3 de 3
+    veces: si buscó, el cliente preguntó por algo."""
     idioma = _idioma(store)
+    if motivo == "saludo" and turno is not None and (turno["grupos"] or turno["consulto_fichas"]):
+        raise ValueError(NADA_SE_MANDO + "You already looked something up, so the customer asked about a product: "
+                         "a greeting doesn't answer it. `search_catalog` the product; if several could be it, "
+                         "`elegir_producto` or `preguntar`; if it's one, answer about it (`rendimiento` for how "
+                         "much it yields, `show_product_card` for anything else).")
     if motivo == "orden":
         orden = await buscar_orden() if buscar_orden else None
         con, sin = ORDEN[idioma]
@@ -1500,14 +1585,6 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
 
     tarjetas += [await show_product_card(store, s, "", persist_image=persist_image) for s in skus]
     return con_guia(encontradas)
-    faltan = _faltan_en_tarjetas(encontradas, skus, store.catalog, store.catalog_by_sku, vocab)
-    if faltan or dudosas:
-        turno["aviso_tarjetas"] = True
-        turno["sugeridas"] = [r["sku"] for _, r in faltan] + [r["sku"] for d in dudosas for r in d[3]]
-        log.info("tarjetas que faltan: %r; variante dudosa: %r", [r["sku"] for _, r in faltan], [d[0] for d in dudosas])
-        raise ValueError(NADA_SE_MANDO + _aviso_de_tarjetas(faltan, dudosas, store.catalog_by_sku))
-
-    return con_guia(encontradas)
 
 
 # preguntar_guia: la búsqueda trajo páginas de varias guías y el cliente no dijo cuál es su caso.
@@ -1545,6 +1622,273 @@ def preguntar_guia(store, turno, guias):
 def _respaldo_con_ficha(pag, idioma):
     """(mensajes, chips, guia) para mandar al vendedor con la guía que ya eligió, sin citas."""
     return [FICHA[idioma]["intro_sin_citas"]], [], _guia(pag, idioma)
+
+
+def _campo(bloque, clave):
+    """Un campo de un bloque del historial: dict (servidor) u objeto del SDK (notebook)."""
+    return bloque.get(clave) if isinstance(bloque, dict) else getattr(bloque, clave, None)
+
+
+def _paginas_leidas(messages):
+    """Las páginas que regresó consultar_fichas en la conversación, sacadas del historial (cada
+    tool_use con su tool_result). rendimiento las acepta además de las del turno: la ficha se lee
+    cuando el cliente escoge el producto y el cálculo llega un turno después, cuando dice el área.
+    Lo que MAX_HISTORY ya recortó no está: el modelo vuelve a llamar consultar_fichas."""
+    ids, paginas = set(), []
+    for m in messages:
+        for b in m["content"] if isinstance(m["content"], list) else ():
+            if _campo(b, "type") == "tool_use" and _campo(b, "name") == "consultar_fichas":
+                ids.add(_campo(b, "id"))
+            elif _campo(b, "type") == "tool_result" and _campo(b, "tool_use_id") in ids and not _campo(b, "is_error"):
+                try:
+                    paginas += json.loads(_campo(b, "content"))
+                except (TypeError, ValueError):
+                    pass
+    return [{**p, "pdf_url": _pdf_url(p["documento_id"])} for p in paginas]
+
+
+_NUMERO_RE = re.compile(r"\d+(?:[.,]\d+)?")
+
+
+def _numeros(texto):
+    """Los números de un texto, como float: "1-1.25 kg/m2" -> {1, 1.25, 2}; "1,5" -> {1.5}."""
+    return {float(n.replace(",", ".")) for n in _NUMERO_RE.findall(texto or "")}
+
+
+# Unidades de un rendimiento (ya con _fold: "m²" -> "m2"): forma -> (tipo, factor a la base del tipo). Bases:
+# m2, m, kg, l. Es un conjunto cerrado -- no crece con el catálogo ni con las marcas --; una unidad que falte
+# no da un número malo: la cuenta no se hace y el cliente va al mostrador (queda en el log).
+# El galón no se convierte a litros: el de pintura en México suele ser de 4 L (ver <quantities>); "gal"
+# solo cuadra con un producto que se vende por galón. "ml" es mililitro, no metro lineal.
+UNIDADES_MEDIDA = {
+    **dict.fromkeys(["m2", "mt2", "mts2", "metro cuadrado", "metros cuadrados"], ("area", 1)),
+    **dict.fromkeys(["ft2", "sq ft", "pie cuadrado", "pies cuadrados"], ("area", 0.09290304)),
+    **dict.fromkeys(["m", "metro", "metros", "m lineal", "m lineales", "metro lineal", "metros lineales"], ("longitud", 1)),
+    **dict.fromkeys(["ft", "pie lineal", "pies lineales"], ("longitud", 0.3048)),
+    **dict.fromkeys(["kg", "kgs", "kilo", "kilos", "kilogramo", "kilogramos"], ("peso", 1)),
+    **dict.fromkeys(["g", "gr", "grs", "gramo", "gramos"], ("peso", 0.001)),
+    **dict.fromkeys(["lb", "lbs", "libra", "libras"], ("peso", 0.45359237)),
+    **dict.fromkeys(["l", "lt", "lts", "litro", "litros"], ("volumen", 1)),
+    **dict.fromkeys(["ml", "mililitro", "mililitros"], ("volumen", 0.001)),
+    **dict.fromkeys(["gal", "galon", "galones"], ("galon", 1)),
+}
+_MEDIDA = {"area", "longitud"}  # lo que mide el cliente (`unidad` de rendimiento)
+_NUM = r"\d+(?:[.,]\d+)?"
+_UNIDAD = r"(?<![a-z])(?:" + "|".join(sorted(map(re.escape, UNIDADES_MEDIDA), key=len, reverse=True)) + r")(?![a-z0-9])"
+# "<a>[-<b>] <unidad> [por|/|x [cada] [<n>] <unidad o presentación> [de <n> <unidad>]]":
+# "1-1.25 kg/m2", "10 m2 por litro", "4 a 5 m2 por saco de 20 kg", "1 kg por cada m2".
+_CIFRA_RE = re.compile(
+    rf"({_NUM})(?:\s*(?:-|–|a|al)\s*({_NUM}))?\s*({_UNIDAD})"
+    rf"(?:\s*(?:/|por|x|per|each)\s*(?:cada\s+)?(?:({_NUM})\s*)?({_UNIDAD}|[a-z]+)"
+    rf"(?:\s+de\s+({_NUM})\s*({_UNIDAD}))?)?")
+_POR_MANO_RE = re.compile(r"\b(?:por|cada|x)\s+(?:mano|capa)\b")
+
+
+def _float(n):
+    return float(n.replace(",", "."))
+
+
+def _rendimientos(texto):
+    """Los rendimientos de un texto: un número pegado a una unidad de área o de longitud, de un lado o del
+    otro ("1-1.25 kg/m2", "5 m2 por saco"). "4.5 a 5.5 litros de agua" y "2.1 N/mm2" no son rendimientos.
+    Cada uno: {lo, hi, num: unidad del número, den: unidad o presentación de abajo (o None), den_n: cuántos
+    de abajo, tam: (n, unidad) de "por saco de 20 kg"}."""
+    out = []
+    for a, b, num, den_n, den, tam_n, tam_u in _CIFRA_RE.findall(_fold(texto or "")):
+        tipos = {UNIDADES_MEDIDA[num][0], UNIDADES_MEDIDA.get(den, ("",))[0]}
+        if tipos & _MEDIDA:
+            lo, hi = sorted([_float(a), _float(b or a)])
+            out.append({"lo": lo, "hi": hi, "num": num, "den": den or None, "den_n": _float(den_n) if den_n else 1,
+                        "tam": (_float(tam_n), tam_u) if tam_n else None})
+    return out
+
+
+def _presentacion(nombre):
+    """Cuánto trae el producto, del nombre del POS: "SELLOTEX G GRIS 25 KG" -> (25, "kg"); "19 LTS" -> (19, "lts");
+    "1801 GALON MULTITONO" -> (1, "galon"): el número antes de GALON es la clave del producto, no cuántos
+    galones trae. None si el nombre no lo dice."""
+    t = _fold(nombre)
+    for n, u in re.findall(rf"({_NUM})\s*({_UNIDAD})", t):
+        if UNIDADES_MEDIDA[u][0] in {"peso", "volumen"}:
+            return _float(n), u
+    return (1.0, "galon") if re.search(r"\bgalon\b", t) else None
+
+
+def _en(cantidad, unidad, tipo):
+    """`cantidad` de `unidad` en la base de `tipo`, o None si la unidad es de otro tipo."""
+    t, f = UNIDADES_MEDIDA.get(unidad, (None, 0))
+    return cantidad * f if t == tipo else None
+
+
+def _cuantos(cita, medida, tipo_medida, manos, nombre):
+    """Cuántas unidades del producto hacen falta para `medida` (m2 o m, según `tipo_medida`), con el
+    rendimiento de la cita. La operación sale de la unidad, nunca del modelo:
+    - producto por medida ("1.25 kg/m2"): medida × consumo (el extremo alto del rango) → ÷ lo que trae;
+    - medida por producto ("10 m2/l"): medida ÷ cobertura (el extremo bajo) → ÷ lo que trae;
+    - medida por presentación ("5 m2 por saco"): medida ÷ cobertura = unidades (si dice "saco de 20 kg" y el
+      producto trae otra cosa, se convierte con lo que trae).
+    Por mano o capa ("por mano"): × manos. -> (unidades, None) o (None, por qué no se puede).
+    ponytail: "m2 por saco" sin tamaño supone que el saco de la ficha es la presentación del producto."""
+    trae = _presentacion(nombre)
+    for r in _rendimientos(cita):
+        num_t = UNIDADES_MEDIDA[r["num"]][0]
+        den_t = UNIDADES_MEDIDA.get(r["den"], (None,))[0]
+        if den_t == tipo_medida and num_t in {"peso", "volumen", "galon"}:  # consumo: producto por m2
+            por_medida = _en(r["hi"], r["num"], num_t) / _en(r["den_n"], r["den"], tipo_medida)
+            producto, tipo_producto = medida * por_medida, num_t
+        elif num_t == tipo_medida and r["den"]:  # cobertura: m2 por algo
+            cubre = _en(r["lo"], r["num"], tipo_medida)
+            if den_t in {"peso", "volumen", "galon"}:
+                producto, tipo_producto = medida / cubre * _en(r["den_n"], r["den"], den_t), den_t
+            elif r["tam"] and UNIDADES_MEDIDA[r["tam"][1]][0] in {"peso", "volumen", "galon"}:
+                tipo_producto = UNIDADES_MEDIDA[r["tam"][1]][0]
+                producto = medida / cubre * _en(r["tam"][0], r["tam"][1], tipo_producto)
+            else:  # por saco, cubeta, rollo...: ya son unidades
+                producto, tipo_producto = medida / cubre, None
+        else:
+            continue
+        if _POR_MANO_RE.search(_fold(cita)):
+            producto *= manos
+        if tipo_producto is None:
+            return math.ceil(round(producto, 6)), None
+        if trae is None or UNIDADES_MEDIDA[trae[1]][0] != tipo_producto:
+            return None, f"the quote is per {r['den'] or r['num']} and «{nombre}» doesn't say how much it holds in that unit"
+        return math.ceil(round(producto / _en(trae[0], trae[1], tipo_producto), 6)), None
+    return None, "the quote doesn't say per what (per bag, per liter, per m²…)"
+
+
+
+
+async def elegir_producto(store, turno, skus, persist_image=None):
+    """El tool `elegir_producto`: varios productos pueden ser el que el cliente pregunta ("un
+    adhesivo kleb": cerámico, porcelanato, piso sobre piso...) y hay que saber cuál antes de dar su
+    rendimiento. Tarjetas sin texto con «Calcular este» (`accion`, ver chat.html) en vez de
+    «Agregar»; el botón manda "Calcular: <nombre>". Cada sku tiene que venir del search_catalog de
+    este turno, y tienen que ser 2 o más: con uno no hay qué escoger."""
+    buscados = {p["sku"] for g in turno["grupos"] for p in g["productos"]}
+    fuera = [s for s in skus if s not in buscados or s not in store.catalog_by_sku]
+    if fuera:
+        raise ValueError(NADA_SE_MANDO + f"{', '.join(fuera)} didn't come from `search_catalog` in this turn. "
+                         "Use SKUs from its results.")
+    skus = list(dict.fromkeys(skus))
+    if len(skus) < 2:
+        raise ValueError(NADA_SE_MANDO + "With one product there's nothing to choose: go on with it "
+                         "(`consultar_fichas`, then `rendimiento`).")
+    tarjetas = [{**await show_product_card(store, s, "", persist_image=persist_image), "accion": "calcular"}
+                for s in skus]
+    return _fin([ELEGIR[_idioma(store)]], cards=tarjetas)
+
+
+async def rendimiento(store, turno, sku, documento_id, pagina, cita, area=None, manos=None, unidad=None,
+                      persist_image=None):
+    """El tool `rendimiento`: cuánto rinde un producto, con la frase de su ficha técnica en la caja de
+    la guía -- el número lo dice el fabricante, nunca el modelo. Sin `area`: la frase, la tarjeta y la
+    pregunta de la medida (`unidad`). Con `area`: cuántos llevar, y la tarjeta con «Agregar n». La cuenta
+    la hace el código (_cuantos): en vivo Haiku dividió 30 m² entre 1.25 kg/m² y salieron 24 sacos en vez
+    de 2. Si la unidad no deja hacerla, la frase y "pregunta en el mostrador".
+
+    Candados: el sku existe; la página salió de consultar_fichas en la conversación (del turno o del
+    historial, _paginas_leidas) y nombra el producto (_nombrado_en_pagina); la cita está en la página
+    (_cita_en_pagina: se muestra el texto del PDF), trae un rendimiento (número pegado a su unidad de
+    área o longitud: _rendimientos) y no es prohibida ni riesgosa (revisar_cita); es de este producto y
+    su variante, con los mismos candados que las tarjetas de mandar_a_vendedor_con_ficha. El área y las
+    manos son números que escribió el cliente (_numeros_del_cliente).
+    Como mandar_a_vendedor_con_ficha: cada error cuenta, y al RECHAZOS_ANTES_DEL_RESPALDO intento va
+    con el vendedor (sin_dato) -- ir al vendedor nunca se bloquea."""
+    idioma = _idioma(store)
+    ultimo_intento = turno["rechazos_citas"] + 1 >= RECHAZOS_ANTES_DEL_RESPALDO
+    unidad = unidad or "metros_cuadrados"
+    tipo_medida = "longitud" if unidad == "metros" else "area"
+
+    def rechazo(motivo):
+        if ultimo_intento:
+            log.warning("rendimiento sin terminar; respaldo sin_dato (%s)", motivo[:80])
+            return mandar_a_vendedor(store, "sin_dato")
+        turno["rechazos_citas"] += 1
+        raise ValueError(NADA_SE_MANDO + motivo)
+
+    row = store.catalog_by_sku.get(sku)
+    if row is None:
+        return rechazo(f"Unknown sku {sku!r}: use one from `search_catalog`.")
+    pag = next((p for p in [*turno["fichas"], *turno["fichas_previas"]]
+                if p["documento_id"] == documento_id and p["pagina"] == pagina), None)
+    if pag is None:
+        return rechazo("That page didn't come from `consultar_fichas` in this conversation. Call `consultar_fichas` "
+                       "and use a `documento_id` and `pagina` from its results.")
+    if not _nombrado_en_pagina(row["name"], pag["texto"], store.catalog):
+        return rechazo(f"Page {pagina} of «{pag['titulo']}» doesn't name {row['name']}: it's about another product. "
+                       "Find the page about this product with `consultar_fichas`; if no page states its yield, "
+                       "`mandar_a_vendedor(motivo=\"sin_dato\")`.")
+    encontrada = _cita_en_pagina(cita, pag["texto"])
+    if encontrada is None:
+        return rechazo(f'"{cita}" is not on page {pagina} word for word, or it\'s shorter than {LARGO_CITA[0]} or '
+                       f"longer than {LARGO_CITA[1]} characters. Copy the sentence that states the yield exactly "
+                       "as it is — never summarize or reword it.")
+    # En vivo citó "adicione de 4.5 a 5.5 litros de agua" como el rendimiento del KLEB CERÁMICO: estaba en
+    # el PDF y traía números, pero ninguno pegado a m² o a metros.
+    if not _rendimientos(encontrada):
+        return rechazo(f'"{encontrada[:70]}…" doesn\'t state a yield: it needs a number stuck to m² or meters '
+                       "(m² per bag, kg/m², m² per liter, linear meters). Quote the sentence that says how much it "
+                       "yields; if the page doesn't say it, `mandar_a_vendedor(motivo=\"sin_dato\")`.")
+    prohibido = _texto_prohibido(encontrada)
+    if prohibido:
+        return rechazo(f'"{encontrada[:70]}…": {prohibido} Pick a different sentence.')
+    # Los candados de las tarjetas de mandar_a_vendedor_con_ficha: la cita tiene que ser de ESTE producto y
+    # de su variante. En vivo citó "SELLOTEX BLANCO, a razón de 1 kg/m2" para el SELLOTEX G GRIS: la página
+    # nombraba el GRIS en otro paso. Una cita que no nombra ningún producto ("Rendimiento: 1 kg/m2") se
+    # queda con la página, ya revisada arriba. Aquí la tarjeta no se puede quitar -- es la que escogió el
+    # cliente --, así que en vez de quitarla se rechaza la cita.
+    vocab = _vocabulario_de_productos(store.documentos, store.catalog)
+    if _productos_del_cliente(encontrada, vocab) and not _nombrado_en_pagina(row["name"], encontrada, store.catalog):
+        return rechazo(f'"{encontrada[:70]}…" is about another product, not {row["name"]}. Quote the sentence '
+                       "about this product; if the page doesn't give its yield, `mandar_a_vendedor(motivo=\"sin_dato\")`.")
+    dudosas = _variantes_dudosas([sku], [encontrada], pag["texto"], store.catalog, store.catalog_by_sku, vocab)
+    if dudosas:
+        _, dice, w, hermanos = dudosas[0]
+        aviso = (f"The guide says «{dice}», and you passed {sku}: {row['name']}. This store has:\n"
+                 + "\n".join(f"- {r['sku']}: {r['name']}" for r in hermanos)
+                 + "\n\nThe quote has to be about the variant the customer picked. Quote the sentence about it; if "
+                   "the guide only gives the yield of another variant, `mandar_a_vendedor(motivo=\"sin_dato\")`.")
+        log.info("rendimiento de otra variante: %s vs %r", sku, dice)
+        if not turno["aviso_tarjetas"]:  # como en las tarjetas: el primer aviso del turno no gasta intentos
+            turno["aviso_tarjetas"] = True
+            raise ValueError(NADA_SE_MANDO + aviso)
+        return rechazo(aviso)
+    dichos = turno["numeros_cliente"]
+    if area is not None and float(area) not in dichos:
+        return rechazo(f"The customer never wrote {area:g}. Pass as `area` the size of the job they wrote, or leave it "
+                       "out and the customer is asked for it.")
+    if manos is not None and manos != 1 and float(manos) not in dichos:
+        return rechazo(f"The customer never wrote {manos} coats. Leave `manos` out (one coat) unless they said how many.")
+    cuantos, por_que = (None, None) if area is None else _cuantos(encontrada, float(area), tipo_medida, manos or 1, row["name"])
+    try:
+        segura = await revisar_cita(encontrada)
+    except Exception:  # API caída: ante la duda, no se muestra
+        log.exception("el revisor de citas falló; rendimiento va con el vendedor")
+        return mandar_a_vendedor(store, "sin_dato")
+    if not segura:
+        return rechazo(f'"{encontrada}" can\'t be shown alone: read out of the guide, it could lead the customer '
+                       "to do something dangerous. Quote the sentence that only states the yield.")
+
+    textos = RENDIMIENTO[idioma]
+    guia = _guia(pag, idioma, [encontrada], aviso=False)
+    intro = [textos["informar"].format(marca=pag["marca"])]
+    # Sin la cuenta: la frase de la guía, y cuánto llevar lo calcula el mostrador. Se revisa también sin
+    # `area`: si la cita no deja hacer la cuenta, no tiene caso preguntarle la medida al cliente.
+    if por_que is None and area is None:
+        por_que = _cuantos(encontrada, 10.0, tipo_medida, 1, row["name"])[1]
+    if por_que:
+        log.info("rendimiento sin cuenta (%s): %r", por_que, encontrada[:80])
+        tarjeta = await show_product_card(store, sku, "", persist_image=persist_image)
+        return _fin(intro, handoff=True, guia=guia, cards=[tarjeta], despues=[textos["sin_cuenta"]])
+    if area is None:
+        tarjeta = await show_product_card(store, sku, "", persist_image=persist_image)
+        return _fin(intro, guia=guia, cards=[tarjeta], despues=[UNIDADES[idioma].get(unidad, UNIDADES[idioma]["metros_cuadrados"])])
+    tarjeta = await show_product_card(store, sku, "", cantidad_sugerida=cuantos, persist_image=persist_image)
+    medida = f"{float(area):g} {'m²' if tipo_medida == 'area' else 'm'}"
+    con_manos = textos["manos"].format(manos=manos) if _POR_MANO_RE.search(_fold(encontrada)) else ""
+    return _fin([textos["cantidad"].format(marca=pag["marca"], medida=medida, manos=con_manos, n=cuantos)], guia=guia,
+                cards=[tarjeta])
 
 
 def search_catalog_queries(store, queries, max_results=25):
@@ -1962,7 +2306,8 @@ show_product_card_schema: ToolParam = {
         "Once a product is confirmed via `search_catalog` and it is what the customer asked for — a "
         "direct match, one option in a comparison, or one card per option when the customer picked "
         "\"No estoy seguro\". Also to answer a question about a product (its price, where it is, a "
-        "fact from its technical sheet): show its card again with the answer in `texto`.\n"
+        "fact from its technical sheet): show its card again with the answer in `texto`. Not its yield "
+        "when its brand has a guide: that's `rendimiento`.\n"
         "Calling it ends your turn: put every card you want to show in this same reply, as parallel "
         "calls.\n\n"
         "INPUT\n"
@@ -2187,7 +2532,9 @@ preguntar_cantidad_schema: ToolParam = {
         "Ask the customer the size of the job, to work out how much to buy (see <quantities>).\n\n"
         "WHEN TO CALL IT\n"
         "Once the product is settled, when how much to buy depends on the size of the job (paint, "
-        "waterproofing, cable, tile…) and the customer hasn't said it. Calling it ends your turn.\n\n"
+        "waterproofing, cable, tile…) and the customer hasn't said it. Calling it ends your turn. Not for a "
+        "product whose guide you read with `consultar_fichas`: `rendimiento` asks the size, and only if the "
+        "guide states the yield.\n\n"
         "INPUT\n"
         "- `unidad`: `metros_cuadrados` (an area to paint or cover), `metros` (a length of cable, "
         "pipe, hose), `litros` or `piezas`.\n\n"
@@ -2218,7 +2565,8 @@ responder_schema: ToolParam = {
         "your turn.\n\n"
         "WHEN TO CALL IT — `motivo`, and what the customer sees:\n"
         "- `saludo`: a greeting with no product in it → \"¡Hola! ¿Qué producto buscas?\". A greeting "
-        "that names a product is a product request: search instead.\n"
+        "that names a product is a product request, and so is a question about one (\"¿cuánto rinde…?\"): "
+        "search instead. After searching, `saludo` is rejected.\n"
         "- `gracias`: the customer thanks you → \"¡Con gusto! Si necesitas algo más, aquí estoy.\"\n"
         "- `despedida`: the customer says goodbye → \"¡Que te vaya bien!\"\n"
         "- `agregar`: the customer asks you to add something to the cart (\"agrégamelo\") → how to do "
@@ -2401,6 +2749,91 @@ preguntar_guia_schema: ToolParam = {
 }
 
 
+elegir_producto_schema: ToolParam = {
+    "name": "elegir_producto",
+    "description": (
+        "Show the products that could be the one the customer asks about, so they pick theirs before "
+        "you give its yield or work out how much to buy. Calling it ends your turn.\n\n"
+        "WHEN TO CALL IT\n"
+        "The customer asks how much a product yields or how much of it to buy, and `search_catalog` in "
+        "this turn found several products that could be it (\"un adhesivo kleb\": cerámico, porcelanato, "
+        "piso sobre piso). With only one, skip it and go on with that product.\n\n"
+        "INPUT\n"
+        "- `skus`: 2 or more SKUs from this turn's `search_catalog` results — every product that could "
+        "be the one they mean.\n\n"
+        "WHAT THE CUSTOMER SEES\n"
+        "\"¿Cuál de estos es? Toca «Calcular este» en el tuyo.\" and one card per product with a "
+        "«Calcular este» button. Tapping it sends \"Calcular: <product name>\": that's the product they "
+        "chose — look up its yield (`consultar_fichas`, then `rendimiento`)."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "skus": {"type": "array", "items": {"type": "string"}, "minItems": 2,
+                     "description": "SKUs from this turn's `search_catalog` results."},
+        },
+        "required": ["skus"],
+        "additionalProperties": False,
+    },
+}
+
+
+# Sin strict: con strict Haiku garabateaba los acentos (ver preguntar), y la cita va letra por letra.
+rendimiento_schema: ToolParam = {
+    "name": "rendimiento",
+    "description": (
+        "Tell the customer how much a product yields — and, once you know the size of the job, how "
+        "many to buy — quoting the sentence of its manufacturer's guide. You never write the number and "
+        "never do the math: the customer reads the guide's own sentence, and the app works out how many "
+        "to buy from its unit. Calling it ends your turn.\n\n"
+        "WHEN TO CALL IT\n"
+        "The product is settled (one product, or the one the customer picked with «Calcular este»), its "
+        "brand has a guide in <fichas_disponibles>, and a page from `consultar_fichas` in this "
+        "conversation states its yield.\n"
+        "- Without the size of the job: leave `area` out. The customer sees the quote and the card, and "
+        "is asked the size of the job (`unidad`).\n"
+        "- Once the customer wrote the size of the job: the same quote with `area`.\n"
+        "If no page states the yield: `mandar_a_vendedor(motivo=\"sin_dato\")`. If the brand has no "
+        "guide, don't use this tool (see <quantities>).\n\n"
+        "INPUT\n"
+        "- `sku`: the product, from `search_catalog`.\n"
+        "- `documento_id` and `pagina`: the page from `consultar_fichas` that states the yield.\n"
+        "- `cita`: the sentence of that page that states the yield, copied word for word (20-300 "
+        "characters): a number with its unit — m² per bag, kg/m², m² per liter, linear meters. It must be "
+        "about this product and the variant the customer picked.\n"
+        "- `area`: the size of the job, exactly as the customer wrote it (m², or meters with "
+        "`unidad=metros`). Leave it out until they say it.\n"
+        "- `manos`: how many coats the customer said, only when the quote is per coat. Leave it out otherwise.\n"
+        "- `unidad`: what the customer has to measure — `metros_cuadrados` by default, `metros`, "
+        "`litros` or `piezas`.\n\n"
+        "WHAT THE CUSTOMER SEES\n"
+        "Without `area`: \"Esto dice la guía de <marca> sobre cuánto rinde:\", the guide box with your quote, "
+        "the product's card and \"¿Cuántos metros cuadrados necesitas cubrir?\". With it: \"Para <área> m² "
+        "necesitas <n>, según la guía de <marca>:\", the same box and the card with \"Agregar <n>\". If the "
+        "quote's unit doesn't let the app work it out, the quote and \"pregúntale a uno de nuestros vendedores\".\n\n"
+        "ERRORS\n"
+        "A page that wasn't returned by `consultar_fichas`, a page or quote about another product or "
+        "variant, a quote that isn't on the page word for word or has no yield, or an `area` the customer "
+        "never wrote is rejected and nothing reaches the customer: fix it and call again. After 3 tries the "
+        "customer goes to a salesperson."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "sku": {"type": "string", "description": "SKU from `search_catalog`."},
+            "documento_id": {"type": "string", "description": "`documento_id` of the page, from `consultar_fichas`."},
+            "pagina": {"type": "integer", "description": "`pagina` of the page, from `consultar_fichas`."},
+            "cita": {"type": "string", "description": "The sentence that states the yield, word for word."},
+            "area": {"type": "number", "description": "The size of the job, as the customer wrote it."},
+            "manos": {"type": "integer", "description": "Coats the customer said, only if the quote is per coat."},
+            "unidad": {"type": "string", "enum": ["metros_cuadrados", "metros", "litros", "piezas"],
+                       "description": "What the customer has to measure. Default metros_cuadrados."},
+        },
+        "required": ["sku", "documento_id", "pagina", "cita"],
+        "additionalProperties": False,
+    },
+}
+
 # el type va atado al modelo: esta es la variante de Haiku 4.5.
 # De Sonnet 4.6 / Opus 4.6 en adelante es "web_search_20260209".
 # Sin allowed_domains a propósito: abierto, con <web_search_sources> en el
@@ -2430,10 +2863,10 @@ web_fetch_schema = {
 TOOLS = [web_search_schema, web_fetch_schema, show_product_card_schema, calculate_schema,
          preguntar_schema, preguntar_cantidad_schema, responder_schema, mandar_a_vendedor_schema,
          consultar_fichas_schema, mandar_a_vendedor_con_ficha_schema, preguntar_guia_schema,
-         search_catalog_queries_schema]
+         elegir_producto_schema, rendimiento_schema, search_catalog_queries_schema]
 # Estos terminan el turno: el código manda su plantilla sin volver a llamar al modelo.
 TOOLS_FINALES = {"preguntar", "preguntar_cantidad", "responder", "mandar_a_vendedor",
-                 "mandar_a_vendedor_con_ficha", "preguntar_guia"}
+                 "mandar_a_vendedor_con_ficha", "preguntar_guia", "elegir_producto", "rendimiento"}
 
 # El `type` de los server tools va atado al modelo: Haiku 4.5 solo acepta las
 # versiones básicas; Sonnet 5 / Opus usan las _20260209 (filtrado dinámico).
@@ -2451,11 +2884,14 @@ def nuevo_turno(messages=()):
     """Lo que los tools recuerdan durante UN turno: lo que regresó search_catalog (de ahí
     salen las opciones de `preguntar`), lo que ha dicho el cliente (ver _aviso_de_orden), si
     ya se dio el aviso de orden y cuántas opciones se rechazaron. Igual para las fichas: las
-    páginas que regresó consultar_fichas y cuántas citas se rechazaron."""
+    páginas que regresó consultar_fichas y cuántas citas se rechazaron. `fichas_previas`: las de
+    turnos anteriores (ver rendimiento); `numeros_cliente`: los que escribió el cliente (el área);
+    `busco_antes`: si ya hubo un search_catalog en turnos anteriores (ver preguntar_cantidad)."""
     return {"grupos": [], "dichos": _lo_que_dijo_el_cliente(messages), "aviso_orden": False, "rechazos": 0,
             "plantilla": None, "fichas": [], "rechazos_citas": 0, "consulto_fichas": False,
             "mensaje": _mensaje_del_cliente(messages), "aviso_producto": False, "ficha_elegida": None,
-            "aviso_tarjetas": False, "sugeridas": []}
+            "aviso_tarjetas": False, "sugeridas": [], "fichas_previas": _paginas_leidas(messages),
+            "numeros_cliente": _numeros_del_cliente(messages), "busco_antes": _busco_antes(messages)}
 
 
 def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_orden=None, buscar_fichas=None):
@@ -2486,7 +2922,7 @@ def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_
         "calculate": calculate,
         "preguntar": lambda opciones, plantilla: preguntar(store, turno, opciones, plantilla),
         "preguntar_cantidad": lambda unidad: preguntar_cantidad(store, turno, unidad),
-        "responder": lambda motivo: responder(store, motivo, buscar_orden),
+        "responder": lambda motivo: responder(store, motivo, buscar_orden, turno),
         "mandar_a_vendedor": lambda motivo: mandar_a_vendedor(store, motivo, turno),
         "consultar_fichas": (
             lambda query, guia=None: consultar_fichas(store, turno, query, guia, buscar_fichas)
@@ -2496,6 +2932,11 @@ def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_
             mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas, skus, persist_image)
         ),
         "preguntar_guia": lambda guias: preguntar_guia(store, turno, guias),
+        "elegir_producto": lambda skus: elegir_producto(store, turno, skus, persist_image),
+        "rendimiento": (
+            lambda sku, documento_id, pagina, cita, area=None, manos=None, unidad=None:
+            rendimiento(store, turno, sku, documento_id, pagina, cita, area, manos, unidad, persist_image)
+        ),
     }
 
 
@@ -2574,7 +3015,7 @@ async def _run_tools(content, funcs, usadas=frozenset(), texto_usuario=""):
                 if output["handoff"]:
                     eventos.append({"kind": "handoff", "query": texto_usuario})
             texto, is_error = json.dumps(output, ensure_ascii=False, default=str), False
-            log.info("tool %s ok", block.name)
+            log.info("tool %s ok | input=%s", block.name, json.dumps(block.input, ensure_ascii=False)[:300])
         except Exception as e:
             texto, is_error = f"Error: {e}", True
             # Cada rechazo queda en el log de Railway: sin esto, un turno que se acaba las vueltas
@@ -2728,14 +3169,14 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
     # turno anterior: el candado le costaba una llamada extra en cada 2o turno (prueba en vivo).
     usadas = {"search_catalog"} if _contesta_pregunta(messages) else set()
 
-    def cerrar(mensajes, chips, con_cards=(), guia=None):
+    def cerrar(mensajes, chips, con_cards=(), guia=None, despues=()):
         # Lo que vio el cliente queda en el historial como texto del asistente: el modelo
         # sabe qué se le dijo, y el siguiente mensaje del cliente empieza limpio (sin un
         # tool_result pegado), que es donde _recortar puede cortar.
         messages.append({"role": "assistant",
-                         "content": [{"type": "text", "text": "\n".join([*mensajes, *_lineas_guia(guia)])}]})
+                         "content": [{"type": "text", "text": "\n".join([*mensajes, *_lineas_guia(guia), *despues])}]})
         return {"messages": list(mensajes), "cards": list(con_cards), "suggestions": list(chips),
-                "guia": guia, "historial": messages}
+                "guia": guia, "despues": list(despues), "historial": messages}
 
     if log_event:
         await log_event("user_message", query=texto_usuario)
@@ -2796,7 +3237,8 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
             for e in eventos:
                 await log_event(**e)
         if final:
-            yield cerrar(final["messages"], final["suggestions"], final["cards"], guia=final["guia"])
+            yield cerrar(final["messages"], final["suggestions"], final["cards"], guia=final["guia"],
+                         despues=final["despues"])
             return
 
         cards.extend(new_cards)

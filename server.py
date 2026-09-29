@@ -267,7 +267,8 @@ async def procesar_turno(session_id, mensaje, store, log_event=None, persist_ima
                     sess.historial = _historial_inicial(store) if paso.get("reset") else paso["historial"]
                     sess.last_seen = time.monotonic()
                     yield {"messages": paso["messages"], "cards": paso["cards"],
-                           "suggestions": paso.get("suggestions", []), "guia": paso.get("guia")}
+                           "suggestions": paso.get("suggestions", []), "guia": paso.get("guia"),
+                           "despues": paso.get("despues", [])}
         except TimeoutError:
             # Venció el deadline: no se toca sess.historial (invariante de MC.3).
             log.warning("turno excedió %ss (sesión %s)", TURN_DEADLINE, session_id)
