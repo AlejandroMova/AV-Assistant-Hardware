@@ -441,21 +441,6 @@
     justify-content: center;
   }
 
-  .guia-aviso {
-    margin: 0 12px 12px;
-    display: flex;
-    gap: 8px;
-    align-items: flex-start;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: var(--warn-bg);
-    color: var(--warn-text);
-    font-size: 13px;
-    line-height: 1.4;
-  }
-
-  .guia-aviso svg { flex-shrink: 0; margin-top: 1px; }
-
   /* Nota bajo un paso que el revisor de citas marcó como riesgoso (agent.FICHA "riesgo"). */
   .guia-riesgo {
     margin-top: 4px;
@@ -1989,13 +1974,10 @@
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
-  // M13 (handoff 5a): la tarjeta de la ficha técnica que cita mandar_a_vendedor_con_ficha (ver
-  // agent._guia). Todo el encabezado abre el PDF en la página; cada cita es un paso (sin
-  // comillas, texto literal del PDF) y el aviso va una sola vez, al final. La url la arma el
-  // backend (relativa a API_URL, con #page=N), nunca el modelo. Después, el renglón que
-  // presenta las tarjetas de producto.
+  // M13 (handoff 5a): la tarjeta de la ficha técnica (ver agent._guia). Todo el encabezado abre
+  // el PDF en la página. La url la arma el backend (relativa a API_URL, con #page=N), nunca el
+  // modelo. En rendimiento, la cita va abajo como paso (sin comillas, texto literal del PDF).
   const ICONO_GUIA = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>';
-  const ICONO_AVISO = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.01"/></svg>';
 
   // Los productos van en negritas: palabras que la guía escribe en MAYÚSCULAS y que salen en
   // el nombre de alguna tarjeta del turno ("AQUAPLUG", "SELLOTEX"). Sin tarjetas, nada.
@@ -2033,7 +2015,10 @@
     fuente.querySelector(".guia-sub").textContent = guia.fuente;
     box.appendChild(fuente);
 
-    const citas = guia.citas || [];
+    // Con aviso = mandar_a_vendedor_con_ficha: las citas se siguen mandando y revisando en el backend,
+    // pero el cliente solo ve el link a la guía y los productos (decisión del usuario, 2026-10-01).
+    // Sin aviso = rendimiento: ahí la cita es la respuesta (cuánto rinde) y sí se muestra.
+    const citas = guia.aviso ? [] : guia.citas || [];
     if (citas.length) {
       const pasos = document.createElement("div");
       pasos.className = "guia-pasos";
@@ -2059,23 +2044,7 @@
       });
       box.appendChild(pasos);
     }
-
-    if (guia.aviso) {
-      const aviso = document.createElement("div");
-      aviso.className = "guia-aviso";
-      aviso.innerHTML = ICONO_AVISO + "<span></span>";
-      aviso.lastChild.textContent = guia.aviso;
-      box.appendChild(aviso);
-    }
     messagesEl.appendChild(box);
-
-    if (guia.tarjetas) {
-      // Sin addMessage: la tarjeta no es .msg y repetiría la etiqueta "Asistente".
-      const intro = document.createElement("div");
-      intro.className = "msg assistant";
-      intro.textContent = guia.tarjetas;
-      messagesEl.appendChild(intro);
-    }
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
@@ -2155,7 +2124,7 @@
             loadingEl._label.remove();
             loadingEl.remove();
             (data.messages || []).forEach((texto) => addMessage("assistant", texto));
-            // Con ficha: vendedor -> tarjeta de la guía -> "Lo que necesitas, en tienda:" -> productos.
+            // Con ficha: la línea de la guía -> link a la guía -> productos.
             renderGuia(data.guia, data.cards);
             renderProductCards(data.cards);
             // rendimiento: la pregunta del área va abajo de la tarjeta, no arriba de la guía.

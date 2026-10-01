@@ -205,12 +205,20 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
   valían las del top 3 de la búsqueda y en vivo eso rechazó opciones buenas y terminó ofreciendo
   "Nivelación de Pisos" para una humedad.
 - **`mandar_a_vendedor_con_ficha`** (tool final, sin `strict` por los acentos): lo que ve el
-  cliente lo escribe el código (textos en `FICHA`): una línea que presenta la guía (`messages`: "Esto indica la guía del fabricante:"; sin citas, "Para esto te conviene hablar con uno de nuestros vendedores…" porque no hay aviso), y aparte
+  cliente lo escribe el código (textos en `FICHA`): una línea que presenta la guía (`messages`: "La guía del fabricante indica que se tienen que usar estos. Si quieres ver más instrucciones de aplicación, revisa la guía:"; sin citas, "Para esto te conviene hablar con uno de nuestros vendedores…" porque no hay aviso), y aparte
   la tarjeta de la guía (`guia`, armada por `_guia`: `titulo`, `fuente`, `citas`, `aviso`, `url`,
   `tarjetas`). `chat.html` (`renderGuia`, handoff de diseño 5a, 2026-09-27) la pinta como tarjeta
-  neutra: encabezado que abre el PDF en la página, cada cita como paso numerado (texto literal, sin
-  comillas; en negritas las palabras en MAYÚSCULAS que salen en el nombre de una tarjeta), el aviso
-  una sola vez al final, y luego "Lo que necesitas, en tienda:" + las tarjetas (sin texto propio).
+  neutra. **Desde 2026-10-01 el cliente ya no ve las citas, la nota de riesgo, el aviso ni el
+  renglón "Lo que necesitas:"** (decisión del usuario): solo la línea de arriba, el encabezado que abre
+  el PDF en la página y las tarjetas. El backend no cambió: las citas se siguen pidiendo, verificando
+  y revisando, y deciden las tarjetas; `chat.html` solo deja de pintarlas cuando la guía trae `aviso`
+  (en `rendimiento` no trae aviso y la cita, que es la respuesta, sí se ve). Con citas y **sin ninguna
+  tarjeta** (ni de la tienda ni de «pídelo en mostrador») la línea es `FICHA["intro_sin_tarjetas"]`: "No
+  encontré estos productos en el catálogo, pero aquí está la guía… habla con un vendedor". Cada tarjeta
+  lleva en `texto` la frase que escribe el modelo (`descripciones`, sku → qué es y para qué sirve aquí;
+  opción B del usuario, texto libre): `_descripcion` la quita sin error si trae precio/garantía
+  (`_texto_prohibido`), números (un rendimiento) o pasa `LARGO_DESCRIPCION` (150). Techo: el modelo puede
+  describir un uso que la guía no dice; nada lo revisa.
   `_lineas_guia` la pasa a texto para el historial. Mismo evento `handoff`; las tarjetas cuentan
   como `card_shown`.
   - **Citas y no resumen**: `_cita_en_pagina` busca la cita en el texto guardado sin acentos,

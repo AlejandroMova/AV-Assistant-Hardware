@@ -1499,7 +1499,10 @@ def test_mandar_a_vendedor_con_ficha():
     try:
         # Sin acentos, en minúsculas y juntando dos renglones: pasa, y se muestra el texto del PDF.
         fin = con_ficha(turno_con_pagina(), ["aplicar como capa base una mano de sellotex gris, a razon de 1-1.25 kg/m2"])
-        assert fin["messages"] == intro == ["Esto indica la guía del fabricante:"], fin
+        # Sin skus no hay tarjetas: la línea dice que no están en el catálogo (con tarjetas, "intro":
+        # test_tarjetas_de_la_ficha).
+        assert fin["messages"] == [agent.FICHA["es"]["intro_sin_tarjetas"]], fin
+        assert intro == ["La guía del fabricante indica que se tienen que usar estos. Si quieres ver más instrucciones de aplicación, revisa la guía:"]
         assert fin["handoff"] and fin["guia"] == {
             "titulo": "Humedades y Salitre", "fuente": "Guía Retex · pág. 2",
             "citas": ["Aplicar como capa base una mano de SELLOTEX GRIS, a razón de 1-1.25 kg/m2"],
@@ -1638,18 +1641,33 @@ def test_tarjetas_de_la_ficha():
         t["grupos"] += agent.search_catalog_queries(st, list(queries))
         return t
 
-    def con_ficha(turno, skus):
+    def con_ficha(turno, skus, descripciones=None):
         return asyncio.run(agent.mandar_a_vendedor_con_ficha(
-            st, turno, "doc-1", 2, ["Aplicar como capa base una mano de SELLOTEX GRIS"], skus))
+            st, turno, "doc-1", 2, ["Aplicar como capa base una mano de SELLOTEX GRIS"], skus,
+            descripciones=descripciones))
 
     try:
         fin = con_ficha(turno_buscado("sellotex", "pintura gris"), ["SLTX-25"])
         assert [c["sku"] for c in fin["cards"]] == ["SLTX-25"]
         assert fin["cards"][0]["texto"] == "" and fin["cards"][0]["cantidad_sugerida"] is None
         assert fin["guia"]["tarjetas"] == "Lo que necesitas:"
-        # Sin skus: sin tarjetas ni el renglón que las presenta.
+        assert fin["messages"] == [agent.FICHA["es"]["intro"]]
+        # La descripción del modelo va en la tarjeta; con precio, números o muy larga se quita sin error.
+        fin = con_ficha(turno_buscado("sellotex"), ["SLTX-25"],
+                        {"SLTX-25": "  Impermeabilizante cementicio;  capa base para muros con humedad. "})
+        assert fin["cards"][0]["texto"] == "Impermeabilizante cementicio; capa base para muros con humedad."
+        for mala in ["Rinde 1.25 kg/m2 por mano", "Cuesta $686 y sirve para muros", "Con garantía de fábrica",
+                     "Impermeabilizante " + "muy bueno " * 20]:
+            turno = turno_buscado("sellotex")
+            fin = con_ficha(turno, ["SLTX-25"], {"SLTX-25": mala})
+            assert [c["sku"] for c in fin["cards"]] == ["SLTX-25"] and fin["cards"][0]["texto"] == "", mala
+            assert turno["rechazos_citas"] == 0
+        # Sin skus: sin tarjetas ni el renglón que las presenta, y la línea lo dice y manda al vendedor.
         fin = con_ficha(turno_buscado("sellotex"), [])
         assert fin["cards"] == [] and fin["guia"]["tarjetas"] is None
+        assert fin["messages"] == ["No encontré estos productos en el catálogo, pero aquí está la guía del "
+                                   "fabricante. Te recomiendo hablar con uno de nuestros vendedores en el mostrador."]
+        assert fin["handoff"] and fin["guia"]["citas"]
         # Un producto que la página no nombra, o que no salió de la búsqueda del turno: se quita,
         # sin error (no gasta los intentos de las citas).
         turno = turno_buscado("sellotex", "pintura gris")

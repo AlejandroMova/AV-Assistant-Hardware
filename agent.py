@@ -772,26 +772,31 @@ INTRO_CARDS = {"es": "Esto es lo que tenemos:", "en": "Here's what we have:"}
 # Las tarjetas de los productos que nombra la página van sin texto ni cantidad -- el renglón
 # "tarjetas" ya dice de dónde salen, y cuánto llevar lo confirma el vendedor.
 FICHA = {
-    "es": {"intro": "Esto indica la guía del fabricante:",
+    "es": {"intro": "La guía del fabricante indica que se tienen que usar estos. Si quieres ver más instrucciones de aplicación, revisa la guía:",
            "intro_sin_citas": "Para esto te conviene hablar con uno de nuestros vendedores. Mientras, aquí está "
                               "la guía del fabricante:",
            "fuente": "Guía {marca} · pág. {pagina}",
            "aviso": "Confírmalo con un vendedor antes de aplicar.",
+           "intro_sin_tarjetas": "No encontré estos productos en el catálogo, pero aquí está la guía del fabricante. "
+                                 "Te recomiendo hablar con uno de nuestros vendedores en el mostrador.",
            "riesgo": "Este paso puede ser riesgoso. Es mejor que lo haga un profesional.",
            "tarjetas": "Lo que necesitas:",
            "no_en_catalogo": "No lo encontré actualmente en el catálogo, pero en el mostrador puedes preguntar "
                              "si se puede pedir."},
-    "en": {"intro": "Here's what the manufacturer's guide says:",
+    "en": {"intro": "The manufacturer's guide says to use these. If you want more application instructions, check the guide:",
            "intro_sin_citas": "For this, it's best to talk to one of our salespeople. Meanwhile, here's the "
                               "manufacturer's guide:",
            "fuente": "{marca} guide · p. {pagina}",
            "aviso": "Check it with a salesperson before applying.",
+           "intro_sin_tarjetas": "I couldn't find these products in our catalog, but here's the manufacturer's guide. "
+                                 "I recommend talking to one of our salespeople at the counter.",
            "riesgo": "This step can be risky. It's best done by a professional.",
            "tarjetas": "What you need:",
            "no_en_catalogo": "I couldn't find it in our catalog right now, but you can ask at the counter if it "
                              "can be ordered."},
 }
 MAX_CITAS = 2
+LARGO_DESCRIPCION = 150  # caracteres: una frase corta en la tarjeta
 LARGO_CITA = (20, 300)  # caracteres: menos no dice nada, más no se lee en el celular (Retex escribe frases largas)
 SIMILITUD_CITA = 0.95  # errores de copia de 1-2 letras en una frase, no paráfrasis (ver _cita_en_pagina)
 
@@ -1514,7 +1519,8 @@ def _aviso_de_tarjetas(faltan, dudosas, por_sku):
             "variant, leave that product out — the salesperson confirms it.")
 
 
-async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas, skus=(), persist_image=None):
+async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas, skus=(), persist_image=None,
+                                      descripciones=None):
     """El tool `mandar_a_vendedor_con_ficha`: un síntoma o trabajo que cubre una ficha asignada.
     Igual que mandar_a_vendedor(diagnostico) -- el cliente va al mostrador, evento `handoff` --,
     más lo que dice la ficha: 1-2 citas LITERALES de la página, el aviso, el link al PDF en esa
@@ -1530,7 +1536,11 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
     no cumplen se quitan sin error.
     Si una cita falla, error y el modelo corrige; a los RECHAZOS_ANTES_DEL_RESPALDO intentos se
     manda sin citas (o, si ni la página es válida, como mandar_a_vendedor): ir al vendedor
-    nunca se bloquea."""
+    nunca se bloquea.
+    Desde 2026-10-01 el cliente no ve las citas (chat.html): solo el link a la guía y las tarjetas,
+    cada una con la descripción que escribe el modelo (`descripciones`, sku -> frase). Es texto libre
+    (decisión del usuario, opción B): una con precio, garantía o números (un rendimiento) o muy larga
+    se quita sin error y la tarjeta sale sin ella."""
     idioma = _idioma(store)
     ultimo_intento = turno["rechazos_citas"] + 1 >= RECHAZOS_ANTES_DEL_RESPALDO
 
@@ -1553,7 +1563,8 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
     tarjetas, riesgosas = [], []
 
     def con_guia(citas=()):
-        return _fin([FICHA[idioma]["intro" if citas else "intro_sin_citas"]], handoff=True, guia=_guia(pag, idioma, citas, bool(tarjetas), riesgosas=riesgosas if citas else ()),
+        intro = "intro_sin_citas" if not citas else "intro" if tarjetas else "intro_sin_tarjetas"
+        return _fin([FICHA[idioma][intro]], handoff=True, guia=_guia(pag, idioma, citas, bool(tarjetas), riesgosas=riesgosas if citas else ()),
                     cards=tarjetas)
 
     sin_citas = con_guia()
@@ -1633,13 +1644,25 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
             log.info("tarjetas que faltan: %r; variante dudosa: %r", [r["sku"] for _, r in faltan], [d[0] for d in dudosas])
             raise ValueError(NADA_SE_MANDO + _aviso_de_tarjetas(faltan, dudosas, store.catalog_by_sku))
 
-    tarjetas += [await show_product_card(store, s, "", persist_image=persist_image) for s in skus]
+    tarjetas += [await show_product_card(store, s, _descripcion(descripciones, s), persist_image=persist_image)
+                 for s in skus]
     # La variante que dice la guía y la tienda no tiene: tarjeta sin sku ni precio (sin carrito), con
     # el nombre como lo escribe la guía. El aviso va en aviso_stock: chat.html ya lo pinta en amarillo.
     tarjetas += [{"type": "product_card", "sku": None, "nombre": n, "texto": "", "precio": None, "imagen": None,
                   "aviso_stock": FICHA[idioma]["no_en_catalogo"]}
                  for n in _variantes_que_no_hay(encontradas, store.catalog, vocab)]
     return con_guia(encontradas)
+
+
+def _descripcion(descripciones, sku):
+    """La frase del modelo para la tarjeta de `sku`, o "" si no sirve: con precio o garantía
+    (_texto_prohibido), con números (en la tarjeta de la guía un número es un rendimiento o una
+    cantidad, y eso lo confirma el vendedor) o más larga que LARGO_DESCRIPCION."""
+    d = " ".join(str((descripciones or {}).get(sku) or "").split())
+    if d and (_texto_prohibido(d) or re.search(r"\d", d) or len(d) > LARGO_DESCRIPCION):
+        log.info("descripción descartada (%s): %r", sku, d)
+        return ""
+    return d
 
 
 # preguntar_guia: la búsqueda trajo páginas de varias guías y el cliente no dijo cuál es su caso.
@@ -2753,11 +2776,15 @@ mandar_a_vendedor_con_ficha_schema: ToolParam = {
         "reword: a quote that isn't on the page is rejected.\n"
         "- `skus`: the SKUs, from this turn's `search_catalog` results, of the products that page "
         "names — only products the page really mentions, never a similar one of another brand. "
-        "Empty if the store has none of them.\n\n"
+        "Empty if the store has none of them.\n"
+        "- `descripciones`: for each SKU in `skus`, one short sentence (under 150 characters) saying "
+        "what the product is and what the customer would use it for here, based on what the guide "
+        "says. No numbers, quantities, yields or prices.\n\n"
         "WHAT THE CUSTOMER SEES\n"
-        "The salesperson message, the guide's name and page, your quotes as the PDF says them, a "
-        "note to confirm with the salesperson, a card for each SKU (no quantity — the salesperson "
-        "confirms how much), and a button that opens the PDF on that page — all written by the app."
+        "A line saying the guide calls for these products, a button that opens the PDF on that page, "
+        "and a card for each SKU with your description (no quantity — the salesperson confirms how "
+        "much) — the rest written by the app. The customer does NOT see your quotes: they are how "
+        "the app checks that the products come from the guide."
     ),
     "input_schema": {
         "type": "object",
@@ -2768,6 +2795,8 @@ mandar_a_vendedor_con_ficha_schema: ToolParam = {
                       "description": "1-2 sentences copied word for word from that page."},
             "skus": {"type": "array", "items": {"type": "string"},
                      "description": "SKUs from this turn's search_catalog of products the page names."},
+            "descripciones": {"type": "object", "additionalProperties": {"type": "string"},
+                              "description": "SKU -> one short sentence: what it is and what it's for here."},
         },
         "required": ["documento_id", "pagina", "citas"],
         "additionalProperties": False,
@@ -2984,8 +3013,8 @@ def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_
             lambda query, guia=None: consultar_fichas(store, turno, query, guia, buscar_fichas)
         ),
         "mandar_a_vendedor_con_ficha": (
-            lambda documento_id, pagina, citas, skus=():
-            mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas, skus, persist_image)
+            lambda documento_id, pagina, citas, skus=(), descripciones=None:
+            mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas, skus, persist_image, descripciones)
         ),
         "preguntar_guia": lambda guias: preguntar_guia(store, turno, guias),
         "elegir_producto": lambda skus: elegir_producto(store, turno, skus, persist_image),
