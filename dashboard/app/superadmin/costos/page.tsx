@@ -8,9 +8,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 
 // Costo por conversación del chat (Claude + SerpAPI + Voyage), de GET /api/admin/costos
 // (hardware/costos.py). Solo superadmin: el backend lo cuelga de require_superadmin.
+// `sonnet` es la parte de `claude` que se fue en Sonnet (las llamadas que leen fichas técnicas).
 export const dynamic = "force-dynamic";
 
-type Montos = { claude: number; serpapi: number; voyage: number };
+type Montos = { claude: number; sonnet: number; serpapi: number; voyage: number };
 type Conversacion = Montos & { session_id: string; store: string; tenant: string; inicio: string; total: number };
 type Costos = {
   from: string;
@@ -70,7 +71,9 @@ export default async function CostosPage({ searchParams }: { searchParams: { fro
                 <CardTitle className="text-sm font-medium text-muted-foreground">Por proveedor</CardTitle>
               </CardHeader>
               <CardContent className="space-y-0.5 text-sm tabular-nums">
-                <div>Claude {usd(r.claude)}</div>
+                <div>
+                  Claude {usd(r.claude)} <span className="text-muted-foreground">(Sonnet {usd(r.sonnet)})</span>
+                </div>
                 <div>SerpAPI {usd(r.serpapi)}</div>
                 <div>Voyage {usd(r.voyage)}</div>
               </CardContent>
@@ -91,6 +94,7 @@ export default async function CostosPage({ searchParams }: { searchParams: { fro
                       <TableHead>Inicio</TableHead>
                       <TableHead>Tienda</TableHead>
                       <TableHead className="text-right">Claude</TableHead>
+                      <TableHead className="text-right">Sonnet</TableHead>
                       <TableHead className="text-right">SerpAPI</TableHead>
                       <TableHead className="text-right">Voyage</TableHead>
                       <TableHead className="text-right">Total</TableHead>
@@ -106,6 +110,7 @@ export default async function CostosPage({ searchParams }: { searchParams: { fro
                           {c.store} <span className="text-muted-foreground">· {c.tenant}</span>
                         </TableCell>
                         <TableCell className="text-right tabular-nums">{usd(c.claude)}</TableCell>
+                        <TableCell className="text-right tabular-nums text-muted-foreground">{usd(c.sonnet)}</TableCell>
                         <TableCell className="text-right tabular-nums">{usd(c.serpapi)}</TableCell>
                         <TableCell className="text-right tabular-nums">{usd(c.voyage)}</TableCell>
                         <TableCell className="text-right font-medium tabular-nums">{usd(c.total)}</TableCell>

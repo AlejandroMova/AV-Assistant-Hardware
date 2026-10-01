@@ -1485,7 +1485,7 @@ def test_mandar_a_vendedor_con_ficha():
     o citar una página que no salió en el turno es error; al tercer intento se manda sin citas -- ir
     al vendedor nunca se bloquea. Una frase que el revisor marca como riesgosa se muestra con la nota."""
     st = _fake_store()
-    intro, intro_sin_citas = [agent.FICHA["es"]["intro"]], [agent.FICHA["es"]["intro_sin_citas"]]
+    intro, intro_sin_citas = [agent.FICHA["es"]["intro"].format(nota="")], [agent.FICHA["es"]["intro_sin_citas"]]
     restaurar = _revisor_falso()
 
     def turno_con_pagina():
@@ -1533,14 +1533,27 @@ def test_mandar_a_vendedor_con_ficha():
             except ValueError as e:
                 assert str(e).startswith(agent.NADA_SE_MANDO)
 
-        # Una frase que está en OTRA página del turno: el error dice en cuál.
+        # Los pasos siguen en la pág. 3 de la misma guía: pasa, la fuente dice las dos páginas y el PDF
+        # abre en la primera citada (caso real: la 2a capa y el acabado de «Humedades y Salitre").
+        pag3 = {**_PAGINA_FICHA, "pagina": 3, "texto": "Aplicar la segunda capa de SELLOTEX BLANCO a razón de 1 kg/m2."}
         turno = turno_con_pagina()
-        turno["fichas"].append({**_PAGINA_FICHA, "pagina": 3, "texto": "Aplicar la segunda capa de SELLOTEX BLANCO a razón de 1 kg/m2."})
+        turno["fichas"].append(pag3)
+        dos_paginas = ["Aplicar como capa base una mano de SELLOTEX GRIS", "Aplicar la segunda capa de SELLOTEX BLANCO"]
+        fin = con_ficha(turno, dos_paginas)
+        assert fin["guia"]["citas"] == dos_paginas and fin["guia"]["fuente"] == "Guía Retex · págs. 2 y 3"
+        assert fin["guia"]["url"].endswith("#page=2")
+        assert con_ficha(turno, dos_paginas[1:])["guia"]["fuente"] == "Guía Retex · pág. 3"
+        t_nb = NB["nuevo_turno"]()
+        t_nb["fichas"] += [_PAGINA_FICHA, pag3]
+        assert NB["mandar_a_vendedor_con_ficha"](t_nb, "doc-1", 2, dos_paginas) == fin
+        # Una frase de OTRA guía del turno: error, y dice de cuál es.
+        turno = turno_con_pagina()
+        turno["fichas"].append({**pag3, "documento_id": "doc-2", "titulo": "Cisternas y Tanques"})
         try:
-            con_ficha(turno, ["Aplicar la segunda capa de SELLOTEX BLANCO a razón de 1 kg/m2"])
-            raise AssertionError("aceptó una cita de otra página")
+            con_ficha(turno, dos_paginas)
+            raise AssertionError("aceptó una cita de otra guía")
         except ValueError as e:
-            assert "page 3" in str(e)
+            assert "Cisternas y Tanques" in str(e) and "same guide" in str(e)
 
         # Riesgosa: se muestra, con la nota debajo de ese paso (y en el historial).
         fin = con_ficha(turno_con_pagina(), ["Aplicar como capa base una mano de SELLOTEX GRIS",
@@ -1641,17 +1654,25 @@ def test_tarjetas_de_la_ficha():
         t["grupos"] += agent.search_catalog_queries(st, list(queries))
         return t
 
-    def con_ficha(turno, skus, descripciones=None):
+    def con_ficha(turno, skus, descripciones=None, nota=None, store=st):
         return asyncio.run(agent.mandar_a_vendedor_con_ficha(
-            st, turno, "doc-1", 2, ["Aplicar como capa base una mano de SELLOTEX GRIS"], skus,
-            descripciones=descripciones))
+            store, turno, "doc-1", 2, ["Aplicar como capa base una mano de SELLOTEX GRIS"], skus,
+            descripciones=descripciones, nota=nota))
 
     try:
         fin = con_ficha(turno_buscado("sellotex", "pintura gris"), ["SLTX-25"])
         assert [c["sku"] for c in fin["cards"]] == ["SLTX-25"]
         assert fin["cards"][0]["texto"] == "" and fin["cards"][0]["cantidad_sugerida"] is None
         assert fin["guia"]["tarjetas"] == "Lo que necesitas:"
-        assert fin["messages"] == [agent.FICHA["es"]["intro"]]
+        assert fin["messages"] == [agent.FICHA["es"]["intro"].format(nota="")]
+        # La nota del modelo va en la línea de arriba; con números o precio se quita sin error.
+        fin = con_ficha(turno_buscado("sellotex"), ["SLTX-25"], nota=" Usa uno u otro según si el muro escurre agua. ")
+        assert fin["messages"] == ["La guía del fabricante indica que se tienen que usar estos. Usa uno u otro "
+                                   "según si el muro escurre agua. Si quieres ver más instrucciones de aplicación, "
+                                   "revisa la guía:"]
+        for mala in ["Usa 2 sacos por muro", "Cuesta $686"]:
+            assert con_ficha(turno_buscado("sellotex"), ["SLTX-25"], nota=mala)["messages"] \
+                == [agent.FICHA["es"]["intro"].format(nota="")], mala
         # La descripción del modelo va en la tarjeta; con precio, números o muy larga se quita sin error.
         fin = con_ficha(turno_buscado("sellotex"), ["SLTX-25"],
                         {"SLTX-25": "  Impermeabilizante cementicio;  capa base para muros con humedad. "})
@@ -1697,6 +1718,16 @@ def test_tarjetas_de_la_ficha():
         fin = asyncio.run(agent.mandar_a_vendedor_con_ficha(st2, turno, "doc-1", 2, cita, ["SLTX-25"]))
         assert [c["sku"] for c in fin["cards"]] == ["SLTX-25"]
         assert asyncio.run(agent.mandar_a_vendedor_con_ficha(st2, turno, "doc-1", 2, cita, []))["cards"] == []
+        # Una nota que nombra un producto que las citas no nombran (el aditivo que la guía no pide) se
+        # quita; una que nombra el de las citas, no.
+        st2.documentos[0]["productos"] = ["SELLOTEX", "ACRYLTEX"]
+        turno = agent.nuevo_turno()
+        turno["fichas"].append(_PAGINA_FICHA)
+        turno["grupos"] += agent.search_catalog_queries(st2, ["sellotex"])
+        sin_nota = [agent.FICHA["es"]["intro"].format(nota="")]
+        assert con_ficha(turno, ["SLTX-25"], nota="Mézclalo con ACRYLTEX.", store=st2)["messages"] == sin_nota
+        assert con_ficha(turno, ["SLTX-25"], nota="El SELLOTEX va en la capa base.", store=st2)["messages"] \
+            != sin_nota
 
         # Caso de producción: la cita dice SELLOTEX "R" y la tarjeta es el GRIS (la página también dice
         # GRIS, así que el filtro de página la deja pasar): aviso con las variantes de la tienda.
@@ -1955,6 +1986,63 @@ def test_loop_con_ficha():
     assert final["guia"]["citas"] == ["Aplicar como capa base una mano de SELLOTEX GRIS"]
     assert "handoff" in vistos and len(llamadas) == 2
     assert "SELLOTEX GRIS" in final["historial"][-1]["content"][0]["text"]
+
+
+def test_fichas_con_sonnet():
+    """Las llamadas que siguen a consultar_fichas en el turno (leer la guía) van con MODELO_FICHAS; la
+    de antes, con el modelo de siempre. Si la de Sonnet falla en la API, se repite con el de siempre y el
+    cliente no se entera. MODELO_FICHAS vacío = todo con el de siempre. Sonnet va sin thinking (la API no
+    acepta tool_choice "any" con thinking) y con las mismas versiones de web_search/web_fetch que Haiku."""
+    st = _fake_store()
+    st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre"}]
+
+    def correr(falla_sonnet=False):
+        pasos, modelos = [
+            ("tool_use", [_uso("f1", "consultar_fichas", query="salitre humedad muro")]),
+            ("tool_use", [_uso("f2", "mandar_a_vendedor_con_ficha", documento_id="doc-1", pagina=2,
+                               citas=["Aplicar como capa base una mano de SELLOTEX GRIS"])]),
+        ], []
+
+        async def fake(messages, store, modelo=None):
+            modelos.append(modelo)
+            if falla_sonnet and modelo == "claude-sonnet-5":
+                raise anthropic.APIConnectionError(request=httpx.Request("POST", "https://x"))
+            stop, bloques = pasos.pop(0)
+            yield SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(**b) for b in bloques],
+                                  model_dump=lambda **k: {"content": bloques})
+
+        async def run():
+            final = None
+            async for paso in agent.responder_stream([], "tengo salitre en la pared", st,
+                                                     buscar_fichas=_buscar_fichas_falso(_PAGINA_FICHA)):
+                if not isinstance(paso, str):
+                    final = paso
+            return final
+
+        real = agent._una_llamada
+        agent._una_llamada = fake
+        try:
+            return asyncio.run(run()), modelos
+        finally:
+            agent._una_llamada = real
+
+    restaurar, original = _revisor_falso(), agent.MODELO_FICHAS
+    try:
+        assert agent.MODELO_FICHAS == "claude-sonnet-5"
+        final, modelos = correr()
+        assert modelos == [None, "claude-sonnet-5"] and final["guia"]["citas"]
+        final, modelos = correr(falla_sonnet=True)
+        assert modelos == [None, "claude-sonnet-5", None] and final["guia"]["citas"]
+        agent.MODELO_FICHAS = ""
+        assert correr()[1] == [None, None]
+    finally:
+        agent.MODELO_FICHAS = original
+        restaurar()
+
+    sonnet, haiku = agent._stream_kwargs([], st, "claude-sonnet-5"), agent._stream_kwargs([], st)
+    assert sonnet["thinking"] == {"type": "disabled"} and "thinking" not in haiku
+    assert sonnet["tool_choice"] == {"type": "any"}
+    assert [t.get("type") for t in sonnet["tools"][:2]] == [t.get("type") for t in haiku["tools"][:2]]
 
 
 def _catalogo_con_sellotex():
@@ -2257,13 +2345,16 @@ def test_costos():
         costos.claude("claude-haiku-4-5", SimpleNamespace(input_tokens=0, output_tokens=0,
                       cache_read_input_tokens=None, cache_creation_input_tokens=1_000_000))
         costos.anotar("serpapi", costos.SERPAPI)
+        costos.claude("claude-sonnet-5", usage)  # lee fichas (MODELO_FICHAS): tokens al doble que Haiku
     finally:
         costos.TURNO.set(None)
     # 1000*1 + 200*5 + 10000*0.1 + 2000*1.25 + 1000*2 = 7500 -> $0.0075, + 2 búsquedas web a $0.01
     assert abs(filas[0]["usd"] - 0.0275) < 1e-9, filas[0]
     assert filas[0]["detalle"]["web_search"] == 2
     assert abs(filas[1]["usd"] - 1.25) < 1e-9, filas[1]
-    assert [f["proveedor"] for f in filas] == ["claude", "claude", "serpapi"]
+    assert abs(filas[3]["usd"] - (0.0075 * 2 + 0.02)) < 1e-9, filas[3]
+    assert filas[3]["detalle"]["modelo"] == "claude-sonnet-5"
+    assert [f["proveedor"] for f in filas] == ["claude", "claude", "serpapi", "claude"]
 
 
 if __name__ == "__main__":
@@ -2321,6 +2412,7 @@ if __name__ == "__main__":
     test_candados_garantia_y_precio()
     test_respaldo_con_ficha()
     test_loop_con_ficha()
+    test_fichas_con_sonnet()
     test_saludo_despues_de_buscar()
     test_elegir_producto()
     test_cuantos()

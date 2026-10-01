@@ -380,13 +380,16 @@ async def update_status(tid: str, body: StatusIn):
 @router.get("/costos")
 async def costos_por_conversacion(from_: str | None = Query(None, alias="from"), to: str | None = None):
     """Cuánto costó cada conversación del chat (Claude + SerpAPI + Voyage), de `api_costos`
-    (ver costos.py). Resumen del periodo y las 100 conversaciones más caras."""
+    (ver costos.py). Resumen del periodo y las 100 conversaciones más caras. `sonnet` es la parte de
+    `claude` que se fue en Sonnet (las llamadas que leen fichas, agent.MODELO_FICHAS)."""
     from_d, to_d = analytics_routes._parse_range(from_, to)
     # ponytail: agrupa todas las conversaciones del periodo y suma en Python; con decenas de
     # miles por periodo, sacar el resumen con su propia query.
     filas = await db.query(
         "SELECT c.session_id, s.name AS store, t.name AS tenant, min(c.ts) AS inicio,"
         "       coalesce(sum(c.usd) FILTER (WHERE c.proveedor = 'claude'), 0)::float AS claude,"
+        "       coalesce(sum(c.usd) FILTER (WHERE c.proveedor = 'claude'"
+        "                                     AND c.detalle->>'modelo' LIKE 'claude-sonnet%%'), 0)::float AS sonnet,"
         "       coalesce(sum(c.usd) FILTER (WHERE c.proveedor = 'serpapi'), 0)::float AS serpapi,"
         "       coalesce(sum(c.usd) FILTER (WHERE c.proveedor = 'voyage'), 0)::float AS voyage,"
         "       sum(c.usd)::float AS total"
@@ -402,7 +405,7 @@ async def costos_por_conversacion(from_: str | None = Query(None, alias="from"),
             "conversaciones": len(filas),
             "total": total,
             "promedio": total / len(filas) if filas else 0,
-            **{p: sum(f[p] for f in filas) for p in ("claude", "serpapi", "voyage")},
+            **{p: sum(f[p] for f in filas) for p in ("claude", "sonnet", "serpapi", "voyage")},
         },
         "conversaciones": filas[:100],
     }
