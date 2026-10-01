@@ -160,7 +160,7 @@ Complex — hand it to a salesperson, without asking anything:
 - Or the job needs several different products together — a full repair, a remodel, an installation (`diagnostico`).
 - If a conversation that started simple turns complex (the customer's answer reveals a problem to diagnose), hand off at that point.
 
-When the store has guides (<fichas_disponibles> in its profile), always check them before handing off: call `consultar_fichas`; if a page is about the customer's problem or job, `search_catalog` the products that page names, then `mandar_a_vendedor_con_ficha`, quoting the steps that apply to their case and say which product to use and how, and passing the SKUs of those products the store has; if no page is, `mandar_a_vendedor`. If the pages come from two or more guides that could each be the customer's case and they haven't said which (where the problem is, what surface or structure), ask with `preguntar_guia` instead of guessing. In those stores `mandar_a_vendedor(motivo="diagnostico")` without `consultar_fichas` first is rejected. Without guides, `mandar_a_vendedor` right away, without searching.
+When the store has guides (<fichas_disponibles> in its profile), always check them before handing off: call `consultar_fichas`; if a page is about the customer's problem or job, `search_catalog` the products that page names, all in one list (one that doesn't come up, the store doesn't carry: don't search it again with other words), then `mandar_a_vendedor_con_ficha`, quoting the steps that apply to their case and say which product to use and how, and passing the SKUs of those products the store has; if no page is, `mandar_a_vendedor`. If the pages come from two or more guides that could each be the customer's case and they haven't said which (where the problem is, what surface or structure), ask with `preguntar_guia` instead of guessing. In those stores `mandar_a_vendedor(motivo="diagnostico")` without `consultar_fichas` first is rejected. Without guides, `mandar_a_vendedor` right away, without searching.
 
 For a simple request:
 
@@ -2808,9 +2808,11 @@ mandar_a_vendedor_con_ficha_schema: ToolParam = {
         "plus what a manufacturer's guide says about their problem. Calling it ends your turn.\n\n"
         "WHEN TO CALL IT\n"
         "The customer describes a problem or a job (see `diagnostico`) and `consultar_fichas`, in "
-        "this turn, returned a page about it. Before calling it, `search_catalog` the products that "
-        "page names, to see which ones this store has. If no page is about it, `mandar_a_vendedor` "
-        "instead.\n\n"
+        "this turn, returned a page about it. Before calling it, `search_catalog` the products your "
+        "quotes name, all together in one list, to see which ones this store has. A product that "
+        "doesn't come up, this store doesn't carry: don't search it again with other words — call "
+        "this tool with the SKUs you found (empty `skus` if none). After 2 searches, more are rejected. "
+        "If no page is about it, `mandar_a_vendedor` instead.\n\n"
         "WHAT TO PASS\n"
         "- `documento_id` and `pagina`: the page from `consultar_fichas` that answers it best.\n"
         "- `citas`: 1 to 4 sentences copied WORD FOR WORD from the `texto` of that guide's pages "
@@ -3034,7 +3036,29 @@ def nuevo_turno(messages=()):
             "plantilla": None, "fichas": [], "rechazos_citas": 0, "consulto_fichas": False,
             "mensaje": _mensaje_del_cliente(messages), "aviso_producto": False, "ficha_elegida": None,
             "aviso_tarjetas": False, "sugeridas": [], "fichas_previas": _paginas_leidas(messages),
-            "numeros_cliente": _numeros_del_cliente(messages), "busco_antes": _busco_antes(messages)}
+            "numeros_cliente": _numeros_del_cliente(messages), "busco_antes": _busco_antes(messages),
+            "busquedas_con_ficha": 0}
+
+
+# Fichas: después de consultar_fichas, los productos los nombra la guía con su nombre exacto -- están
+# en el catálogo o no, y buscarlos con otras palabras no los hace aparecer. En producción (2026-10-01,
+# «Impermeabilización de losas Selloflex Thermo»; la tienda solo tenía CONCREPATCH) Sonnet buscó 9 veces
+# hasta acabarse las vueltas. Solo en turnos con fichas: el modo normal sigue explorando sin tope.
+BUSQUEDAS_CON_FICHA = 2
+
+
+def _tope_de_busquedas(turno):
+    """Cuenta un search_catalog después de consultar_fichas en el turno; error a partir de la
+    BUSQUEDAS_CON_FICHA + 1 (con listas son hasta 8 búsquedas). Sin fichas en el turno, nada."""
+    if not turno["consulto_fichas"]:
+        return
+    if turno["busquedas_con_ficha"] >= BUSQUEDAS_CON_FICHA:
+        raise ValueError(
+            f"Nothing was searched. You already searched the catalog {BUSQUEDAS_CON_FICHA} times for this "
+            "guide's products: what didn't come up, this store doesn't carry. Finish now with what you "
+            "found — `mandar_a_vendedor_con_ficha` with those SKUs (empty `skus` if none), or "
+            "`rendimiento` / `elegir_producto` if the customer asked how much a product yields.")
+    turno["busquedas_con_ficha"] += 1
 
 
 def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_orden=None, buscar_fichas=None):
@@ -3050,6 +3074,7 @@ def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_
     turno = nuevo_turno() if turno is None else turno
 
     def buscar(queries, max_results=25):
+        _tope_de_busquedas(turno)
         grupos = search_catalog_queries(store, queries, max_results)
         turno["grupos"] += grupos
         return grupos
@@ -3420,7 +3445,9 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
         return
     # Ya había elegido una guía y se le acabaron las vueltas (en producción: citas y candados
     # rechazados en cadena): el vendedor + la guía sin citas, no "No pude completar la búsqueda".
-    pag = turno["ficha_elegida"]
+    # Sin elegir página pero con fichas en el turno (en producción: buscó productos que la tienda no
+    # tiene hasta acabarse las vueltas), la primera que trajo consultar_fichas.
+    pag = turno["ficha_elegida"] or next(iter(turno["fichas"]), None)
     if pag:
         log.warning("turno sin terminar; respaldo con la guía %s pág. %s", pag["titulo"], pag["pagina"])
         if log_event:

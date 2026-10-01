@@ -1988,6 +1988,47 @@ def test_loop_con_ficha():
     assert "SELLOTEX GRIS" in final["historial"][-1]["content"][0]["text"]
 
 
+def test_tope_de_busquedas_con_fichas():
+    """Después de consultar_fichas, 2 search_catalog en el turno; la tercera se rechaza (los productos
+    los nombra la guía: están o no). Las de antes de consultar y los turnos sin fichas no tienen tope.
+    Si el turno se acaba las vueltas buscando, va la guía que trajo consultar_fichas, no "No pude
+    completar la búsqueda" (caso de producción: Selloflex Thermo, la tienda no lo tiene)."""
+    st = _fake_store()
+    st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre"}]
+    for tope, nuevo in ((agent._tope_de_busquedas, agent.nuevo_turno),
+                        (NB["_tope_de_busquedas"], NB["nuevo_turno"])):
+        turno = nuevo()
+        for _ in range(5):
+            tope(turno)  # sin fichas: sin tope
+        turno["consulto_fichas"] = True
+        tope(turno), tope(turno)
+        try:
+            tope(turno)
+            raise AssertionError("dejó buscar 3 veces después de consultar_fichas")
+        except ValueError as e:
+            assert str(e).startswith("Nothing was searched") and "mandar_a_vendedor_con_ficha" in str(e)
+
+    turno = agent.nuevo_turno()
+    funcs = agent.tool_funcs(st, turno=turno, buscar_fichas=_buscar_fichas_falso(_PAGINA_FICHA))
+    funcs["search_catalog"](["brocha"])
+    asyncio.run(funcs["consultar_fichas"]("salitre"))
+    funcs["search_catalog"](["sellotex"]), funcs["search_catalog"](["aquaplug"])
+    try:
+        funcs["search_catalog"](["sellotex gris"])
+        raise AssertionError("el tope no está en search_catalog")
+    except ValueError:
+        pass
+
+    # En el loop: busca sin parar hasta acabarse las vueltas -> la guía con el vendedor.
+    final, llamadas = _correr_turno(st, "Humedades y Salitre", [
+        ("tool_use", [_uso("f1", "consultar_fichas", query="humedad salitre", guia="Humedades y Salitre")]),
+        *[("tool_use", [_uso(f"s{i}", "search_catalog", queries=["selloflex"])]) for i in range(agent.MAX_TURNS - 1)],
+    ], buscar_fichas=_buscar_fichas_falso(_PAGINA_FICHA))
+    assert len(llamadas) == agent.MAX_TURNS
+    assert final["messages"] == [agent.FICHA["es"]["intro_sin_citas"]]
+    assert final["guia"]["url"] == "/public/documentos/doc-1.pdf#page=2"
+
+
 def test_fichas_con_sonnet():
     """Las llamadas que siguen a consultar_fichas en el turno (leer la guía) van con MODELO_FICHAS; la
     de antes, con el modelo de siempre. Si la de Sonnet falla en la API, se repite con el de siempre y el
@@ -2412,6 +2453,7 @@ if __name__ == "__main__":
     test_candados_garantia_y_precio()
     test_respaldo_con_ficha()
     test_loop_con_ficha()
+    test_tope_de_busquedas_con_fichas()
     test_fichas_con_sonnet()
     test_saludo_despues_de_buscar()
     test_elegir_producto()

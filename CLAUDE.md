@@ -231,6 +231,18 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
     de la guía). Una cita de otra guía es error. `fuente` dice "págs. 2 y 3" (`FICHA["fuente_varias"]`)
     y el PDF abre en la primera citada. Las variantes (`_variantes_dudosas`) se comparan contra el
     texto de las páginas citadas.
+  - **Tope de búsquedas en turnos de fichas** (`_tope_de_busquedas`, en el `search_catalog` de
+    `tool_funcs`; espejo en `run_conversation`). Después de `consultar_fichas`, `BUSQUEDAS_CON_FICHA` = 2
+    llamadas a `search_catalog` en el turno (con listas, hasta 8 búsquedas); la tercera regresa error
+    ("lo que no salió, la tienda no lo tiene: termina con lo que encontraste"). Las búsquedas de antes
+    de consultar y los turnos sin fichas no tienen tope: el modo normal sigue explorando (decisión del
+    usuario). Por qué: los productos los nombra la guía con su nombre exacto; están en el catálogo o
+    no. En producción («Impermeabilización de losas Selloflex Thermo»: la tienda solo tenía CONCREPATCH)
+    Sonnet buscó 9 veces SELLOFLEX/CONCRETEX/SELLORETEX con otras palabras hasta acabarse `MAX_TURNS`.
+    El prompt de fichas (schema y `SYSTEM_GENERIC`) pide buscar todos en una lista y no rebuscar.
+    **Respaldo:** si el turno se acaba las vueltas sin elegir página pero `consultar_fichas` trajo
+    páginas, va la primera con su link y el vendedor (`intro_sin_citas`), no "No pude completar la
+    búsqueda". `test_tope_de_busquedas_con_fichas` lo fija.
   - **`nota`** (opcional, 2026-10-01): una frase del modelo que entra en la línea de arriba (`{nota}`
     en `FICHA["intro"]`), para cuando la guía da una elección o condición ("usa SELLOTEX R si el muro
     escurre agua; si no, el GRIS" — sin ella la línea fija decía que se necesitaban los dos). Texto
