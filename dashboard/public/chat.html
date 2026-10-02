@@ -1047,11 +1047,11 @@
 
   .sheet-footer {
     flex-shrink: 0;
-    padding: 16px 20px calc(16px + env(safe-area-inset-bottom));
+    padding: 12px 20px calc(12px + env(safe-area-inset-bottom));
     border-top: 1px solid var(--divider);
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 8px;
   }
 
   .cart-total {
@@ -1061,11 +1061,12 @@
   }
 
   .cart-total span:first-child { font-size: 15px; color: var(--muted); }
-  .cart-total span:last-child { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
+  .cart-total span:last-child { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
 
   .cart-note {
-    margin: -6px 0 0;
-    font-size: 13px;
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.35;
     color: var(--muted);
   }
 
@@ -1076,7 +1077,7 @@
   }
 
   #cart-order-btn {
-    height: 54px;
+    height: 48px;
     border: none;
     border-radius: 14px;
     background: var(--accent);
@@ -1090,7 +1091,7 @@
   #cart-order-btn:disabled { opacity: 0.4; cursor: default; }
 
   #cart-continue-btn {
-    height: 40px;
+    height: 34px;
     border: none;
     background: transparent;
     color: var(--ink-2);
@@ -1319,7 +1320,7 @@
     <div class="sheet-footer">
       <div id="cart-coupon"></div>
       <div class="cart-total"><span>Total</span><span id="cart-total-amount">$0.00</span></div>
-      <p class="cart-note">Los precios finales, como meses sin intereses y diferentes planes de pago, se ven en el mostrador.</p>
+      <p class="cart-note">Para meses sin intereses, facturación y otros métodos de pago, completa la orden y en caja te preguntarán.</p>
       <p id="cart-error" class="cart-error" hidden></p>
       <button id="cart-order-btn" type="button" disabled>Ordenar y recoger en mostrador</button>
       <button id="cart-continue-btn" type="button">Seguir comprando</button>
