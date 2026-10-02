@@ -320,8 +320,19 @@ producto que sale en una ficha solo existe en la tienda si `search_catalog` lo e
   una cita nombra un producto (palabra de `_vocabulario_de_productos`) que la tienda tiene
   (`_nombrado_en_pagina` contra las citas: GRIS sí, BLANCO no) y ningún sku elegido lo trae, error
   con la lista (hasta 10) y el modelo escoge. Una vez por turno (`turno["aviso_tarjetas"]`), no gasta
-  intentos de citas y lo listado cuenta como buscado (`turno["sugeridas"]`). Solo las citas, no la
-  página entera: una página de catálogo nombra 20 productos. Log: `tarjetas que faltan`.
+  intentos de citas y lo listado cuenta como buscado (`turno["sugeridas"]`). Log: `tarjetas que faltan`.
+  **Desde 2026-10-02 el mismo aviso también revisa las páginas citadas completas** (todas, si citó
+  varias; renglón `en las páginas` del log): productos que esas páginas nombran, la tienda tiene y
+  las citas no. En producción («Fuentes y Espejos de Agua») citó "aplicar SELLOTEX GRIS" y no la frase
+  de la mezcla ("+ 2 lts de ACRYLTEX"), y el aditivo no salió ni con Sonnet: el modelo elige qué citar
+  y la frase de preparación no le parece "un producto a usar". Contra la página y no contra "el paso"
+  porque cada marca escribe sus pasos distinto. El código **no pone tarjetas**: el aviso le pide al
+  modelo que, si el producto se usa en el caso del cliente (mezclar, preparar, aplicar), cite la frase
+  y agregue el sku; si no aplica, lo deja fuera. Hasta 10 por aviso. Solo productos con nombre (palabra
+  del vocabulario de productos): un "aditivo" genérico sin nombre no se busca (decisión del usuario).
+  Costo: una llamada más (~$0.02 con Sonnet) cuando salta. Prueba en vivo (2026-10-02, $0.32 en 5
+  turnos): fuente, jardinera y azotea salen con ACRYLTEX; humedad (la guía no lo pide), sin él.
+  `test_aviso_de_productos_en_la_pagina` lo fija.
   En el mismo aviso, **variante dudosa** (`_variantes_dudosas`): la tarjeta no trae la variante que
   la cita escribe después del producto (palabras en MAYÚSCULAS, `_variante_en`; U.H. = "uh"). En
   producción la cita decía SELLOTEX "R" y salieron G GRIS y UH FINO GRIS: el filtro de página ignora

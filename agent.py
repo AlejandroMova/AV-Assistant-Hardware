@@ -1512,7 +1512,7 @@ def _variantes_que_no_hay(citas, catalogo, vocab):
     return faltan
 
 
-def _aviso_de_tarjetas(faltan, dudosas, por_sku):
+def _aviso_de_tarjetas(faltan, dudosas, por_sku, en_paginas=()):
     def renglon(w, r):
         dedo = f" (written differently from {w.upper()}: check it's the same product)" \
             if _trae_palabra(r["name"], w) == "dedo" else ""
@@ -1525,9 +1525,16 @@ def _aviso_de_tarjetas(faltan, dudosas, por_sku):
     for s, dice, w, hermanos in dudosas:
         partes.append(f"The guide says «{dice}», and you passed {s}: {por_sku[s]['name']}. This store has:\n"
                       + "\n".join(renglon(w, r) for r in hermanos))
-    return ("\n\n".join(partes) + "\n\nCall again with the same quotes. In `skus` put only the products the "
-            "quotes name, in the variant they name (these count as searched); if the store doesn't have that "
-            "variant, leave that product out — the salesperson confirms it.")
+    if en_paginas:
+        partes.append("The pages you quoted also name products this store has, and your quotes don't:\n"
+                      + "\n".join(renglon(w, r) for w, r in en_paginas)
+                      + "\nIf the guide uses one of them in the customer's case — to mix, prepare or apply "
+                      "something (an additive in the mix, a primer before a coat) — add a quote of the sentence "
+                      "that says so and its SKU. If it's for a situation the customer didn't describe, leave it out.")
+    return ("\n\n".join(partes) + "\n\nCall again" + (" with the same quotes" if not en_paginas else "")
+            + ". In `skus` put only the products the quotes name, in the variant they name (these count as "
+            "searched); if the store doesn't have that variant, leave that product out — the salesperson "
+            "confirms it.")
 
 
 async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas, skus=(), persist_image=None,
@@ -1666,11 +1673,21 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
         skus = [s for s in skus if s not in quitar]
     else:
         faltan = _faltan_en_tarjetas(encontradas, skus, store.catalog, store.catalog_by_sku, vocab)
-        if faltan or dudosas:
+        # Lo que nombran las páginas citadas y las citas no: el modelo decide si aplica, el código no pone
+        # tarjetas. En producción («Fuentes y Espejos de Agua») citó "aplicar SELLOTEX GRIS" y no la frase
+        # de la mezcla, "+ 2 lts de ACRYLTEX", y el aditivo no salió. Contra las páginas y no contra el
+        # paso: cada marca escribe sus pasos distinto. Cuenta la página entera: el renglón de antes ya
+        # solo mira las citas.
+        en_citas = set(_productos_del_cliente(" ".join(encontradas), vocab))
+        en_paginas = [(w, r) for w, r in _faltan_en_tarjetas([texto_citado], skus, store.catalog,
+                                                              store.catalog_by_sku, vocab) if w not in en_citas]
+        if faltan or dudosas or en_paginas:
             turno["aviso_tarjetas"] = True
-            turno["sugeridas"] = [r["sku"] for _, r in faltan] + [r["sku"] for d in dudosas for r in d[3]]
-            log.info("tarjetas que faltan: %r; variante dudosa: %r", [r["sku"] for _, r in faltan], [d[0] for d in dudosas])
-            raise ValueError(NADA_SE_MANDO + _aviso_de_tarjetas(faltan, dudosas, store.catalog_by_sku))
+            turno["sugeridas"] = ([r["sku"] for _, r in faltan + en_paginas]
+                                  + [r["sku"] for d in dudosas for r in d[3]])
+            log.info("tarjetas que faltan: %r; variante dudosa: %r; en las páginas: %r", [r["sku"] for _, r in faltan],
+                     [d[0] for d in dudosas], [r["sku"] for _, r in en_paginas])
+            raise ValueError(NADA_SE_MANDO + _aviso_de_tarjetas(faltan, dudosas, store.catalog_by_sku, en_paginas))
 
     tarjetas += [await show_product_card(store, s, _descripcion(descripciones, s), persist_image=persist_image)
                  for s in skus]

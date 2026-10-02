@@ -1988,6 +1988,74 @@ def test_loop_con_ficha():
     assert "SELLOTEX GRIS" in final["historial"][-1]["content"][0]["text"]
 
 
+def test_aviso_de_productos_en_la_pagina():
+    """Caso de producción («Fuentes y Espejos de Agua»): la cita dice SELLOTEX GRIS y la frase de la
+    mezcla, que no se citó, pide ACRYLTEX. Las páginas citadas nombran un producto que la tienda tiene sin
+    tarjeta: aviso UNA vez (cuenta como buscado) y el modelo decide; con la frase citada sale la tarjeta.
+    El código no la pone solo: si el modelo insiste sin citarla, no sale."""
+    pagina = {**_PAGINA_FICHA, "titulo": "Fuentes y Espejos de Agua", "texto": (
+        "4.- Aplicar como capa base, una mano de SELLOTEX GRIS, a razón de 1.20 kg/m2, utilizando cepillo ó brocha\n"
+        "de fibra gruesa. La hidratación del producto se logrará integrando en forma homogénea el contenido de un\n"
+        "saco de 25 kg. de producto en polvo con 6 lts. de agua limpia + 2 lts de ACRYLTEX el uso de este se\n"
+        "recomienda únicamente en la primera capa.")}
+    base = {"description": "", "category": "RETEX", "brand": "", "price": 100.0, "stock": 5, "unit": None,
+            "image": "", "manual_url": None}
+    catalogo = [{**base, "sku": "SELLOTEXG", "name": "SELLOTEX G GRIS 25 KG IMPER CEMENTICIO"},
+                {**base, "sku": "ACRYLTEX", "name": "ACRYLTEX 2 Lts ADITIVO BOND CONCRETO"},
+                *({**base, "sku": f"X{i}", "name": f"BROCHA PELO {i} PULG"} for i in range(8))]
+    st = _fake_store(catalogo)
+    st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Fuentes y Espejos de Agua",
+                      "productos": ["SELLOTEX", "ACRYLTEX"]}]
+    capa = ["Aplicar como capa base, una mano de SELLOTEX GRIS, a razón de 1.20 kg/m2"]
+    mezcla = ["con 6 lts. de agua limpia + 2 lts de ACRYLTEX el uso de este se recomienda únicamente en la primera capa"]
+    restaurar = _revisor_falso()
+
+    def turno_buscado():
+        t = agent.nuevo_turno()
+        t["fichas"].append(pagina)
+        t["grupos"] += agent.search_catalog_queries(st, ["sellotex"])
+        return t
+
+    def con_ficha(turno, citas, skus):
+        return asyncio.run(agent.mandar_a_vendedor_con_ficha(st, turno, "doc-1", 2, citas, skus))
+
+    try:
+        turno = turno_buscado()
+        try:
+            con_ficha(turno, capa, ["SELLOTEXG"])
+            raise AssertionError("no avisó del ACRYLTEX de la página")
+        except ValueError as e:
+            assert "ACRYLTEX" in str(e) and "SELLOTEXG" not in str(e) and "BROCHA" not in str(e)
+        assert turno["rechazos_citas"] == 0 and "ACRYLTEX" in turno["sugeridas"]
+        # Lo cita y lo agrega: sale su tarjeta (contó como buscado).
+        fin = con_ficha(turno, capa + mezcla, ["SELLOTEXG", "ACRYLTEX"])
+        assert [c["sku"] for c in fin["cards"]] == ["SELLOTEXG", "ACRYLTEX"]
+        # Después del aviso, decide que no aplica: sale sin el aditivo, sin otro aviso.
+        turno = turno_buscado()
+        try:
+            con_ficha(turno, capa, ["SELLOTEXG"])
+        except ValueError:
+            pass
+        assert [c["sku"] for c in con_ficha(turno, capa, ["SELLOTEXG"])["cards"]] == ["SELLOTEXG"]
+        # Mismo aviso en el notebook.
+        t_nb = NB["nuevo_turno"]()
+        t_nb["fichas"].append(pagina)
+        t_nb["sugeridas"] = ["SELLOTEXG"]
+        cat_nb, por_sku_nb, docs_nb = list(NB["CATALOG"]), dict(NB["CATALOG_BY_SKU"]), list(NB["store_documentos"])
+        NB["CATALOG"][:], NB["store_documentos"][:] = catalogo, st.documentos
+        NB["CATALOG_BY_SKU"].clear(), NB["CATALOG_BY_SKU"].update(st.catalog_by_sku)
+        try:
+            NB["mandar_a_vendedor_con_ficha"](t_nb, "doc-1", 2, capa, ["SELLOTEXG"])
+            raise AssertionError("el notebook no avisó del ACRYLTEX")
+        except ValueError as e:
+            assert "ACRYLTEX" in str(e)
+        finally:
+            NB["CATALOG"][:], NB["store_documentos"][:] = cat_nb, docs_nb
+            NB["CATALOG_BY_SKU"].clear(), NB["CATALOG_BY_SKU"].update(por_sku_nb)
+    finally:
+        restaurar()
+
+
 def test_tope_de_busquedas_con_fichas():
     """Después de consultar_fichas, 2 search_catalog en el turno; la tercera se rechaza (los productos
     los nombra la guía: están o no). Las de antes de consultar y los turnos sin fichas no tienen tope.
@@ -2453,6 +2521,7 @@ if __name__ == "__main__":
     test_candados_garantia_y_precio()
     test_respaldo_con_ficha()
     test_loop_con_ficha()
+    test_aviso_de_productos_en_la_pagina()
     test_tope_de_busquedas_con_fichas()
     test_fichas_con_sonnet()
     test_saludo_despues_de_buscar()
