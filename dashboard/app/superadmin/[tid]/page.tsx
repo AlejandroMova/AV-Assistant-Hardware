@@ -15,6 +15,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { ClearErrorParam } from "./clear-error-param";
 import { createStore, createUser, deleteUser, updatePlan, updateStatus, updateCredits } from "../actions";
 
 export const dynamic = "force-dynamic";
@@ -310,6 +311,7 @@ export default async function TenantDetail({
           {searchParams.error && (
             <Alert variant="destructive" className="mb-3 max-w-md">
               <AlertDescription>{searchParams.error}</AlertDescription>
+              <ClearErrorParam />
             </Alert>
           )}
           <form action={addUser} className="grid max-w-md gap-2.5">
