@@ -853,6 +853,8 @@
 
   #coupon-msg.error { color: #DC2626; }
 
+  #coupon-dialog .sheet-header { align-items: center; }
+
   #cart-coupon {
     display: flex;
     flex-direction: column;
@@ -1117,7 +1119,7 @@
     padding: calc(6px + env(safe-area-inset-top)) 12px 6px;
   }
 
-  #ticket-close-btn {
+  #ticket-close-btn, #coupon-close-btn {
     width: 40px;
     height: 40px;
     border: none;
@@ -1328,6 +1330,7 @@
     <div class="sheet-handle"><span></span></div>
     <div class="sheet-header">
       <span class="sheet-title">Cupón</span>
+      <button id="coupon-close-btn" type="button" aria-label="Cerrar">✕</button>
     </div>
     <form id="coupon-form" class="coupon-form">
       <input id="coupon-input" type="text" maxlength="40" autocomplete="off" autocapitalize="characters"
@@ -1844,6 +1847,7 @@
     if (e.target === couponDialog) couponDialog.close();
   });
   couponDialog.addEventListener("close", () => couponDialog.classList.remove("open"));
+  document.getElementById("coupon-close-btn").addEventListener("click", () => couponDialog.close());
 
   couponForm.addEventListener("submit", async (e) => {
     e.preventDefault();
