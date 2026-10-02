@@ -71,6 +71,12 @@ function OrderCard({
             </li>
           ))}
         </ul>
+        {Number(order.discount) > 0 && (
+          <p className="flex justify-between gap-3 text-sm text-muted-foreground">
+            <span>Cupón {order.coupon_code}</span>
+            <span>−{money(order.discount)}</span>
+          </p>
+        )}
         <p className="text-right text-sm font-semibold text-foreground">{money(order.total)}</p>
         {order.taken_by && (
           <p className="text-xs text-muted-foreground">Tomada por {order.taken_by}</p>

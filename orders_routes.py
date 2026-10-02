@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 import auth
+import coupons_routes
 import db
 
 log = logging.getLogger("altavision.orders")
@@ -42,6 +43,7 @@ class OrderIn(BaseModel):
     token: str
     session_id: str | None = None
     items: list[OrderItemIn] = Field(min_length=1, max_length=MAX_ITEMS)
+    coupon: str | None = Field(None, max_length=40)
 
 
 class CartAddIn(BaseModel):
@@ -89,8 +91,23 @@ async def create_order(body: OrderIn):
         lines = build_lines(store.catalog_by_sku, body.items)
     except ValueError as e:
         raise HTTPException(422, str(e))
-    row = await db.create_order(store.id, body.session_id, lines, _total(lines))
-    return {"number": row["number"], "total": float(row["total"])}
+    subtotal = _total(lines)
+    coupon, discount = None, 0.0
+    if body.coupon:
+        coupon = await coupons_routes.buscar(store.id, body.coupon)
+        try:
+            discount = coupons_routes.descuento(coupon, subtotal, coupons_routes.hoy())
+        except ValueError as e:
+            # 409 y no 422: chat.html distingue "el cupón ya no aplica" (lo quita y
+            # avisa) de un carrito inválido.
+            raise HTTPException(409, str(e))
+    try:
+        row = await db.create_order(
+            store.id, body.session_id, lines, round(subtotal - discount, 2), coupon, discount
+        )
+    except LookupError as e:
+        raise HTTPException(409, str(e))
+    return {"number": row["number"], "total": float(row["total"]), "discount": float(row["discount"])}
 
 
 @public_router.post("/public/cart", status_code=204)
@@ -145,7 +162,7 @@ async def list_orders(user: dict = Depends(auth.current_user), tenant_id: str | 
     # arrastrar el historial completo (eso es cosa de /stats).
     tid = await _tenant_id(user, tenant_id)
     return await db.query(
-        "SELECT o.id, o.number, o.lines, o.total, o.status, o.taken_by, o.taken_at,"
+        "SELECT o.id, o.number, o.lines, o.total, o.coupon_code, o.discount, o.status, o.taken_by, o.taken_at,"
         "       o.completed_at, o.created_at, s.name AS store_name"
         "  FROM orders o JOIN stores s ON s.id = o.store_id"
         " WHERE s.tenant_id = %s"

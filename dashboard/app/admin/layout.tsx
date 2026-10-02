@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { LayoutDashboard, Package, Palette, BarChart3, Printer, ClipboardList, Users2 } from "lucide-react";
+import { LayoutDashboard, Package, Palette, BarChart3, Printer, ClipboardList, Users2, TicketPercent } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { SupportButton } from "./support-button";
@@ -19,6 +19,7 @@ const NAV = [
   { href: "/admin/analitica", label: "Analítica", icon: <BarChart3 className={ICON} /> },
   { href: "/admin/impresos", label: "QR y cartel", icon: <Printer className={ICON} /> },
   { href: "/admin/ordenes", label: "Órdenes", icon: <ClipboardList className={ICON} /> },
+  { href: "/admin/cupones", label: "Cupones", icon: <TicketPercent className={ICON} /> },
   { href: "/admin/equipo", label: "Equipo", icon: <Users2 className={ICON} /> },
 ];
 

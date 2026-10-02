@@ -14,6 +14,8 @@ export type Order = {
   number: number;
   lines: OrderLine[];
   total: number;
+  coupon_code: string | null;
+  discount: number;
   status: "pending" | "taken" | "completed";
   taken_by: string | null;
   taken_at: string | null;

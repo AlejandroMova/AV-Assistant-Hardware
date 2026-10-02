@@ -25,6 +25,7 @@ import assets_routes  # noqa: E402
 import auth  # noqa: E402 — leen env a nivel módulo; van después de load_dotenv()
 import branding_routes  # noqa: E402
 import catalog_routes  # noqa: E402
+import coupons_routes  # noqa: E402
 import costos  # noqa: E402
 import db  # noqa: E402
 import documentos_routes  # noqa: E402
@@ -74,6 +75,8 @@ app.include_router(quoting_routes.router)  # Q1: cotizaciones bajo /api/quotes
 app.include_router(orders_routes.router)        # órdenes (admin/user) bajo /api/orders
 app.include_router(orders_routes.public_router) # POST /public/orders — lo llama el cliente desde chat.html
 app.include_router(team_routes.router)          # alta/baja de empleados bajo /api/team
+app.include_router(coupons_routes.router)        # cupones por tienda bajo /api/coupons (admin)
+app.include_router(coupons_routes.public_router) # POST /public/coupons/check — lo llama chat.html
 app.include_router(documentos_routes.router)        # M13: fichas técnicas en PDF bajo /api/admin
 app.include_router(documentos_routes.subida_router) # subir/extraer PDF: directo del navegador, con ticket
 app.include_router(documentos_routes.public_router) # GET /public/documentos/{id}.pdf — el link del chat

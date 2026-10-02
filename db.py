@@ -638,17 +638,29 @@ async def charge_quote(tenant_id, quote_id) -> int:
             return row["credits"]
 
 
-async def create_order(store_id, session_id, lines, total) -> dict:
+async def create_order(store_id, session_id, lines, total, coupon=None, discount=0.0) -> dict:
     """Saca folio (order_seq) e inserta la orden, TODO en una transacción — mismo
     patrón que create_quote, sin la parte de créditos: una orden no cobra nada.
 
     El UPDATE de order_seq y el INSERT van en la misma transacción con el lock de
     la fila de stores, así que dos clientes ordenando a la vez en la misma tienda
-    no pueden sacar el mismo #N."""
+    no pueden sacar el mismo #N.
+
+    `coupon` (fila de coupons, ya validada por coupons_routes.descuento): su uso se
+    cuenta en la misma transacción, con el máximo DENTRO del UPDATE — dos clientes
+    con el último uso no pasan los dos. Si ya no queda, LookupError y no hay orden."""
     from psycopg.types.json import Jsonb
 
     async with pool.connection() as conn:
         async with conn.transaction():
+            if coupon is not None:
+                cur = await conn.execute(
+                    "UPDATE coupons SET uses = uses + 1 WHERE id = %s AND active"
+                    " AND (max_uses IS NULL OR uses < max_uses) RETURNING id",
+                    (coupon["id"],),
+                )
+                if await cur.fetchone() is None:
+                    raise LookupError("Este cupón ya no está disponible")
             cur = await conn.execute(
                 "UPDATE stores SET order_seq = order_seq + 1 WHERE id = %s"
                 " RETURNING order_seq",
@@ -658,9 +670,10 @@ async def create_order(store_id, session_id, lines, total) -> dict:
             if row is None:
                 raise LookupError("store not found")
             cur = await conn.execute(
-                "INSERT INTO orders (store_id, number, session_id, lines, total)"
-                " VALUES (%s, %s, %s, %s, %s) RETURNING id, number, total, created_at",
-                (store_id, row["order_seq"], session_id, Jsonb(lines), total),
+                "INSERT INTO orders (store_id, number, session_id, lines, total, coupon_code, discount)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id, number, total, discount, created_at",
+                (store_id, row["order_seq"], session_id, Jsonb(lines), total,
+                 coupon["code"] if coupon else None, discount),
             )
             return await cur.fetchone()
 

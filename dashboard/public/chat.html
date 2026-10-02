@@ -125,6 +125,27 @@
 
   #cart-btn svg { width: 22px; height: 22px; }
 
+  #coupon-btn {
+    flex-shrink: 0;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid currentColor;
+    border-radius: 16px;
+    background: transparent;
+    color: inherit;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    cursor: pointer;
+  }
+
+  #coupon-btn.applied {
+    background: var(--navbar-text);
+    color: var(--navbar-bg);
+    border-color: var(--navbar-text);
+  }
+
   .cart-count {
     position: absolute;
     top: 6px;
@@ -776,8 +797,8 @@
     background: rgba(17, 17, 20, 0.45);
   }
 
-  /* Carrito: hoja inferior. */
-  #cart-dialog {
+  /* Carrito y cupón: hojas inferiores. */
+  #cart-dialog, #coupon-dialog {
     margin: auto 0 0;
     width: 100%;
     max-width: 720px;
@@ -787,8 +808,95 @@
     transition: transform 280ms cubic-bezier(.2, .8, .2, 1);
   }
 
-  #cart-dialog[open] { display: flex; flex-direction: column; }
-  #cart-dialog.open { transform: translateY(0); }
+  #cart-dialog[open], #coupon-dialog[open] { display: flex; flex-direction: column; }
+  #cart-dialog.open, #coupon-dialog.open { transform: translateY(0); }
+
+  .coupon-form {
+    display: flex;
+    gap: 8px;
+    padding: 0 20px;
+  }
+
+  #coupon-input {
+    flex: 1;
+    min-width: 0;
+    height: 48px;
+    padding: 0 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    font-family: inherit;
+    font-size: 16px; /* 16px: iOS no hace zoom al enfocar */
+    text-transform: uppercase;
+  }
+
+  #coupon-apply-btn {
+    height: 48px;
+    padding: 0 18px;
+    border: none;
+    border-radius: 12px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  #coupon-apply-btn:disabled { opacity: 0.4; cursor: default; }
+
+  #coupon-msg {
+    min-height: 20px;
+    margin: 10px 20px calc(20px + env(safe-area-inset-bottom));
+    font-size: 14px;
+    color: var(--ok);
+  }
+
+  #coupon-msg.error { color: #DC2626; }
+
+  #cart-coupon {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .cart-coupon-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    font-size: 15px;
+    color: var(--muted);
+  }
+
+  .cart-coupon-row.discount { color: var(--ok); font-weight: 600; }
+
+  .cart-coupon-link, .cart-coupon-remove {
+    border: none;
+    background: none;
+    padding: 0;
+    color: var(--ink-2);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
+  .cart-coupon-link { align-self: flex-start; }
+  .cart-coupon-remove { margin-left: 8px; font-size: 13px; color: var(--muted); }
+
+  .cart-coupon-note {
+    margin: 0;
+    font-size: 13px;
+    color: var(--warn-text);
+  }
+
+  .coupon-hint {
+    flex-shrink: 0;
+    margin: -6px 16px 0;
+    font-size: 12px;
+    color: var(--muted);
+  }
 
   .sheet-handle {
     flex-shrink: 0;
@@ -952,6 +1060,12 @@
 
   .cart-total span:first-child { font-size: 15px; color: var(--muted); }
   .cart-total span:last-child { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
+
+  .cart-note {
+    margin: -6px 0 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
 
   .cart-error {
     margin: 0;
@@ -1147,6 +1261,7 @@
         <span id="brand-name"></span>
         <span id="brand-status">Asistente en línea</span>
       </div>
+      <button id="coupon-btn" type="button">CUPÓN</button>
       <button id="cart-btn" type="button" aria-label="Carrito">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1200,11 +1315,26 @@
     </div>
     <div id="cart-items" class="sheet-list"></div>
     <div class="sheet-footer">
+      <div id="cart-coupon"></div>
       <div class="cart-total"><span>Total</span><span id="cart-total-amount">$0.00</span></div>
+      <p class="cart-note">Los precios finales, como meses sin intereses y diferentes planes de pago, se ven en el mostrador.</p>
       <p id="cart-error" class="cart-error" hidden></p>
       <button id="cart-order-btn" type="button" disabled>Ordenar y recoger en mostrador</button>
       <button id="cart-continue-btn" type="button">Seguir comprando</button>
     </div>
+  </dialog>
+
+  <dialog id="coupon-dialog">
+    <div class="sheet-handle"><span></span></div>
+    <div class="sheet-header">
+      <span class="sheet-title">Cupón</span>
+    </div>
+    <form id="coupon-form" class="coupon-form">
+      <input id="coupon-input" type="text" maxlength="40" autocomplete="off" autocapitalize="characters"
+             spellcheck="false" placeholder="Escribe tu cupón" aria-label="Cupón" required>
+      <button id="coupon-apply-btn" type="submit">Aplicar</button>
+    </form>
+    <p id="coupon-msg" role="status"></p>
   </dialog>
 
   <dialog id="ticket-dialog">
@@ -1378,6 +1508,19 @@
   const cartBarCountEl = document.getElementById("cart-bar-count");
   const cartBarTotalEl = document.getElementById("cart-bar-total");
 
+  const cartCouponEl = document.getElementById("cart-coupon");
+  const couponBtn = document.getElementById("coupon-btn");
+  const couponDialog = document.getElementById("coupon-dialog");
+  const couponForm = document.getElementById("coupon-form");
+  const couponInput = document.getElementById("coupon-input");
+  const couponApplyBtn = document.getElementById("coupon-apply-btn");
+  const couponMsgEl = document.getElementById("coupon-msg");
+
+  // Cupón: en memoria como el carrito (refresh = sin cupón). {code, kind, value,
+  // min_total} de /public/coupons/check. Aquí solo se MUESTRA el descuento; el que
+  // vale lo recalcula el backend al crear la orden (coupons_routes.descuento).
+  let COUPON = null;
+
   const ticketDialog = document.getElementById("ticket-dialog");
   const ticketNumberEl = document.getElementById("ticket-number");
   const ticketStoreEl = document.getElementById("ticket-store");
@@ -1398,6 +1541,23 @@
     return count;
   }
 
+  // Misma cuenta que coupons_routes.descuento; abajo de la compra mínima, 0.
+  function cartDiscount() {
+    if (!COUPON) return 0;
+    const subtotal = cartTotal();
+    if (COUPON.min_total != null && subtotal < COUPON.min_total) return 0;
+    const d = COUPON.kind === "percent" ? (subtotal * COUPON.value) / 100 : Math.min(COUPON.value, subtotal);
+    return Math.round(d * 100) / 100;
+  }
+
+  function cartFinal() {
+    return cartTotal() - cartDiscount();
+  }
+
+  function couponLabel() {
+    return COUPON.kind === "percent" ? `${COUPON.code} (−${COUPON.value}%)` : COUPON.code;
+  }
+
   function updateCartBadge() {
     const count = cartCount();
     cartCountEl.textContent = count > 0 ? String(count) : "";
@@ -1412,7 +1572,7 @@
     appEl.classList.toggle("has-cart-bar", visible);
     if (!visible) return;
     cartBarCountEl.textContent = `${count} producto${count === 1 ? "" : "s"}`;
-    cartBarTotalEl.textContent = money(cartTotal());
+    cartBarTotalEl.textContent = money(cartFinal());
     if (pulse) {
       cartBarEl.classList.add("pulse");
       setTimeout(() => cartBarEl.classList.remove("pulse"), 250);
@@ -1614,9 +1774,106 @@
       cartItemsEl.appendChild(warn);
     }
 
-    cartTotalEl.textContent = money(cartTotal());
+    renderCartCoupon();
+    cartTotalEl.textContent = money(cartFinal());
     cartOrderBtn.disabled = CART.size === 0;
   }
+
+  // Arriba del total: sin cupón, el link para ponerlo; con cupón, subtotal y descuento
+  // en renglón aparte (los precios de los productos no cambian).
+  function renderCartCoupon() {
+    cartCouponEl.innerHTML = "";
+    if (!COUPON) {
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "cart-coupon-link";
+      link.textContent = "¿Tienes un cupón?";
+      link.addEventListener("click", openCouponDialog);
+      cartCouponEl.appendChild(link);
+      return;
+    }
+    const subtotal = cartTotal();
+    cartCouponEl.appendChild(couponRow("Subtotal", money(subtotal)));
+    const row = couponRow(`Cupón ${couponLabel()}`, "−" + money(cartDiscount()));
+    row.classList.add("discount");
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "cart-coupon-remove";
+    remove.textContent = "Quitar";
+    remove.addEventListener("click", () => setCoupon(null));
+    row.firstChild.appendChild(remove);
+    cartCouponEl.appendChild(row);
+    if (COUPON.min_total != null && subtotal < COUPON.min_total) {
+      const note = document.createElement("p");
+      note.className = "cart-coupon-note";
+      note.textContent = `Agrega ${money(COUPON.min_total - subtotal)} más para usar el cupón (compra mínima ${money(COUPON.min_total)}).`;
+      cartCouponEl.appendChild(note);
+    }
+  }
+
+  function couponRow(label, amount) {
+    const row = document.createElement("div");
+    row.className = "cart-coupon-row";
+    const l = document.createElement("span");
+    l.textContent = label;
+    const a = document.createElement("span");
+    a.textContent = amount;
+    row.append(l, a);
+    return row;
+  }
+
+  function setCoupon(coupon) {
+    COUPON = coupon;
+    couponBtn.classList.toggle("applied", !!COUPON);
+    couponBtn.textContent = COUPON ? "CUPÓN ✓" : "CUPÓN";
+    updateCartBar();
+    if (cartDialog.open) renderCart();
+  }
+
+  function openCouponDialog() {
+    couponInput.value = COUPON ? COUPON.code : "";
+    couponMsgEl.textContent = "";
+    couponMsgEl.classList.remove("error");
+    couponApplyBtn.disabled = false;
+    couponDialog.showModal();
+    requestAnimationFrame(() => couponDialog.classList.add("open"));
+  }
+
+  couponBtn.addEventListener("click", openCouponDialog);
+  couponDialog.addEventListener("click", (e) => {
+    if (e.target === couponDialog) couponDialog.close();
+  });
+  couponDialog.addEventListener("close", () => couponDialog.classList.remove("open"));
+
+  couponForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const code = couponInput.value.trim();
+    if (!code) return;
+    couponApplyBtn.disabled = true;
+    couponMsgEl.classList.remove("error");
+    couponMsgEl.textContent = "";
+    try {
+      const res = await fetch(`${API_URL}/public/coupons/check`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, code }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        couponMsgEl.textContent = typeof data.detail === "string" ? data.detail : "Cupón no válido";
+        couponMsgEl.classList.add("error");
+        couponApplyBtn.disabled = false;
+        return;
+      }
+      setCoupon(data);
+      couponMsgEl.textContent = "¡Listo! Verás el descuento en el carrito.";
+      setTimeout(() => couponDialog.close(), 1200);
+    } catch (err) {
+      couponMsgEl.textContent = "No se pudo revisar el cupón. Intenta de nuevo.";
+      couponMsgEl.classList.add("error");
+      couponApplyBtn.disabled = false;
+    }
+  });
 
   cartBtn.addEventListener("click", openCartDialog);
   cartBarEl.addEventListener("click", openCartDialog);
@@ -1646,21 +1903,33 @@
           token,
           session_id: sessionId,
           items: lines.map((it) => ({ sku: it.sku, qty: it.qty })),
+          coupon: COUPON ? COUPON.code : null,
         }),
       });
+      if (res.status === 409) {
+        // El cupón ya no aplica (venció, se agotó, compra mínima): se quita y el
+        // cliente decide si ordena sin él.
+        const detail = (await res.json().catch(() => ({}))).detail;
+        setCoupon(null);
+        cartErrorEl.textContent = `${typeof detail === "string" ? detail : "El cupón ya no aplica"}. Lo quitamos: revisa tu total y vuelve a ordenar.`;
+        cartErrorEl.hidden = false;
+        return;
+      }
       if (!res.ok) throw new Error("http " + res.status);
       const data = await res.json();
+      const couponCode = COUPON ? COUPON.code : "";
+      setCoupon(null); // un cupón por orden: ya se contó su uso
       CART.clear();
       updateCartBadge();
       syncProductRows();
       updateCartBar();
       cartDialog.close();
-      showTicket(data.number, data.total, lines);
+      showTicket(data.number, data.total, lines, data.discount, couponCode);
       // Queda en el historial del chat aunque el cliente cierre el ticket o
       // siga comprando — no depende de que el modal (que sí desaparece) siga abierto.
       addMessage(
         "assistant",
-        `✅ Tu orden **#${data.number}** (${money(data.total)}) está lista. Pasa al mostrador con tu número.`,
+        `✅ Tu orden **#${data.number}** (${money(data.total)}${data.discount > 0 ? `, con ${money(data.discount)} de descuento` : ""}) está lista. Pasa al mostrador con tu número.`,
       );
     } catch (err) {
       cartErrorEl.textContent = "No se pudo enviar tu orden. Intenta de nuevo.";
@@ -1670,7 +1939,7 @@
     }
   });
 
-  function showTicket(number, total, lines) {
+  function showTicket(number, total, lines, discount, couponCode) {
     ticketNumberEl.textContent = "#" + number;
     ticketTotalEl.textContent = money(total);
     const time = new Date().toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -1686,6 +1955,16 @@
       row.append(name, subtotal);
       ticketLinesEl.appendChild(row);
     });
+    if (discount > 0) {
+      const row = document.createElement("div");
+      row.className = "ticket-line";
+      const name = document.createElement("span");
+      name.textContent = `Cupón ${couponCode}`;
+      const amount = document.createElement("span");
+      amount.textContent = "−" + money(discount);
+      row.append(name, amount);
+      ticketLinesEl.appendChild(row);
+    }
     ticketDialog.showModal();
   }
 
@@ -1846,6 +2125,14 @@
       group.appendChild(buildProductRow(card));
     });
     messagesEl.appendChild(group);
+    // Los precios de las tarjetas no cambian con el cupón (puede ser fijo o tener
+    // compra mínima): solo se avisa dónde se ve el total final.
+    if (COUPON) {
+      const hint = document.createElement("p");
+      hint.className = "coupon-hint";
+      hint.textContent = "Los precios finales con tu cupón se ven en el carrito.";
+      messagesEl.appendChild(hint);
+    }
     syncProductRows();
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
