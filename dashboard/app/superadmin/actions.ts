@@ -101,6 +101,11 @@ export async function createUser(tid: string, formData: FormData) {
   redirect(`/superadmin/${tid}${error ? `?error=${encodeURIComponent(error)}` : ""}`);
 }
 
+export async function deleteUser(tid: string, email: string) {
+  await apiDelete(`/api/admin/tenants/${tid}/users/${encodeURIComponent(email)}`);
+  revalidatePath(`/superadmin/${tid}`);
+}
+
 // M6: solo el superadmin cambia el plan de un tenant.
 export async function updatePlan(tid: string, formData: FormData) {
   await apiPut(`/api/admin/tenants/${tid}/plan`, { plan: formData.get("plan") });

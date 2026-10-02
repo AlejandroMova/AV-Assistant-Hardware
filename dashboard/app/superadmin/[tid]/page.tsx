@@ -15,7 +15,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { createStore, createUser, updatePlan, updateStatus, updateCredits } from "../actions";
+import { createStore, createUser, deleteUser, updatePlan, updateStatus, updateCredits } from "../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -274,6 +274,7 @@ export default async function TenantDetail({
               <TableHead>Rol</TableHead>
               <TableHead>Tiendas</TableHead>
               <TableHead>Auth0</TableHead>
+              <TableHead />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -283,11 +284,16 @@ export default async function TenantDetail({
                 <TableCell>{u.role}</TableCell>
                 <TableCell>{u.store_names.length ? u.store_names.join(", ") : "—"}</TableCell>
                 <TableCell>{u.auth0_sub ? "enlazado" : "pendiente"}</TableCell>
+                <TableCell className="text-right">
+                  <form action={deleteUser.bind(null, tid, u.email)}>
+                    <Button type="submit" variant="outline" size="sm">Borrar</Button>
+                  </form>
+                </TableCell>
               </TableRow>
             ))}
             {tenant.users.length === 0 && (
               <TableRow>
-                <TableCell colSpan={4} className="text-muted-foreground">
+                <TableCell colSpan={5} className="text-muted-foreground">
                   Sin usuarios.
                 </TableCell>
               </TableRow>

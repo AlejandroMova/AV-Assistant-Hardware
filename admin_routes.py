@@ -313,6 +313,19 @@ async def create_user(body: UserIn):
     return row
 
 
+@router.delete("/tenants/{tid}/users/{email}", status_code=204)
+async def delete_user(tid: str, email: str):
+    # Atado al tenant: desde la pantalla de un tenant no se borra a un superadmin
+    # ni a alguien de otro. user_stores se va por el ON DELETE CASCADE.
+    # ponytail: la cuenta de Auth0 se queda — sin fila en `users` auth.py ya le da
+    # 403, y si se vuelve a dar de alta, invite_user acepta el 409 de Auth0.
+    n = await db.execute(
+        "DELETE FROM users WHERE email = %s AND tenant_id = %s", (email.strip().lower(), tid)
+    )
+    if not n:
+        raise HTTPException(404, "usuario no encontrado")
+
+
 @router.put("/tenants/{tid}/plan")
 async def update_plan(tid: str, body: PlanIn):
     # M6: solo el superadmin cambia el plan (el router entero cuelga de
