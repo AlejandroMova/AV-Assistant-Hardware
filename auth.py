@@ -206,7 +206,11 @@ async def invite_user(email: str, locale: str = "es") -> str:
                 json={
                     "email": email,
                     "connection": AUTH0_DB_CONNECTION,
-                    "password": secrets.token_urlsafe(24),
+                    # Nadie la usa (el usuario pone la suya con el correo), pero
+                    # tiene que pasar la Password Policy de Auth0: en "Excellent"
+                    # exige minúsculas, mayúsculas, números y símbolos, y
+                    # token_urlsafe solo no los trae todos 1 de cada 3 veces.
+                    "password": secrets.token_urlsafe(24) + "Aa1!",
                     # true, no false: Auth0 manda el correo de verificación solo
                     # cuando el usuario queda sin verificar — al admin lo invita
                     # el superadmin, ya sabemos que el email es real, y a nadie
@@ -227,7 +231,9 @@ async def invite_user(email: str, locale: str = "es") -> str:
             )
             change_r.raise_for_status()
         except httpx.HTTPError as e:
-            log.warning("invite_user falló para %s: %s", email, e)
+            # El motivo real ("Password is too weak", etc.) viene en el cuerpo, no en e.
+            body = e.response.text if isinstance(e, httpx.HTTPStatusError) else ""
+            log.warning("invite_user falló para %s: %s %s", email, e, body)
             return f"error: {e}"
     return "correo enviado"
 

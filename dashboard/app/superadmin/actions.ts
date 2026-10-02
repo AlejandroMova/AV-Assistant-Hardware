@@ -82,11 +82,19 @@ export async function createUser(tid: string, formData: FormData) {
     });
     // El usuario ya quedó pre-autorizado — esto solo avisa si el correo de
     // invitación de Auth0 no salió.
-    if (auth0_invite.startsWith("error:")) error = `No se pudo enviar el correo de invitación: ${auth0_invite}`;
+    if (auth0_invite.startsWith("error:")) error = "El usuario quedó autorizado, pero no se pudo enviar el correo de invitación.";
   } catch (e) {
-    // apiPost lanza "<path> -> <status> <body>"; 409 = el email ya existe en `users`.
-    const msg = String(e);
-    error = msg.includes("-> 409") ? "Ese usuario ya fue creado." : msg;
+    // apiPost lanza "<path> -> <status> <body>"; al usuario solo le enseñamos el
+    // `detail` del backend. 409 = el email ya existe en `users`.
+    const [, status, body] = (e instanceof Error ? e.message : "").match(/-> (\d+) ([\s\S]*)$/) ?? [];
+    let detail: unknown;
+    try {
+      detail = JSON.parse(body).detail;
+    } catch {}
+    error =
+      status === "409" ? "Ese usuario ya fue creado."
+      : typeof detail === "string" ? detail.charAt(0).toUpperCase() + detail.slice(1) + "."
+      : "No se pudo crear el usuario.";
   }
   revalidatePath(`/superadmin/${tid}`);
   // redirect lanza, por eso va fuera del try. Sin ?error= limpia el aviso anterior.
