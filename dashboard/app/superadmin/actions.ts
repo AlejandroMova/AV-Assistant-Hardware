@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { apiDelete, apiPost, apiPut, apiUpload } from "@/lib/api";
 
 // ponytail: si el POST falla (slug duplicado, etc.) la acción lanza y Next pinta
@@ -69,19 +70,27 @@ export async function deleteAsset(storeId: string, assetId: string) {
 }
 
 export async function createUser(tid: string, formData: FormData) {
-  const { auth0_invite } = await apiPost<{ auth0_invite: string }>("/api/admin/users", {
-    email: formData.get("email"),
-    // admin o user (empleado, solo tablero de órdenes) — superadmins se siembran
-    // en db.migrate(), no desde esta pantalla.
-    role: formData.get("role") || "admin",
-    tenant_id: tid,
-    store_ids: formData.getAll("store_ids"),
-  });
+  let error = "";
+  try {
+    const { auth0_invite } = await apiPost<{ auth0_invite: string }>("/api/admin/users", {
+      email: formData.get("email"),
+      // admin o user (empleado, solo tablero de órdenes) — superadmins se siembran
+      // en db.migrate(), no desde esta pantalla.
+      role: formData.get("role") || "admin",
+      tenant_id: tid,
+      store_ids: formData.getAll("store_ids"),
+    });
+    // El usuario ya quedó pre-autorizado — esto solo avisa si el correo de
+    // invitación de Auth0 no salió.
+    if (auth0_invite.startsWith("error:")) error = `No se pudo enviar el correo de invitación: ${auth0_invite}`;
+  } catch (e) {
+    // apiPost lanza "<path> -> <status> <body>"; 409 = el email ya existe en `users`.
+    const msg = String(e);
+    error = msg.includes("-> 409") ? "Ese usuario ya fue creado." : msg;
+  }
   revalidatePath(`/superadmin/${tid}`);
-  // El usuario ya quedó pre-autorizado (eso no falló, o ya habría tronado arriba)
-  // — esto solo avisa si el correo de invitación de Auth0 no salió, mismo patrón
-  // de "lanza y que Next pinte el error boundary" del resto de esta pantalla.
-  if (auth0_invite.startsWith("error:")) throw new Error(`No se pudo enviar el correo de invitación: ${auth0_invite}`);
+  // redirect lanza, por eso va fuera del try. Sin ?error= limpia el aviso anterior.
+  redirect(`/superadmin/${tid}${error ? `?error=${encodeURIComponent(error)}` : ""}`);
 }
 
 // M6: solo el superadmin cambia el plan de un tenant.

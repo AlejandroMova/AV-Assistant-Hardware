@@ -45,7 +45,13 @@ const selectClass =
   "h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 const dateClass = selectClass;
 
-export default async function TenantDetail({ params }: { params: { tid: string } }) {
+export default async function TenantDetail({
+  params,
+  searchParams,
+}: {
+  params: { tid: string };
+  searchParams: { error?: string };
+}) {
   const { tid } = params;
   let tenant: Tenant | null = null;
   let stores: Store[] = [];
@@ -295,6 +301,11 @@ export default async function TenantDetail({ params }: { params: { tid: string }
           <CardTitle className="text-base">Nuevo usuario admin</CardTitle>
         </CardHeader>
         <CardContent>
+          {searchParams.error && (
+            <Alert variant="destructive" className="mb-3 max-w-md">
+              <AlertDescription>{searchParams.error}</AlertDescription>
+            </Alert>
+          )}
           <form action={addUser} className="grid max-w-md gap-2.5">
             <Input name="email" type="email" placeholder="email@cliente.com" required />
             <select name="role" defaultValue="admin" className={selectClass}>
