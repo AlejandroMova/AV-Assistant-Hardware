@@ -2222,7 +2222,14 @@ async def guardar_ficha(store, sku, clave, valor, fuente, persist_fact=None):
     return {"sku": sku, "clave": clave_norm, "valor": valor, "guardado": True}
 
 
-IMAGE_SEARCH_TIMEOUT = 5.0
+# Dos tiempos distintos: cuánto espera la tarjeta antes de salir sin foto, y cuánto
+# sigue viva la búsqueda en segundo plano. SerpApi ya tardó 17.8 s en una búsqueda
+# real (CUG cinta masking): con un solo timeout de 5 s se pagaba y se tiraba.
+IMAGE_CARD_WAIT = 5.0
+IMAGE_SEARCH_TIMEOUT = 30.0
+# asyncio solo guarda referencias débiles a las tasks: sin esto, una búsqueda que
+# sigue después de que la tarjeta salió puede ser recolectada a medio camino.
+_BUSQUEDAS_IMAGEN = set()
 
 
 async def search_product_image(brand, name):
@@ -2235,18 +2242,35 @@ async def search_product_image(brand, name):
     key = os.getenv("SERPAPI_KEY")
     query = f"{brand or ''} {name or ''}".strip()
     if not key or not query:
+        log.info("imagen: no se busca %r (%s)", query, "sin SERPAPI_KEY" if query else "sin marca ni nombre")
         return None
+    # ponytail: se anota ANTES de pedir -- la respuesta puede llegar después de que el
+    # turno ya guardó su costo (server.procesar_turno). Cobra de más si SerpApi falla
+    # (no cobra búsquedas con error) o si la sirve de su caché; raro y centavos.
+    costos.anotar("serpapi", costos.SERPAPI, q=query)
     try:
         async with httpx.AsyncClient(timeout=IMAGE_SEARCH_TIMEOUT) as client:
             resp = await client.get("https://serpapi.com/search", params={
                 "engine": "google_images", "q": query, "api_key": key, "num": 1,
             })
             resp.raise_for_status()
-            costos.anotar("serpapi", costos.SERPAPI, q=query)
             resultados = resp.json().get("images_results") or []
-            return resultados[0]["original"] if resultados else None
-    except (httpx.HTTPError, KeyError, IndexError, ValueError):
+    except (httpx.HTTPError, ValueError) as e:
+        # Nunca str(e): un HTTPStatusError trae la URL completa, con ?api_key=...
+        status = e.response.status_code if isinstance(e, httpx.HTTPStatusError) else None
+        log.warning("imagen: SerpApi falló para %r: %s %s", query, type(e).__name__, status or "")
         return None
+    url = resultados[0].get("original") if resultados else None
+    log.info("imagen: %r -> %s", query, url or "sin resultados")
+    return url
+
+
+async def _buscar_y_guardar_imagen(row, persist_image):
+    url = await search_product_image(row["brand"], row["name"])
+    if url:
+        row["image"] = url
+        if persist_image:
+            await persist_image(row["sku"], url)
 
 
 async def show_product_card(
@@ -2268,13 +2292,16 @@ async def show_product_card(
     # store.catalog_by_sku (y en store.catalog), así que escribirle aquí ya lo
     # cachea para el resto de la sesión; persist_image (server.py) lo guarda en
     # la DB para que ninguna otra sesión/cliente tenga que volver a pagar la
-    # búsqueda por este producto.
+    # búsqueda por este producto. Si tarda más de IMAGE_CARD_WAIT la tarjeta sale sin
+    # foto, pero la búsqueda sigue y la guarda para el siguiente que vea el producto.
     if not row.get("image"):
-        url = await search_product_image(row["brand"], row["name"])
-        if url:
-            row["image"] = url
-            if persist_image:
-                await persist_image(sku, url)
+        busqueda = asyncio.create_task(_buscar_y_guardar_imagen(row, persist_image))
+        _BUSQUEDAS_IMAGEN.add(busqueda)
+        busqueda.add_done_callback(_BUSQUEDAS_IMAGEN.discard)
+        hecho, _ = await asyncio.wait({busqueda}, timeout=IMAGE_CARD_WAIT)
+        if not hecho:
+            log.info("imagen: %s tarda más de %ss, la tarjeta sale sin foto y se sigue buscando",
+                     sku, IMAGE_CARD_WAIT)
 
     return {
         "type": "product_card",

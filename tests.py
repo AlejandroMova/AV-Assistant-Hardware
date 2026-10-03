@@ -900,6 +900,54 @@ def test_search_product_image_sin_key():
             os.environ["SERPAPI_KEY"] = real
 
 
+def test_imagen_lenta_se_guarda_despues():
+    """SerpApi tardó 17.8 s en una búsqueda real y la tarjeta esperaba 5: la foto se
+    pagaba y se tiraba. Ahora la tarjeta sale sin foto, la búsqueda sigue y la guarda;
+    y el costo queda anotado aunque la respuesta nunca llegue a tiempo."""
+    st = _fake_store([{"sku": "CUG", "name": "cinta masking", "description": "", "category": "",
+                       "brand": "byp", "price": 9.0, "stock": 1, "image": ""}])
+    guardadas = []
+
+    async def persist(sku, url):
+        guardadas.append((sku, url))
+
+    async def lenta(brand, name):
+        await asyncio.sleep(0.05)
+        return "https://img.example/cug.jpg"
+
+    async def escenario():
+        tarjeta = await agent.show_product_card(st, "CUG", "x", persist_image=persist)
+        assert tarjeta["imagen"] == ""  # salió sin esperar
+        await asyncio.sleep(0.1)
+        assert guardadas == [("CUG", "https://img.example/cug.jpg")]
+        assert st.catalog_by_sku["CUG"]["image"] == "https://img.example/cug.jpg"
+
+    class Timeout:  # httpx.AsyncClient que nunca responde a tiempo
+        def __init__(self, **kw): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): pass
+        async def get(self, url, params): raise httpx.ReadTimeout("lento")
+
+    real = (agent.search_product_image, agent.IMAGE_CARD_WAIT, agent.httpx.AsyncClient,
+            os.environ.get("SERPAPI_KEY"))
+    agent.search_product_image, agent.IMAGE_CARD_WAIT = lenta, 0.01
+    try:
+        asyncio.run(escenario())
+        agent.search_product_image, agent.httpx.AsyncClient = real[0], Timeout
+        os.environ["SERPAPI_KEY"] = "llave-secreta"
+        filas = []
+        costos.TURNO.set(filas)
+        assert asyncio.run(agent.search_product_image("byp", "cinta masking")) is None
+        assert [f["proveedor"] for f in filas] == ["serpapi"]
+    finally:
+        costos.TURNO.set(None)
+        agent.search_product_image, agent.IMAGE_CARD_WAIT, agent.httpx.AsyncClient = real[:3]
+        if real[3] is None:
+            os.environ.pop("SERPAPI_KEY", None)
+        else:
+            os.environ["SERPAPI_KEY"] = real[3]
+
+
 def test_store_description():
     """Q0b — la descripción del negocio entra al <store_profile>, y el espejo con
     el notebook no se rompió.
@@ -2492,6 +2540,7 @@ if __name__ == "__main__":
     test_parse_catalog_reporta_warnings()
     test_brand_url_templates_rellena_manual_url()
     test_search_product_image_sin_key()
+    test_imagen_lenta_se_guarda_despues()
     test_store_description()
     test_special_request()
     test_cards_cierran_el_turno()
