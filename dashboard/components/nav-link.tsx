@@ -2,8 +2,37 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Menu, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+
+// El <aside> del shell. En desktop (md+) es el sidebar fijo de siempre; en
+// celular se vuelve una barra arriba con el logo y un ☰ que despliega el nav y
+// el footer de cuenta (`children`). Se cierra solo al cambiar de página. Todo lo
+// de celular va sin prefijo y lo de desktop con `md:`, así desktop no cambia.
+export function CollapsibleSidebar({ brand, children }: { brand: ReactNode; children: ReactNode }) {
+  const pathname = usePathname();
+  const [open, setOpen] = useState(false);
+  useEffect(() => setOpen(false), [pathname]);
+
+  return (
+    <aside className="flex w-full shrink-0 flex-col bg-navy-900 md:w-64 md:border-r md:border-navy-600">
+      <div className="flex shrink-0 items-center justify-between border-b border-navy-600 px-4 py-3 md:py-5">
+        {brand}
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-label={open ? "Cerrar menú" : "Abrir menú"}
+          aria-expanded={open}
+          className="rounded-lg p-1.5 text-white hover:bg-navy-700 md:hidden"
+        >
+          {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+        </button>
+      </div>
+      <div className={cn("flex-1 flex-col md:flex", open ? "flex" : "hidden")}>{children}</div>
+    </aside>
+  );
+}
 
 // `icon` va como elemento ya renderizado (JSX), no como referencia al componente:
 // un Server Component (los layouts) no puede pasarle una función a un Client

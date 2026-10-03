@@ -1,6 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
-import { SidebarNav, type NavItem } from "./nav-link";
+import { CollapsibleSidebar, SidebarNav, type NavItem } from "./nav-link";
 
 // Copia 1:1 de la estructura del sidebar de AV-Platform (app.altavision.ai),
 // solo restilada al rediseño (handoff/CLAUDE.md "app"): mismo bloque de marca
@@ -39,12 +39,13 @@ export function DashboardShell({
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-screen">
-      <aside className="flex w-64 shrink-0 flex-col border-r border-navy-600 bg-navy-900">
-        {/* Brand — px-4 py-5, logo horizontal blanco a h-8 (idéntico a AV-Platform). */}
-        <div className="flex shrink-0 items-center border-b border-navy-600 px-4 py-5">
-          <img src="/brand/logo-horizontal-white.svg" alt="altavision" className="h-8 w-auto" />
-        </div>
+    <div className="flex min-h-screen flex-col md:flex-row">
+      {/* Brand — px-4 py-5 en desktop, logo horizontal blanco a h-8 (idéntico a
+          AV-Platform). En celular el aside es barra de arriba con ☰ (ver
+          CollapsibleSidebar). */}
+      <CollapsibleSidebar
+        brand={<img src="/brand/logo-horizontal-white.svg" alt="altavision" className="h-8 w-auto" />}
+      >
 
         {/* Nav */}
         <nav className="flex flex-1 flex-col overflow-y-auto px-2 py-3">
@@ -86,7 +87,7 @@ export function DashboardShell({
             </div>
           </div>
         )}
-      </aside>
+      </CollapsibleSidebar>
       <main className="min-w-0 flex-1 overflow-y-auto bg-background">{children}</main>
     </div>
   );

@@ -825,3 +825,6 @@ El chat del cliente final es `dashboard/public/chat.html` (estático). Local:
 Dado que se procesan datos de clientes por tienda, nunca guardar o loggear PII sin que exista un Aviso de Privacidad asociado a esa captura de datos. Si una feature nueva del dashboard involucra datos personales, señalarlo explícitamente antes de construir.
 
 
+## Mensaje de commit después de cada cambio
+
+Al terminar cualquier cambio a archivos, cerrar la respuesta con un mensaje de commit listo para copiar (título corto + cuerpo con el qué y el porqué), aunque no se haya pedido. No hacer el commit: solo dar el mensaje. Sin comillas dobles en el mensaje.
