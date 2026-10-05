@@ -12,6 +12,7 @@ export type StoreProfile = {
   name: string;
   description: string | null;
   store_map: string | null;
+  timezone: string;
   // Solo vienen de GET /api/admin/tenants/{tid}/stores (superadmin).
   special_request?: string | null;
   welcome_subtitle?: string | null;
@@ -28,6 +29,7 @@ export async function updateStoreProfile(
     name: formData.get("name") || null,
     description: formData.get("description") || null,
     store_map: formData.get("store_map") || null,
+    timezone: formData.get("timezone") || null,
   });
   for (const p of paths) revalidatePath(p);
   return r;

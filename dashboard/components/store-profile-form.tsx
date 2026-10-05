@@ -9,6 +9,25 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { updateStoreProfile, type StoreProfile } from "./store-profile-actions";
 
+// Zona de la tienda: la analítica (horas pico, días) y el vencimiento de cupones van
+// en esta hora. El backend acepta cualquier zona IANA; aquí solo las de MX y US.
+const ZONAS: [string, string][] = [
+  ["America/Mexico_City", "México — Centro (CDMX, Guadalajara, Monterrey)"],
+  ["America/Chihuahua", "México — Chihuahua"],
+  ["America/Ciudad_Juarez", "México — Ciudad Juárez"],
+  ["America/Mazatlan", "México — Pacífico (Sinaloa, Sonora, BCS)"],
+  ["America/Tijuana", "México — Noroeste (Baja California)"],
+  ["America/Cancun", "México — Sureste (Quintana Roo)"],
+  ["America/New_York", "EE. UU. — Este"],
+  ["America/Chicago", "EE. UU. — Centro"],
+  ["America/Denver", "EE. UU. — Montaña"],
+  ["America/Phoenix", "EE. UU. — Arizona"],
+  ["America/Los_Angeles", "EE. UU. — Pacífico"],
+];
+
+const selectClass =
+  "h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+
 // Q0b — una Card por tienda, sin selector (misma decisión que Catálogo: subir
 // perfil es una acción por tienda, no un reporte que se arme sobre una sola).
 // `showMap`: el mapa de pasillos solo importa para el asistente en tienda —
@@ -65,6 +84,20 @@ export function StoreProfileForm({
               defaultValue={store.description ?? ""}
               placeholder="ej. Distribuidor de tornillería industrial para contratistas en Houston, TX."
             />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor={`tz-${store.id}`} className="font-normal text-muted-foreground">
+              Zona horaria
+            </Label>
+            <select id={`tz-${store.id}`} name="timezone" defaultValue={store.timezone} className={selectClass}>
+              {/* Una zona guardada fuera de la lista (puesta por API) se sigue viendo. */}
+              {!ZONAS.some(([z]) => z === store.timezone) && <option value={store.timezone}>{store.timezone}</option>}
+              {ZONAS.map(([z, label]) => (
+                <option key={z} value={z}>
+                  {label}
+                </option>
+              ))}
+            </select>
           </div>
           {showMap && (
             <div className="grid gap-1.5">

@@ -126,7 +126,7 @@ async def load_store_by_token(qr_token):
 # consumen dos caminos distintos: el chat entra por qr_token, quoting por store_id.
 _STORE_COLS = (
     "s.id, s.name, s.location, s.language, s.store_map, s.description, t.status, t.plan,"
-    " s.special_request, s.welcome_subtitle, t.netpay_secret IS NOT NULL AS pay_link,"
+    " s.special_request, s.welcome_subtitle, s.timezone, t.netpay_secret IS NOT NULL AS pay_link,"
     " t.brand_logo_url, t.brand_accent, t.brand_navbar_bg, t.brand_navbar_text"
 )
 
@@ -184,6 +184,7 @@ async def _build_store(row) -> Store:
         special_request=row["special_request"] or "",
         welcome_subtitle=row["welcome_subtitle"] or "",
         pay_link=row["pay_link"],
+        timezone=row["timezone"],
         documentos=documentos,
     )
 

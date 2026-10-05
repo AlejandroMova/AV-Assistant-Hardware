@@ -34,7 +34,8 @@ Ventana de retención (M11): `events` se borra a los 180 días (retention.py), p
 """
 import csv
 import io
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -53,7 +54,7 @@ async def _store_and_features(store_id: str, user: dict) -> tuple[dict, dict]:
     regresa (store_row, features) — features sale del plan del TENANT DUEÑO de la
     tienda, salvo superadmin, que ve todo sin depender de ningún plan."""
     row = await db.query_one(
-        "SELECT s.id, s.name, s.tenant_id, t.plan FROM stores s"
+        "SELECT s.id, s.name, s.tenant_id, s.timezone, t.plan FROM stores s"
         " JOIN tenants t ON t.id = s.tenant_id WHERE s.id = %s",
         (store_id,),
     )
@@ -69,9 +70,9 @@ async def _store_and_features(store_id: str, user: dict) -> tuple[dict, dict]:
     return row, features
 
 
-def _parse_range(from_: str | None, to: str | None) -> tuple[date, date]:
+def _parse_range(from_: str | None, to: str | None, zona: ZoneInfo) -> tuple[date, date]:
     try:
-        to_d = date.fromisoformat(to) if to else date.today()
+        to_d = date.fromisoformat(to) if to else datetime.now(zona).date()
         from_d = date.fromisoformat(from_) if from_ else to_d - timedelta(days=DEFAULT_WINDOW_DAYS - 1)
     except ValueError:
         raise HTTPException(400, "from/to deben ser fechas YYYY-MM-DD")
@@ -80,9 +81,13 @@ def _parse_range(from_: str | None, to: str | None) -> tuple[date, date]:
     return from_d, to_d
 
 
-async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool) -> dict:
-    # to_d es inclusivo -> el corte real es el día siguiente a medianoche.
-    lo, hi = from_d, to_d + timedelta(days=1)
+async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool, zona: ZoneInfo) -> dict:
+    # `ts` se guarda en UTC y la sesión de Postgres está en UTC: el rango, la hora y el
+    # día van en la hora de la tienda (stores.timezone). Sin esto, en Chihuahua una
+    # pregunta de las 11 salía a las 17 en horas pico.
+    # to_d es inclusivo -> el corte real es el día siguiente a medianoche, hora de la tienda.
+    lo = datetime.combine(from_d, time(), zona)
+    hi = datetime.combine(to_d + timedelta(days=1), time(), zona)
 
     # Una búsqueda por pregunta del cliente: la primera query del turno (el prompt pone
     # primero sus palabras). Las demás son sinónimos del modelo ("cinta adhesiva",
@@ -119,12 +124,13 @@ async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool) -> 
     # Heatmap hora x día: un user_message = un turno de cliente, así una búsqueda
     # con varios tool calls no infla la hora.
     peak_hours = await db.query(
-        "SELECT extract(dow FROM ts)::int AS dow, extract(hour FROM ts)::int AS hour,"
+        "SELECT extract(dow FROM local)::int AS dow, extract(hour FROM local)::int AS hour,"
         "       count(*) AS count"
-        "  FROM events WHERE store_id = %s AND kind = 'user_message'"
+        "  FROM events, timezone(%s, ts) AS local"
+        " WHERE store_id = %s AND kind = 'user_message'"
         "    AND ts >= %s AND ts < %s"
         " GROUP BY dow, hour ORDER BY dow, hour",
-        (store_id, lo, hi),
+        (zona.key, store_id, lo, hi),
     )
 
     # jsonb_array_elements_text() en el FROM ya es LATERAL implícito, pero el JOIN
@@ -142,12 +148,12 @@ async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool) -> 
     )
 
     volume = await db.query(
-        "SELECT date_trunc('day', ts)::date AS day,"
+        "SELECT timezone(%s, ts)::date AS day,"
         "       count(DISTINCT session_id) AS conversations, count(*) AS messages"
         "  FROM events WHERE store_id = %s AND kind = 'user_message'"
         "    AND ts >= %s AND ts < %s"
         " GROUP BY day ORDER BY day",
-        (store_id, lo, hi),
+        (zona.key, store_id, lo, hi),
     )
 
     # Resueltas vs. al vendedor (`handoff`, ver <simple_or_complex> en agent.py).
@@ -263,15 +269,16 @@ async def analytics(
     if not features.get("analytics_basic"):
         raise HTTPException(403, "el plan de este tenant no incluye analítica")
     advanced = bool(features.get("analytics_advanced"))
-    from_d, to_d = _parse_range(from_, to)
+    zona = ZoneInfo(store["timezone"])
+    from_d, to_d = _parse_range(from_, to, zona)
 
     if format == "csv":
         if not advanced:
             raise HTTPException(403, "exportar CSV requiere el plan pro o escala")
-        data = await _sections(store_id, from_d, to_d, advanced=True)
+        data = await _sections(store_id, from_d, to_d, advanced=True, zona=zona)
         return _csv_response(store["name"], from_d, to_d, data)
 
-    data = await _sections(store_id, from_d, to_d, advanced=advanced)
+    data = await _sections(store_id, from_d, to_d, advanced=advanced, zona=zona)
     return {
         "store_id": str(store["id"]),
         "store_name": store["name"],
@@ -332,20 +339,21 @@ def _csv_response(store_name: str, from_d: date, to_d: date, data: dict) -> Resp
 if __name__ == "__main__":
     # Self-check offline (sin DB): parseo de rango de fechas y el CSV de un dataset
     # armado a mano.
-    d1, d2 = _parse_range(None, None)
-    assert d2 == date.today() and (d2 - d1).days == DEFAULT_WINDOW_DAYS - 1
+    MX = ZoneInfo("America/Mexico_City")
+    d1, d2 = _parse_range(None, None, MX)
+    assert d2 == datetime.now(MX).date() and (d2 - d1).days == DEFAULT_WINDOW_DAYS - 1
 
-    d1, d2 = _parse_range("2026-01-01", "2026-01-31")
+    d1, d2 = _parse_range("2026-01-01", "2026-01-31", MX)
     assert (d1, d2) == (date(2026, 1, 1), date(2026, 1, 31))
 
     try:
-        _parse_range("2026-02-01", "2026-01-01")
+        _parse_range("2026-02-01", "2026-01-01", MX)
         raise SystemExit("FALLO: aceptó from > to")
     except HTTPException as e:
         assert e.status_code == 400
 
     try:
-        _parse_range("no-es-fecha", None)
+        _parse_range("no-es-fecha", None, MX)
         raise SystemExit("FALLO: aceptó una fecha inválida")
     except HTTPException as e:
         assert e.status_code == 400

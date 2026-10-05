@@ -109,7 +109,7 @@ async def create_order(body: OrderIn, request: Request):
     if body.coupon:
         coupon = await coupons_routes.buscar(store.id, body.coupon)
         try:
-            discount = coupons_routes.descuento(coupon, lines, coupons_routes.hoy())
+            discount = coupons_routes.descuento(coupon, lines, coupons_routes.hoy(store.timezone))
         except ValueError as e:
             # 409 y no 422: chat.html distingue "el cupón ya no aplica" (lo quita y
             # avisa) de un carrito inválido.

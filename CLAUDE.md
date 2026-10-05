@@ -736,6 +736,8 @@ Stack tentativo, aún no decidido en definitiva: Next.js (TypeScript) para el fr
 
 La sección "Prompt caching multi-tenant" ya cubre el refactor pendiente en el agente (`store_id`, catálogo/system por request). El dashboard web tiene que construirse *ya* pensando en ese modelo: muchos clientes, cada cliente con varias tiendas, cada tienda con su propio catálogo (CSV, API, u otro medio a futuro). No construir nada que asuma una sola tienda por cliente o un solo catálogo global.
 
+**Zona horaria por tienda** (2026-10-05): `stores.timezone` (IANA, default `America/Mexico_City`, migración 021), editable por admin y superadmin en el perfil de la tienda (selector con zonas de MX y US; el backend acepta cualquier zona IANA válida). `events.ts` y `orders.created_at` se guardan en UTC: la analítica (rango de fechas, horas pico, volumen por día) y el vencimiento de cupones (`coupons_routes.hoy(store.timezone)`) los pasan a la hora de la tienda. Nunca usar `date.today()` ni `extract(... FROM ts)` sin zona en algo que vea el cliente.
+
 ### Niveles de configuración: superadmin y admin
 
 - **Superadmin** = altavision (nosotros).

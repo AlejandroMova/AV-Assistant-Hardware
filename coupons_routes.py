@@ -26,10 +26,6 @@ log = logging.getLogger("altavision.coupons")
 router = APIRouter(prefix="/api/coupons", dependencies=[Depends(auth.require_admin)])
 public_router = APIRouter()
 
-# ponytail: una sola zona para el vencimiento ("vale hasta ese día"); las tiendas no
-# guardan su zona. Si entra una tienda de US, agregar `timezone` a stores y usarla aquí.
-ZONA = ZoneInfo("America/Mexico_City")
-
 _COLS = "id, store_id, code, description, kind, value, min_total, expires_at, max_uses, uses, active, skus"
 
 NO_APLICA = "Este cupón no es válido para estos productos"
@@ -56,8 +52,9 @@ class CouponCheckIn(BaseModel):
     code: str = Field(min_length=1, max_length=40)
 
 
-def hoy() -> date:
-    return datetime.now(ZONA).date()
+def hoy(timezone: str) -> date:
+    # El vencimiento ("vale hasta ese día") es en la hora de la tienda (stores.timezone).
+    return datetime.now(ZoneInfo(timezone)).date()
 
 
 def descuento(coupon: dict | None, lines: list[dict] | None, dia: date) -> float:
@@ -225,7 +222,7 @@ async def check_coupon(body: CouponCheckIn):
         raise HTTPException(404, "tienda no encontrada")
     coupon = await buscar(store.id, body.code)
     try:
-        descuento(coupon, None, hoy())
+        descuento(coupon, None, hoy(store.timezone))
     except ValueError as e:
         raise HTTPException(422, str(e))
     return {

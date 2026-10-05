@@ -17,6 +17,7 @@ ponytail: si crecen más campos de tienda, se parte a store_routes.py.
 """
 import asyncio
 import io
+from zoneinfo import available_timezones
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -159,7 +160,7 @@ async def list_stores(user: dict = Depends(auth.current_user)):
     # /admin/impresos — json_agg trae la lista completa en el mismo roundtrip,
     # igual que item_count de abajo; '[]' si la tienda todavía no tiene ninguno.
     return await db.query(
-        "SELECT s.id, s.name, s.location, s.description, s.store_map, t.name AS tenant,"
+        "SELECT s.id, s.name, s.location, s.description, s.store_map, s.timezone, t.name AS tenant,"
         "       s.catalog_source, s.catalog_updated_at,"
         "       (SELECT count(*) FROM catalog_items c WHERE c.store_id = s.id) AS item_count,"
         "       COALESCE((SELECT json_agg(json_build_object("
@@ -187,6 +188,8 @@ class StoreProfileIn(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=200)
     description: str | None = Field(None, max_length=2000)
     store_map: str | None = Field(None, max_length=5000)
+    # Zona IANA (America/Chihuahua). None = no cambia, como name.
+    timezone: str | None = None
 
 
 @router.put("/{store_id}/profile")
@@ -201,10 +204,13 @@ async def update_profile(
     (igual que catálogo y branding), así que el cambio tarda hasta un minuto en
     verse en el chat — la UI lo dice en vez de que parezca que no guardó."""
     await _owned_store(store_id, user)
+    if body.timezone is not None and body.timezone not in available_timezones():
+        raise HTTPException(400, "zona horaria no válida")
     row = await db.query_one(
-        "UPDATE stores SET name = COALESCE(%s, name), description = %s, store_map = %s"
-        " WHERE id = %s RETURNING id, name, description, store_map",
-        (body.name, body.description, body.store_map, store_id),
+        "UPDATE stores SET name = COALESCE(%s, name), description = %s, store_map = %s,"
+        " timezone = COALESCE(%s, timezone)"
+        " WHERE id = %s RETURNING id, name, description, store_map, timezone",
+        (body.name, body.description, body.store_map, body.timezone, store_id),
     )
     return row
 
