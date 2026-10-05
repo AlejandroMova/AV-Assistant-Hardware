@@ -227,9 +227,9 @@ async def set_netpay(store_id: str, body: NetPayIn, user: dict = Depends(auth.cu
     solo `netpay_key_hint`, los últimos 4 caracteres. El chat ofrece «Pagar ahora con
     tarjeta» hasta 60 s después (caché de load_store_by_token)."""
     await _owned_store(store_id, user)
-    api_url = os.getenv("API_PUBLIC_URL")
-    if not api_url:
-        raise HTTPException(503, "Falta API_PUBLIC_URL en el backend (URL pública para el aviso de pagos)")
+    # Un solo backend para todas las tiendas; la tienda va en la ruta del aviso. En local
+    # se cambia por la URL del túnel (NetPay no llega a localhost).
+    api_url = os.getenv("API_PUBLIC_URL", "https://api.altavision.ai")
     key = body.secret_key.strip()  # al copiar del portal se cuela un espacio o salto de línea
     if not key or any(c.isspace() for c in key):
         raise HTTPException(400, "La llave no puede llevar espacios")

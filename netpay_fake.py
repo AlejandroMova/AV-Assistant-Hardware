@@ -6,7 +6,6 @@ igual que NetPay. Sirve para probar el flujo completo sin cuenta, túnel ni tarj
     # en .env del backend:
     NETPAY_API_URL=http://localhost:8001
     API_PUBLIC_URL=http://localhost:8000
-    CHAT_BASE_URL=http://localhost:3000
 
 Cualquier llave que empiece con sk_ sirve; otra = 401 (para probar «NetPay rechazó la llave»).
 Todo en memoria: reiniciarlo olvida links y webhooks (hay que volver a guardar la llave).

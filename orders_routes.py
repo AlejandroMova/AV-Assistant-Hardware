@@ -23,9 +23,9 @@ antes que la orden; el chat consulta GET /public/orders/{id} hasta que el webhoo
 orden de link sin pagar no sale en el tablero.
 """
 import logging
-import os
 import uuid
 from typing import Literal
+from urllib.parse import urlsplit
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -92,7 +92,7 @@ def _total(lines: list[dict]) -> float:
 
 
 @public_router.post("/public/orders", status_code=201)
-async def create_order(body: OrderIn):
+async def create_order(body: OrderIn, request: Request):
     store, suspended = await db.load_store_by_token(body.token)
     if suspended:
         raise HTTPException(403, "Servicio no disponible")
@@ -117,7 +117,8 @@ async def create_order(body: OrderIn):
     if body.pago == "link":
         # El link va ANTES que la orden: si NetPay falla no se gasta folio ni cupón.
         order_id = str(uuid.uuid4())
-        session, pay_url = await _crear_link(store, body.token, order_id, total)
+        chat = _origen_del_chat(request.headers.get("origin"))
+        session, pay_url = await _crear_link(store, chat, body.token, order_id, total)
     try:
         row = await db.create_order(
             store.id, body.session_id, lines, total, coupon, discount,
@@ -129,16 +130,24 @@ async def create_order(body: OrderIn):
             "discount": float(row["discount"]), "pay_url": pay_url}
 
 
-async def _crear_link(store, token: str, order_id: str, total: float) -> tuple[str, str]:
-    chat_url = os.getenv("CHAT_BASE_URL")
+def _origen_del_chat(origin: str | None) -> str:
+    """De dónde se hizo la orden: el chat de cada cliente vive en su subdominio
+    (<slug>.altavision.ai, localhost:3000 en local), así que no hay una sola URL de chat.
+    El navegador manda `Origin` solo (chat y API son dominios distintos). Se rearma con
+    esquema + host para que no se cuele una ruta; quien lo falsee con curl solo se
+    redirige a sí mismo."""
+    partes = urlsplit(origin or "")
+    if partes.scheme not in ("http", "https") or not partes.netloc:
+        raise HTTPException(400, "Falta el origen del chat")
+    return f"{partes.scheme}://{partes.netloc}"
+
+
+async def _crear_link(store, chat: str, token: str, order_id: str, total: float) -> tuple[str, str]:
     row = await db.query_one("SELECT netpay_secret FROM stores WHERE id = %s", (store.id,))
     if not row or row["netpay_secret"] is None:
         raise HTTPException(409, "Esta tienda no tiene pago con tarjeta")
-    if not chat_url:
-        log.error("pago con link sin CHAT_BASE_URL")
-        raise HTTPException(503, "El pago con tarjeta no está disponible")
     # NetPay regresa al cliente al chat; chat.html lee ?orden= y muestra el ticket.
-    regreso = f"{chat_url.rstrip('/')}/{token}?orden={order_id}"
+    regreso = f"{chat}/{token}?orden={order_id}"
     try:
         return await netpay.crear_link(netpay.descifrar(row["netpay_secret"]), order_id, total, store.name, regreso)
     except (netpay.NetPayError, RuntimeError) as e:
@@ -370,6 +379,17 @@ if __name__ == "__main__":
         raise SystemExit("OrderIn aceptó un carrito vacío")
     except pydantic.ValidationError:
         pass
+
+    # El regreso de NetPay sale del Origin del chat de cada cliente.
+    assert _origen_del_chat("https://ferre.altavision.ai") == "https://ferre.altavision.ai"
+    assert _origen_del_chat("http://localhost:3000") == "http://localhost:3000"
+    assert _origen_del_chat("https://ferre.altavision.ai/x?y") == "https://ferre.altavision.ai"
+    for malo in (None, "", "null", "javascript:alert(1)", "ftp://x"):
+        try:
+            _origen_del_chat(malo)
+            raise SystemExit(f"_origen_del_chat aceptó {malo!r}")
+        except HTTPException:
+            pass
 
     # Pago: mostrador por default (chat.html viejo no lo manda); solo dos valores.
     assert OrderIn(token="t", items=items).pago == "mostrador"
