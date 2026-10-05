@@ -2,6 +2,7 @@ import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { StoreProfileForm } from "@/components/store-profile-form";
 import { AssistantSettingsForm } from "@/components/assistant-settings-form";
+import { NetPayForm } from "@/components/netpay-form";
 import type { StoreProfile } from "@/components/store-profile-actions";
 import { BrandingForm } from "./branding-form";
 import type { Branding } from "./actions";
@@ -53,6 +54,16 @@ export async function MarcaView({
           <h2 className="font-display text-lg font-semibold text-foreground">Perfil de la tienda</h2>
           {profileStores.map((s) => (
             <StoreProfileForm key={s.id} store={s} paths={[marcaPath]} />
+          ))}
+        </div>
+      )}
+
+      {/* Pagar con link: admin y superadmin (la cuenta NetPay es de la ferretería). */}
+      {profileStores.length > 0 && (
+        <div className="mt-8 flex flex-col gap-5">
+          <h2 className="font-display text-lg font-semibold text-foreground">Pagos con tarjeta (NetPay)</h2>
+          {profileStores.map((s) => (
+            <NetPayForm key={s.id} store={s} paths={[marcaPath]} />
           ))}
         </div>
       )}

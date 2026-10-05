@@ -78,6 +78,13 @@ function OrderCard({
           </p>
         )}
         <p className="text-right text-sm font-semibold text-foreground">{money(order.total)}</p>
+        {/* Lo primero que tiene que saber el mostrador: si ya se cobró o no. */}
+        <Badge
+          variant={order.payment === "link" ? "success" : "warning"}
+          className="w-full justify-center py-1.5 text-sm font-bold uppercase tracking-wide"
+        >
+          {order.payment === "link" ? "Pagado con tarjeta" : `Cobrar en mostrador · ${money(order.total)}`}
+        </Badge>
         {order.taken_by && (
           <p className="text-xs text-muted-foreground">Tomada por {order.taken_by}</p>
         )}

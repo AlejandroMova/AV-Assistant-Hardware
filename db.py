@@ -126,7 +126,7 @@ async def load_store_by_token(qr_token):
 # consumen dos caminos distintos: el chat entra por qr_token, quoting por store_id.
 _STORE_COLS = (
     "s.id, s.name, s.location, s.language, s.store_map, s.description, t.status, t.plan,"
-    " s.special_request, s.welcome_subtitle,"
+    " s.special_request, s.welcome_subtitle, s.netpay_secret IS NOT NULL AS pay_link,"
     " t.brand_logo_url, t.brand_accent, t.brand_navbar_bg, t.brand_navbar_text"
 )
 
@@ -183,6 +183,7 @@ async def _build_store(row) -> Store:
         photos=plans.has(row["plan"], "chat_photos"),
         special_request=row["special_request"] or "",
         welcome_subtitle=row["welcome_subtitle"] or "",
+        pay_link=row["pay_link"],
         documentos=documentos,
     )
 
@@ -638,7 +639,8 @@ async def charge_quote(tenant_id, quote_id) -> int:
             return row["credits"]
 
 
-async def create_order(store_id, session_id, lines, total, coupon=None, discount=0.0) -> dict:
+async def create_order(store_id, session_id, lines, total, coupon=None, discount=0.0,
+                       order_id=None, payment="mostrador", netpay_session_id=None) -> dict:
     """Saca folio (order_seq) e inserta la orden, TODO en una transacción — mismo
     patrón que create_quote, sin la parte de créditos: una orden no cobra nada.
 
@@ -648,7 +650,10 @@ async def create_order(store_id, session_id, lines, total, coupon=None, discount
 
     `coupon` (fila de coupons, ya validada por coupons_routes.descuento): su uso se
     cuenta en la misma transacción, con el máximo DENTRO del UPDATE — dos clientes
-    con el último uso no pasan los dos. Si ya no queda, LookupError y no hay orden."""
+    con el último uso no pasan los dos. Si ya no queda, LookupError y no hay orden.
+
+    `payment='link'`: el link de NetPay ya se creó con `order_id` como referencia
+    (orders_routes.create_order), por eso el id viene de fuera."""
     from psycopg.types.json import Jsonb
 
     async with pool.connection() as conn:
@@ -670,20 +675,23 @@ async def create_order(store_id, session_id, lines, total, coupon=None, discount
             if row is None:
                 raise LookupError("store not found")
             cur = await conn.execute(
-                "INSERT INTO orders (store_id, number, session_id, lines, total, coupon_code, discount)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id, number, total, discount, created_at",
-                (store_id, row["order_seq"], session_id, Jsonb(lines), total,
-                 coupon["code"] if coupon else None, discount),
+                "INSERT INTO orders (id, store_id, number, session_id, lines, total, coupon_code, discount,"
+                "                    payment, netpay_session_id)"
+                " VALUES (coalesce(%s, gen_random_uuid()), %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                " RETURNING id, number, total, discount, created_at",
+                (order_id, store_id, row["order_seq"], session_id, Jsonb(lines), total,
+                 coupon["code"] if coupon else None, discount, payment, netpay_session_id),
             )
             return await cur.fetchone()
 
 
 async def last_order_for_session(store_id, session_id) -> dict | None:
-    """La orden más reciente de esta sesión de chat -> {number, total}, o None. La usa
-    `responder(orden)` del asistente (vía server._order_finder) para decir el #N real."""
+    """La orden más reciente de esta sesión de chat -> {number, total, payment, paid}, o None.
+    La usa `responder(orden)` del asistente (vía server._order_finder) para decir el #N real
+    y si ya está pagada."""
     async with pool.connection() as conn:
         cur = await conn.execute(
-            "SELECT number, total FROM orders WHERE store_id = %s AND session_id = %s"
+            "SELECT number, total, payment, paid_at IS NOT NULL AS paid FROM orders WHERE store_id = %s AND session_id = %s"
             " ORDER BY created_at DESC LIMIT 1",
             (store_id, session_id),
         )

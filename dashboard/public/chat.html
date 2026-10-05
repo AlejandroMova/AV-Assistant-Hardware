@@ -1096,6 +1096,37 @@
 
   #cart-order-btn:disabled { opacity: 0.4; cursor: default; }
 
+  /* Pagar con link de NetPay: solo si la tienda guardó su llave (BRAND.payLink). */
+  #cart-pay-btn {
+    height: 48px;
+    border: 1.5px solid var(--accent-outline);
+    border-radius: 14px;
+    background: transparent;
+    color: var(--accent-outline);
+    font-family: inherit;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  #cart-pay-btn:disabled { opacity: 0.4; cursor: default; }
+
+  /* Botón «Pagar $X» dentro de la burbuja: un <a> (no window.open) para que el
+     bloqueador de pop-ups no lo frene. */
+  .pay-link-btn {
+    display: block;
+    margin-top: 10px;
+    padding: 12px 16px;
+    border-radius: 12px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: 700;
+    text-align: center;
+    text-decoration: none;
+  }
+
+  .pay-link-btn.done { background: var(--ok-bg); color: var(--ok); pointer-events: none; }
+
   #cart-continue-btn {
     height: 34px;
     border: none;
@@ -1185,6 +1216,21 @@
   }
 
   .ticket-subtitle strong { color: var(--ink); }
+
+  /* Pagado vs. paga en mostrador: lo primero que ve quien atiende. */
+  .ticket-pay {
+    margin-top: 14px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    background: var(--warn-bg);
+    color: var(--warn-text);
+  }
+
+  .ticket-pay.paid { background: var(--ok-bg); color: var(--ok); }
 
   .ticket-card {
     margin-top: 24px;
@@ -1328,7 +1374,8 @@
       <div class="cart-total"><span>Total</span><span id="cart-total-amount">$0.00</span></div>
       <p class="cart-note">Si eres cliente frecuente, pregunta por tu precio especial en tienda.</p>
       <p id="cart-error" class="cart-error" hidden></p>
-      <button id="cart-order-btn" type="button" disabled>Ordenar y recoger en mostrador</button>
+      <button id="cart-order-btn" type="button" disabled>Ordenar y pagar en mostrador</button>
+      <button id="cart-pay-btn" type="button" disabled hidden>Pagar ahora con tarjeta</button>
       <button id="cart-continue-btn" type="button">Seguir comprando</button>
     </div>
   </dialog>
@@ -1357,8 +1404,9 @@
           <path d="M5 12l5 5L20 7"></path>
         </svg>
       </div>
-      <p class="ticket-title">Pasa al mostrador</p>
-      <p class="ticket-subtitle">Tu orden está lista. <strong>Muestra este número en el mostrador</strong> para recoger tus productos.</p>
+      <p class="ticket-title" id="ticket-title">Pasa al mostrador</p>
+      <p class="ticket-subtitle" id="ticket-subtitle"></p>
+      <span class="ticket-pay" id="ticket-pay"></span>
       <div class="ticket-card">
         <span class="ticket-label">Número de orden</span>
         <span class="ticket-number" id="ticket-number">#0</span>
@@ -1512,6 +1560,7 @@
   const cartBtn = document.getElementById("cart-btn");
   const cartCountEl = document.getElementById("cart-count");
   const cartOrderBtn = document.getElementById("cart-order-btn");
+  const cartPayBtn = document.getElementById("cart-pay-btn");
   const cartContinueBtn = document.getElementById("cart-continue-btn");
 
   const cartBarEl = document.getElementById("cart-bar");
@@ -1536,6 +1585,9 @@
   const ticketStoreEl = document.getElementById("ticket-store");
   const ticketLinesEl = document.getElementById("ticket-lines");
   const ticketTotalEl = document.getElementById("ticket-total-amount");
+  const ticketTitleEl = document.getElementById("ticket-title");
+  const ticketSubtitleEl = document.getElementById("ticket-subtitle");
+  const ticketPayEl = document.getElementById("ticket-pay");
   const ticketCloseBtn = document.getElementById("ticket-close-btn");
   const ticketBackBtn = document.getElementById("ticket-back-btn");
 
@@ -1806,6 +1858,8 @@
     renderCartCoupon();
     cartTotalEl.textContent = money(cartFinal());
     cartOrderBtn.disabled = CART.size === 0;
+    cartPayBtn.hidden = !BRAND.payLink;
+    cartPayBtn.disabled = CART.size === 0;
   }
 
   // Arriba del total: sin cupón, el link para ponerlo; con cupón, subtotal y descuento
@@ -1938,9 +1992,14 @@
   cartDialog.addEventListener("close", () => cartDialog.classList.remove("open"));
   cartContinueBtn.addEventListener("click", () => cartDialog.close());
 
-  cartOrderBtn.addEventListener("click", async () => {
+  cartOrderBtn.addEventListener("click", () => placeOrder("mostrador"));
+  cartPayBtn.addEventListener("click", () => placeOrder("link"));
+
+  // pago: "mostrador" (se cobra al recoger) o "link" (NetPay: la orden se crea con su link
+  // de pago y el tablero la ve hasta que el pago se confirma).
+  async function placeOrder(pago) {
     if (CART.size === 0) return;
-    cartOrderBtn.disabled = true;
+    cartOrderBtn.disabled = cartPayBtn.disabled = true;
     cartErrorEl.hidden = true;
     try {
       const lines = Array.from(CART.values());
@@ -1952,6 +2011,7 @@
           session_id: sessionId,
           items: lines.map((it) => ({ sku: it.sku, qty: it.qty })),
           coupon: COUPON ? COUPON.code : null,
+          pago,
         }),
       });
       if (res.status === 409) {
@@ -1960,6 +2020,12 @@
         const detail = (await res.json().catch(() => ({}))).detail;
         setCoupon(null);
         cartErrorEl.textContent = `${typeof detail === "string" ? detail : "El cupón ya no aplica"}. Lo quitamos: revisa tu total y vuelve a ordenar.`;
+        cartErrorEl.hidden = false;
+        return;
+      }
+      if (res.status === 502 || res.status === 503) {
+        // NetPay no respondió: no se creó la orden ni se gastó el cupón; el carrito sigue.
+        cartErrorEl.textContent = "No pudimos abrir el pago con tarjeta. Intenta de nuevo o paga en mostrador.";
         cartErrorEl.hidden = false;
         return;
       }
@@ -1972,22 +2038,99 @@
       syncProductRows();
       updateCartBar();
       cartDialog.close();
-      showTicket(data.number, data.total, lines, data.discount, couponCode);
+      if (pago === "link") {
+        addPayMessage(data);
+        waitForPayment(data.id);
+        return;
+      }
+      showTicket(data.number, data.total, lines, data.discount, couponCode, false);
       // Queda en el historial del chat aunque el cliente cierre el ticket o
       // siga comprando — no depende de que el modal (que sí desaparece) siga abierto.
       addMessage(
         "assistant",
-        `✅ Tu orden **#${data.number}** (${money(data.total)}${data.discount > 0 ? `, con ${money(data.discount)} de descuento` : ""}) está lista. Pasa al mostrador con tu número.`,
+        `✅ Tu orden **#${data.number}** (${money(data.total)}${data.discount > 0 ? `, con ${money(data.discount)} de descuento` : ""}) está lista. Pasa al mostrador con tu número para pagar y recoger.`,
       );
     } catch (err) {
       cartErrorEl.textContent = "No se pudo enviar tu orden. Intenta de nuevo.";
       cartErrorEl.hidden = false;
     } finally {
-      cartOrderBtn.disabled = CART.size === 0;
+      cartOrderBtn.disabled = cartPayBtn.disabled = CART.size === 0;
     }
-  });
+  }
 
-  function showTicket(number, total, lines, discount, couponCode) {
+  // Burbuja con el botón «Pagar $X» (link de NetPay en otra pestaña). Se guarda por id
+  // para marcarla «Pagado» cuando llegue la confirmación.
+  const PAY_LINKS = new Map();
+  function addPayMessage(data) {
+    const el = addMessage("assistant", `Tu orden **#${data.number}** (${money(data.total)}) está lista para pagar.`);
+    const a = document.createElement("a");
+    a.className = "pay-link-btn";
+    a.href = data.pay_url;
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.textContent = `Pagar ${money(data.total)}`;
+    el.appendChild(a);
+    PAY_LINKS.set(data.id, a);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  // Pregunta al backend si ya llegó (y se confirmó con NetPay) el pago. Cada 5 s, hasta
+  // 30 min, y en cuanto el cliente regresa a esta pestaña. `onPending` se llama una vez
+  // si la primera consulta todavía no está pagada (regreso desde NetPay: el aviso tarda).
+  const PAY_POLL_MS = 5000;
+  const PAY_POLL_MAX_MS = 30 * 60 * 1000;
+  function waitForPayment(orderId, onPending) {
+    const started = Date.now();
+    let done = false;
+    let first = true;
+    async function check() {
+      if (done) return;
+      if (Date.now() - started > PAY_POLL_MAX_MS) return stop();
+      try {
+        const res = await fetch(`${API_URL}/public/orders/${encodeURIComponent(orderId)}?t=${encodeURIComponent(token)}`);
+        if (res.status === 404) return stop();
+        if (!res.ok) return;
+        const o = await res.json();
+        if (done) return; // otra consulta ya lo resolvió mientras esta esperaba
+        if (o.paid) {
+          stop();
+          showPaid(orderId, o);
+        } else if (first && onPending) {
+          onPending(o);
+        }
+        first = false;
+      } catch (err) { /* sin red: se reintenta en el siguiente tick */ }
+    }
+    function onVisible() { if (!document.hidden) check(); }
+    function stop() {
+      done = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    }
+    const timer = setInterval(check, PAY_POLL_MS);
+    document.addEventListener("visibilitychange", onVisible);
+    check();
+  }
+
+  function showPaid(orderId, o) {
+    const a = PAY_LINKS.get(orderId);
+    if (a) {
+      a.textContent = "✅ Pagado";
+      a.classList.add("done");
+      a.removeAttribute("href");
+    }
+    addMessage("assistant", `✅ **Pagado.** Pasa al mostrador con tu folio **#${o.number}** y recoge tus cosas.`);
+    const lines = (o.lines || []).map((l) => ({ nombre: l.name, precio: l.price, qty: l.qty }));
+    showTicket(o.number, o.total, lines, o.discount, o.coupon_code || "", true);
+  }
+
+  function showTicket(number, total, lines, discount, couponCode, paid) {
+    ticketTitleEl.textContent = paid ? "¡Pagado!" : "Pasa al mostrador";
+    ticketSubtitleEl.innerHTML = paid
+      ? "<strong>Pasa al mostrador con este folio</strong> y recoge tus cosas."
+      : "Tu orden está lista. <strong>Muestra este número en el mostrador</strong> para pagar y recoger tus productos.";
+    ticketPayEl.textContent = paid ? "Pagado" : "Paga en mostrador";
+    ticketPayEl.classList.toggle("paid", paid);
     ticketNumberEl.textContent = "#" + number;
     ticketTotalEl.textContent = money(total);
     const time = new Date().toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -2490,7 +2633,27 @@
       return;
     }
     renderWelcome();
+    resumePayment();
   });
+
+  // NetPay regresa al cliente a /<token>?orden=<id> (y &cancelado=1 si no pagó). Puede ser
+  // otra pestaña: el carrito y la conversación de antes no están, la orden sí (backend).
+  function resumePayment() {
+    const params = new URLSearchParams(location.search);
+    const orderId = params.get("orden");
+    if (!orderId) return;
+    const cancelled = params.has("cancelado");
+    messagesEl.querySelector(".welcome")?.remove();
+    // Se quita de la URL: un refresh no vuelve a mostrar el ticket.
+    params.delete("orden");
+    params.delete("cancelado");
+    history.replaceState(null, "", location.pathname + (params.toString() ? "?" + params : ""));
+    waitForPayment(orderId, (o) => {
+      addMessage("assistant", cancelled
+        ? `No se completó el pago de tu orden **#${o.number}**. Puedes intentarlo otra vez con el botón «Pagar» en la pestaña del chat donde hiciste tu orden.`
+        : `Estamos confirmando el pago de tu orden **#${o.number}**…`);
+    });
+  }
 
   formEl.addEventListener("submit", (e) => {
     e.preventDefault();

@@ -135,6 +135,7 @@ async def public_config(t: str):
         "navbarText": b["navbar_text"],
         "photos": store.photos,  # M12: el plan trae `chat_photos` -> chat.html muestra el botón
         "subtitle": store.welcome_subtitle,  # "" -> chat.html usa su subtítulo por default
+        "payLink": store.pay_link,  # tienda con llave de NetPay -> «Pagar ahora con tarjeta»
     }
 
 

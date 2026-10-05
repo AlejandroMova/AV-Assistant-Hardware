@@ -71,6 +71,8 @@ class Store:
     # al prompt (build_special_request); welcome_subtitle solo a /public/config.
     special_request: str = ""
     welcome_subtitle: str = ""
+    # La tienda guardó su llave de NetPay: el carrito ofrece «Pagar ahora con tarjeta».
+    pay_link: bool = False
     # Fichas técnicas en PDF asignadas a esta tienda (M13): [{id, marca, titulo}]. Solo los
     # títulos; las páginas se leen con consultar_fichas. Vacío en tests/notebook.
     documentos: list = field(default_factory=list)
@@ -732,11 +734,16 @@ RESPUESTAS = {
         "fuera_de_tema": (["I can only help with products from this store. What are you looking for?"], []),
     },
 }
+# `mostrador` = se cobra al recoger; `pagada`/`sin_pagar` = pagó (o no) con el link de NetPay.
 ORDEN = {
-    "es": ("Tu orden #{number} ({total}) está lista. Pasa al mostrador con tu número.",
-           "Todavía no tienes una orden: agrega productos con «Agregar» y toca el carrito."),
-    "en": ("Your order #{number} ({total}) is ready. Go to the counter with your number.",
-           "You don't have an order yet: add products with «Add» and tap the cart."),
+    "es": {"mostrador": "Tu orden #{number} ({total}) está lista. Pasa al mostrador con tu número.",
+           "pagada": "Tu orden #{number} ya está pagada. Pasa al mostrador con tu folio y recoge tus cosas.",
+           "sin_pagar": "Todavía no recibimos el pago de tu orden #{number} ({total}). Usa el botón «Pagar» de arriba.",
+           "sin_orden": "Todavía no tienes una orden: agrega productos con «Agregar» y toca el carrito."},
+    "en": {"mostrador": "Your order #{number} ({total}) is ready. Go to the counter with your number.",
+           "pagada": "Your order #{number} is paid. Go to the counter with your number and pick up your things.",
+           "sin_pagar": "We haven't received the payment for your order #{number} ({total}) yet. Use the «Pay» button above.",
+           "sin_orden": "You don't have an order yet: add products with «Add» and tap the cart."},
 }
 
 VENDEDOR = {
@@ -1066,7 +1073,8 @@ def preguntar_cantidad(store, turno, unidad):
 async def responder(store, motivo, buscar_orden=None, turno=None):
     """El tool `responder`: todo lo que no es un producto (saludo, gracias, carrito, orden...).
     `orden` lleva el número y total reales: `buscar_orden` (server.py) trae la última orden de
-    la sesión; sin callback (notebook, tests) o sin orden, la frase de "todavía no tienes".
+    la sesión (y si la pagó con link); sin callback (notebook, tests) o sin orden, la frase de
+    "todavía no tienes".
     Candado: `saludo` después de buscar algo en el turno se rechaza. En producción, "¿cuánto rinde
     un adhesivo kleb?" leyó la guía de Kleb y contestó "¡Hola! ¿Qué producto buscas?" 3 de 3
     veces: si buscó, el cliente preguntó por algo."""
@@ -1078,8 +1086,13 @@ async def responder(store, motivo, buscar_orden=None, turno=None):
                          "much it yields, `show_product_card` for anything else).")
     if motivo == "orden":
         orden = await buscar_orden() if buscar_orden else None
-        con, sin = ORDEN[idioma]
-        return _fin([con.format(number=orden["number"], total=f"${float(orden['total']):,.2f}") if orden else sin])
+        if not orden:
+            return _fin([ORDEN[idioma]["sin_orden"]])
+        if orden.get("payment") == "link":
+            plantilla = ORDEN[idioma]["pagada" if orden.get("paid") else "sin_pagar"]
+        else:
+            plantilla = ORDEN[idioma]["mostrador"]
+        return _fin([plantilla.format(number=orden["number"], total=f"${float(orden['total']):,.2f}")])
     if motivo not in RESPUESTAS[idioma]:
         raise ValueError(NADA_SE_MANDO + f"Unknown motivo {motivo!r}. Use one of: "
                          f"{', '.join([*RESPUESTAS[idioma], 'orden'])}.")

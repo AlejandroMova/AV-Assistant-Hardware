@@ -16,15 +16,25 @@ Una orden es un registro comercial, no telemetría — NO va en `events`
 003_quoting.sql sobre por qué `quotes` es su propia tabla). `/public/cart` es la
 excepción: un "agregar al carrito" SÍ es telemetría (M11, igual que `card_shown`
 en agent.py) — va a `events` vía `db.insert_event`, no a `orders`.
+
+Pagar con link (NetPay, netpay.py): `pago="link"` en /public/orders crea el link
+antes que la orden; el chat consulta GET /public/orders/{id} hasta que el webhook
+(POST /public/netpay/{store_id}), ya confirmado con NetPay, pone `paid_at`. Una
+orden de link sin pagar no sale en el tablero.
 """
 import logging
+import os
+import uuid
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+import psycopg
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 import auth
 import coupons_routes
 import db
+import netpay
 
 log = logging.getLogger("altavision.orders")
 
@@ -44,6 +54,7 @@ class OrderIn(BaseModel):
     session_id: str | None = None
     items: list[OrderItemIn] = Field(min_length=1, max_length=MAX_ITEMS)
     coupon: str | None = Field(None, max_length=40)
+    pago: Literal["mostrador", "link"] = "mostrador"
 
 
 class CartAddIn(BaseModel):
@@ -101,13 +112,112 @@ async def create_order(body: OrderIn):
             # 409 y no 422: chat.html distingue "el cupón ya no aplica" (lo quita y
             # avisa) de un carrito inválido.
             raise HTTPException(409, str(e))
+    total = round(subtotal - discount, 2)
+    order_id, session, pay_url = None, None, None
+    if body.pago == "link":
+        # El link va ANTES que la orden: si NetPay falla no se gasta folio ni cupón.
+        order_id = str(uuid.uuid4())
+        session, pay_url = await _crear_link(store, body.token, order_id, total)
     try:
         row = await db.create_order(
-            store.id, body.session_id, lines, round(subtotal - discount, 2), coupon, discount
+            store.id, body.session_id, lines, total, coupon, discount,
+            order_id=order_id, payment=body.pago, netpay_session_id=session,
         )
     except LookupError as e:
         raise HTTPException(409, str(e))
-    return {"number": row["number"], "total": float(row["total"]), "discount": float(row["discount"])}
+    return {"id": str(row["id"]), "number": row["number"], "total": float(row["total"]),
+            "discount": float(row["discount"]), "pay_url": pay_url}
+
+
+async def _crear_link(store, token: str, order_id: str, total: float) -> tuple[str, str]:
+    chat_url = os.getenv("CHAT_BASE_URL")
+    row = await db.query_one("SELECT netpay_secret FROM stores WHERE id = %s", (store.id,))
+    if not row or row["netpay_secret"] is None:
+        raise HTTPException(409, "Esta tienda no tiene pago con tarjeta")
+    if not chat_url:
+        log.error("pago con link sin CHAT_BASE_URL")
+        raise HTTPException(503, "El pago con tarjeta no está disponible")
+    # NetPay regresa al cliente al chat; chat.html lee ?orden= y muestra el ticket.
+    regreso = f"{chat_url.rstrip('/')}/{token}?orden={order_id}"
+    try:
+        return await netpay.crear_link(netpay.descifrar(row["netpay_secret"]), order_id, total, store.name, regreso)
+    except (netpay.NetPayError, RuntimeError) as e:
+        log.warning("netpay crear_link tienda=%s: %s", store.id, e)
+        raise HTTPException(502, "No se pudo crear el link de pago. Intenta de nuevo o paga en mostrador.")
+
+
+def _uuid(valor: str) -> str:
+    try:
+        return str(uuid.UUID(valor))
+    except ValueError:
+        raise HTTPException(404, "orden no encontrada")
+
+
+@public_router.get("/public/orders/{order_id}")
+async def order_status(order_id: str, t: str):
+    """Lo consulta chat.html (cada pocos segundos) para saber si ya se pagó el link. El id
+    es un uuid que solo tiene quien hizo la orden, y no trae datos del cliente (solo
+    productos y montos)."""
+    store, _ = await db.load_store_by_token(t)
+    if store is None:
+        raise HTTPException(404, "tienda no encontrada")
+    row = await db.query_one(
+        "SELECT number, total, discount, coupon_code, lines, payment, paid_at IS NOT NULL AS paid"
+        "  FROM orders WHERE id = %s AND store_id = %s",
+        (_uuid(order_id), store.id),
+    )
+    if row is None:
+        raise HTTPException(404, "orden no encontrada")
+    # lines/discount: el chat arma el ticket aunque NetPay lo regrese a una pestaña nueva
+    # (el carrito vivía en memoria de la otra).
+    return {**row, "total": float(row["total"]), "discount": float(row["discount"])}
+
+
+@public_router.post("/public/netpay/{store_id}")
+async def netpay_webhook(store_id: str, request: Request):
+    """Aviso de NetPay (registrado al guardar la llave). No viene firmado: lo único que se
+    toma del aviso es qué sesión y qué transacción; si se pagó lo decide la transacción que
+    regresa NetPay con la llave de la tienda (`netpay.pago_valido`). Idempotente: NetPay
+    puede mandar el mismo aviso más de una vez."""
+    try:
+        aviso = await request.json()
+    except ValueError:
+        return {"ok": True}
+    if not isinstance(aviso, dict) or aviso.get("event") != "sessionLink.paid":
+        return {"ok": True}
+    data = aviso.get("data") or {}
+    session, tx_id = data.get("sessionId"), data.get("transactionId")
+    if not session or not tx_id:
+        return {"ok": True}
+    orden = await db.query_one(
+        "SELECT o.id, o.number, o.total, o.paid_at, s.netpay_secret FROM orders o"
+        " JOIN stores s ON s.id = o.store_id"
+        " WHERE o.store_id = %s AND o.netpay_session_id = %s",
+        (_uuid(store_id), session),
+    )
+    if orden is None or orden["paid_at"] is not None or orden["netpay_secret"] is None:
+        return {"ok": True}
+    try:
+        tx = await netpay.transaccion(netpay.descifrar(orden["netpay_secret"]), str(tx_id))
+    except (netpay.NetPayError, RuntimeError) as e:
+        # 502 y no 200: si NetPay reintenta los avisos, que lo vuelva a mandar.
+        log.warning("netpay webhook tienda=%s orden=#%s: %s", store_id, orden["number"], e)
+        raise HTTPException(502, "no se pudo confirmar con NetPay")
+    if not netpay.pago_valido(tx, str(orden["id"]), float(orden["total"])):
+        log.warning("netpay webhook NO confirmado tienda=%s orden=#%s status=%s",
+                    store_id, orden["number"], tx.get("status"))
+        return {"ok": True}
+    try:
+        await db.execute(
+            "UPDATE orders SET paid_at = now(), netpay_transaction_id = %s"
+            " WHERE id = %s AND paid_at IS NULL",
+            (str(tx_id), orden["id"]),
+        )
+    except psycopg.errors.UniqueViolation:
+        log.warning("netpay webhook: transacción %s ya pagó otra orden", tx_id)
+        return {"ok": True}
+    log.info("netpay: orden #%s pagada (tienda %s)", orden["number"], store_id)
+    return {"ok": True}
 
 
 @public_router.post("/public/cart", status_code=204)
@@ -163,9 +273,10 @@ async def list_orders(user: dict = Depends(auth.current_user), tenant_id: str | 
     tid = await _tenant_id(user, tenant_id)
     return await db.query(
         "SELECT o.id, o.number, o.lines, o.total, o.coupon_code, o.discount, o.status, o.taken_by, o.taken_at,"
-        "       o.completed_at, o.created_at, s.name AS store_name"
+        "       o.completed_at, o.created_at, o.payment, o.paid_at, s.name AS store_name"
         "  FROM orders o JOIN stores s ON s.id = o.store_id"
         " WHERE s.tenant_id = %s"
+        "   AND NOT (o.payment = 'link' AND o.paid_at IS NULL)"  # link sin pagar: aún no existe para el mostrador
         "   AND (o.status <> 'completed' OR o.completed_at >= now() - interval '1 day')"
         " ORDER BY o.created_at",
         (tid,),
@@ -257,6 +368,15 @@ if __name__ == "__main__":
     try:
         OrderIn(token="t", items=[])
         raise SystemExit("OrderIn aceptó un carrito vacío")
+    except pydantic.ValidationError:
+        pass
+
+    # Pago: mostrador por default (chat.html viejo no lo manda); solo dos valores.
+    assert OrderIn(token="t", items=items).pago == "mostrador"
+    assert OrderIn(token="t", items=items, pago="link").pago == "link"
+    try:
+        OrderIn(token="t", items=items, pago="efectivo")
+        raise SystemExit("OrderIn aceptó un pago desconocido")
     except pydantic.ValidationError:
         pass
 

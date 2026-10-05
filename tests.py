@@ -1246,6 +1246,18 @@ def test_responder_orden():
     assert asyncio.run(agent.responder(st, "orden"))["messages"][0].startswith("Todavía no tienes")
     assert NB["responder"]("orden")["messages"][0].startswith("Todavía no tienes")
 
+    # Pagar con link (NetPay): pagada -> pasa al mostrador; sin pagar -> usa el botón.
+    async def pagada():
+        return {"number": 12, "total": 1105.5, "payment": "link", "paid": True}
+
+    async def sin_pagar():
+        return {"number": 12, "total": 1105.5, "payment": "link", "paid": False}
+
+    assert asyncio.run(agent.responder(st, "orden", pagada))["messages"] == [
+        "Tu orden #12 ya está pagada. Pasa al mostrador con tu folio y recoge tus cosas."]
+    assert asyncio.run(agent.responder(st, "orden", sin_pagar))["messages"][0].startswith(
+        "Todavía no recibimos el pago de tu orden #12 ($1,105.50)")
+
     final, _ = _correr_turno(st, "¿ya quedó mi orden?", [("tool_use", [_uso("r1", "responder", motivo="orden")])],
                              buscar_orden=con_orden)
     assert final["messages"][0].startswith("Tu orden #12")

@@ -17,6 +17,10 @@ export type Order = {
   coupon_code: string | null;
   discount: number;
   status: "pending" | "taken" | "completed";
+  // mostrador = se cobra al recoger; link = pagada con NetPay (el tablero solo
+  // recibe las de link ya pagadas, ver GET /api/orders).
+  payment: "mostrador" | "link";
+  paid_at: string | null;
   taken_by: string | null;
   taken_at: string | null;
   completed_at: string | null;
