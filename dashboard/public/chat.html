@@ -1527,7 +1527,7 @@
   const couponMsgEl = document.getElementById("coupon-msg");
 
   // Cupón: en memoria como el carrito (refresh = sin cupón). {code, kind, value,
-  // min_total} de /public/coupons/check. Aquí solo se MUESTRA el descuento; el que
+  // min_total, skus} de /public/coupons/check (skus null = todos los productos). Aquí solo se MUESTRA el descuento; el que
   // vale lo recalcula el backend al crear la orden (coupons_routes.descuento).
   let COUPON = null;
 
@@ -1551,21 +1551,40 @@
     return count;
   }
 
-  // Misma cuenta que coupons_routes.descuento; abajo de la compra mínima, 0.
+  // Misma cuenta que coupons_routes.descuento; abajo de la compra mínima, 0. Con
+  // skus solo cuentan esos productos; la compra mínima es sobre todo el carrito.
   function cartDiscount() {
     if (!COUPON) return 0;
     const subtotal = cartTotal();
     if (COUPON.min_total != null && subtotal < COUPON.min_total) return 0;
-    const d = COUPON.kind === "percent" ? (subtotal * COUPON.value) / 100 : Math.min(COUPON.value, subtotal);
+    const items = Array.from(CART.values()).filter((it) => !COUPON.skus || COUPON.skus.includes(it.sku));
+    let d;
+    if (COUPON.kind === "per_unit") {
+      d = items.reduce((sum, it) => sum + Math.min(COUPON.value, it.precio) * it.qty, 0);
+    } else {
+      const base = items.reduce((sum, it) => sum + it.precio * it.qty, 0);
+      d = COUPON.kind === "percent" ? (base * COUPON.value) / 100 : Math.min(COUPON.value, base);
+    }
     return Math.round(d * 100) / 100;
   }
+
+  // Un cupón con skus no sirve si el carrito tiene productos y ninguno es de esos.
+  // Con el carrito vacío todavía no hay contra qué comparar.
+  function couponFits(coupon) {
+    if (!coupon.skus || CART.size === 0) return true;
+    return Array.from(CART.keys()).some((sku) => coupon.skus.includes(sku));
+  }
+
+  const COUPON_NO_APLICA = "Este cupón no es válido para estos productos";
 
   function cartFinal() {
     return cartTotal() - cartDiscount();
   }
 
   function couponLabel() {
-    return COUPON.kind === "percent" ? `${COUPON.code} (−${COUPON.value}%)` : COUPON.code;
+    if (COUPON.kind === "percent") return `${COUPON.code} (−${COUPON.value}%)`;
+    if (COUPON.kind === "per_unit") return `${COUPON.code} (−${money(COUPON.value)} c/u)`;
+    return COUPON.code;
   }
 
   function updateCartBadge() {
@@ -1793,6 +1812,18 @@
   // en renglón aparte (los precios de los productos no cambian).
   function renderCartCoupon() {
     cartCouponEl.innerHTML = "";
+    if (COUPON && !couponFits(COUPON)) {
+      // Se quita aquí y no con setCoupon(null): ese vuelve a llamar renderCart, que
+      // esconde los avisos y borraría esta nota. renderCart repinta el total después.
+      COUPON = null;
+      couponBtn.classList.remove("applied");
+      couponBtn.textContent = "CUPÓN";
+      updateCartBar();
+      const note = document.createElement("p");
+      note.className = "cart-coupon-note";
+      note.textContent = `${COUPON_NO_APLICA}. Lo quitamos.`;
+      cartCouponEl.appendChild(note);
+    }
     if (!COUPON) {
       const link = document.createElement("button");
       link.type = "button";
@@ -1872,6 +1903,12 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         couponMsgEl.textContent = typeof data.detail === "string" ? data.detail : "Cupón no válido";
+        couponMsgEl.classList.add("error");
+        couponApplyBtn.disabled = false;
+        return;
+      }
+      if (!couponFits(data)) {
+        couponMsgEl.textContent = COUPON_NO_APLICA;
         couponMsgEl.classList.add("error");
         couponApplyBtn.disabled = false;
         return;

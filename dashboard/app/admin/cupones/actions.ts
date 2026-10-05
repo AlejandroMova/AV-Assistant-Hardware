@@ -9,15 +9,18 @@ export type Coupon = {
   store_name: string;
   code: string;
   description: string;
-  kind: "fixed" | "percent";
+  kind: "fixed" | "percent" | "per_unit";
   value: number;
   min_total: number | null;
   expires_at: string | null;
   max_uses: number | null;
   uses: number;
   active: boolean;
+  skus: string[] | null; // null = todos los productos
   created_at: string;
 };
+
+export type CouponProduct = { store_id: string; sku: string; name: string; price: number | null };
 
 // Opcionales vacíos -> null (sin límite).
 function num(formData: FormData, key: string): number | null {
@@ -46,6 +49,11 @@ export async function createCoupon(formData: FormData): Promise<{ error: string 
       min_total: num(formData, "min_total"),
       expires_at: String(formData.get("expires_at") ?? "") || null,
       max_uses: num(formData, "max_uses"),
+      // "Solo algunos productos": el buscador deja los skus en un hidden, separados por coma.
+      skus:
+        formData.get("scope") === "some"
+          ? String(formData.get("skus") ?? "").split(",").filter(Boolean)
+          : null,
     });
   } catch (e) {
     return { error: detail(e) };

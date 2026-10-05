@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { deleteCoupon, setCouponActive, type Coupon } from "./actions";
+import { deleteCoupon, setCouponActive, type Coupon, type CouponProduct } from "./actions";
 import { NewCouponForm } from "./new-coupon-form";
 
 export const dynamic = "force-dynamic";
@@ -19,11 +19,13 @@ const day = (iso: string) => iso.split("-").reverse().join("/");
 export default async function CuponesPage() {
   let coupons: Coupon[] = [];
   let stores: { id: string; name: string }[] = [];
+  let products: CouponProduct[] = [];
   let error = "";
   try {
-    [coupons, stores] = await Promise.all([
+    [coupons, stores, products] = await Promise.all([
       apiGet<Coupon[]>("/api/coupons"),
       apiGet<{ id: string; name: string }[]>("/api/stores"),
+      apiGet<CouponProduct[]>("/api/coupons/products"),
     ]);
   } catch (e) {
     error = String(e);
@@ -68,7 +70,16 @@ export default async function CuponesPage() {
                     {c.description && <span className="block text-xs text-muted-foreground">{c.description}</span>}
                   </TableCell>
                   {multiStore && <TableCell>{c.store_name}</TableCell>}
-                  <TableCell>{c.kind === "percent" ? `${Number(c.value)}%` : money(c.value)}</TableCell>
+                  <TableCell>
+                    {c.kind === "percent" ? `${Number(c.value)}%` : money(c.value)}
+                    {c.kind === "per_unit" && " / pieza"}
+                    {c.skus && (
+                      <span className="block text-xs text-muted-foreground" title={c.skus.join(", ")}>
+                        Solo: {c.skus.slice(0, 3).join(", ")}
+                        {c.skus.length > 3 && ` +${c.skus.length - 3}`}
+                      </span>
+                    )}
+                  </TableCell>
                   <TableCell>
                     {c.uses}
                     {c.max_uses != null && ` / ${c.max_uses}`}
@@ -112,7 +123,7 @@ export default async function CuponesPage() {
             <CardTitle className="text-base">Nuevo cupón</CardTitle>
           </CardHeader>
           <CardContent>
-            <NewCouponForm stores={stores} />
+            <NewCouponForm stores={stores} products={products} />
           </CardContent>
         </Card>
       )}
