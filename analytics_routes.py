@@ -84,11 +84,25 @@ async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool) -> 
     # to_d es inclusivo -> el corte real es el día siguiente a medianoche.
     lo, hi = from_d, to_d + timedelta(days=1)
 
+    # Una búsqueda por pregunta del cliente: la primera query del turno (el prompt pone
+    # primero sus palabras). Las demás son sinónimos del modelo ("cinta adhesiva",
+    # "masking tape") y llenaban la gráfica. El turno de un search = el último
+    # user_message de la sesión con id menor (los eventos se insertan en orden).
+    # ponytail: si el modelo no pone primero las palabras del cliente, sale su reformulación.
     top_searches = await db.query(
-        "SELECT lower(query) AS query, count(*) AS count FROM events"
-        " WHERE store_id = %s AND kind = 'search' AND query IS NOT NULL"
-        "   AND ts >= %s AND ts < %s"
-        " GROUP BY lower(query) ORDER BY count DESC LIMIT 20",
+        "WITH turnos AS ("
+        "  SELECT DISTINCT ON (s.session_id, u.id) lower(s.query) AS query"
+        "    FROM events s"
+        "    CROSS JOIN LATERAL ("
+        "      SELECT max(id) AS id FROM events"
+        "       WHERE store_id = s.store_id AND session_id = s.session_id"
+        "         AND kind = 'user_message' AND id < s.id) u"
+        "   WHERE s.store_id = %s AND s.kind = 'search' AND s.query IS NOT NULL"
+        "     AND s.ts >= %s AND s.ts < %s"
+        "   ORDER BY s.session_id, u.id, s.id"
+        ")"
+        "SELECT query, count(*) AS count FROM turnos"
+        " GROUP BY query ORDER BY count DESC LIMIT 20",
         (store_id, lo, hi),
     )
 
