@@ -14,16 +14,24 @@ admin normal — nunca del request, no puede mandarlo a mano. Un superadmin no t
 tenant propio, así que para él (y SOLO para él, M9 post-M10) el tenant sí viene del
 request via `?tenant_id=` — así puede editar el branding de cualquier tenant desde
 `/superadmin/[tid]/marca`, reusando este mismo endpoint en vez de uno aparte.
+
+PUT/DELETE /netpay: la llave de NetPay del tenant (pagar con link en el chat de todas
+sus sucursales). Por tenant y no por sucursal: una cadena cobra con una sola cuenta
+NetPay, y NetPay guarda una sola URL de aviso por llave (ver 020_netpay_tenant.sql).
 """
+import logging
 import os
 import re
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 import auth
 import db
+import netpay
+
+log = logging.getLogger("altavision.branding")
 
 router = APIRouter(prefix="/api/branding", dependencies=[Depends(auth.require_admin)])  # solo admin/superadmin, nunca "user"
 
@@ -73,8 +81,9 @@ async def get_branding(
     user: dict = Depends(auth.current_user),
 ):
     tid = _resolve_tenant(user, tenant_id)
+    # netpay_key_hint: últimos 4 de la llave de NetPay (NULL = sin pago con tarjeta).
     row = await db.query_one(
-        f"SELECT {', '.join(BRAND_FIELDS)} FROM tenants WHERE id = %s", (tid,)
+        f"SELECT {', '.join(BRAND_FIELDS)}, netpay_key_hint FROM tenants WHERE id = %s", (tid,)
     )
     if row is None:
         raise HTTPException(404, "tenant no encontrado")
@@ -101,6 +110,61 @@ async def update_branding(
     row = await db.query_one(
         f"UPDATE tenants SET {sets} WHERE id = %s RETURNING {', '.join(BRAND_FIELDS)}",
         (*fields.values(), tid),
+    )
+    if row is None:
+        raise HTTPException(404, "tenant no encontrado")
+    return row
+
+
+class NetPayIn(BaseModel):
+    secret_key: str = Field(min_length=8, max_length=200)
+
+
+@router.put("/netpay")
+async def set_netpay(
+    body: NetPayIn,
+    tenant_id: str | None = Query(None),
+    user: dict = Depends(auth.current_user),
+):
+    """Guarda la llave secreta de NetPay del tenant (cifrada) y registra con ella la URL
+    de aviso de pagos — si NetPay la rechaza, no se guarda (400). La llave nunca se
+    regresa: solo `netpay_key_hint`. El botón «Pagar ahora con tarjeta» aparece en el
+    chat de todas sus sucursales hasta 60 s después (caché de load_store_by_token)."""
+    tid = _resolve_tenant(user, tenant_id)
+    key = body.secret_key.strip()  # al copiar del portal se cuela un espacio o salto de línea
+    if not key or any(c.isspace() for c in key):
+        raise HTTPException(400, "La llave no puede llevar espacios")
+    # Un solo backend para todos los tenants; el tenant va en la ruta del aviso. En local
+    # se cambia por la URL del túnel (NetPay no llega a localhost).
+    api_url = os.getenv("API_PUBLIC_URL", "https://api.altavision.ai")
+    try:
+        cifrada = netpay.cifrar(key)
+        await netpay.registrar_webhook(key, f"{api_url.rstrip('/')}/public/netpay/{tid}")
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+    except netpay.NetPayError as e:
+        log.warning("netpay registrar_webhook tenant=%s: %s", tid, e)
+        raise HTTPException(400, "NetPay rechazó la llave. Revisa que sea la llave privada (sk_netpay_…).")
+    row = await db.query_one(
+        "UPDATE tenants SET netpay_secret = %s, netpay_key_hint = %s WHERE id = %s"
+        " RETURNING netpay_key_hint",
+        (cifrada, key[-4:], tid),
+    )
+    if row is None:
+        raise HTTPException(404, "tenant no encontrado")
+    return row
+
+
+@router.delete("/netpay")
+async def delete_netpay(tenant_id: str | None = Query(None), user: dict = Depends(auth.current_user)):
+    """Quita la llave: el chat de sus sucursales vuelve a ofrecer solo pagar en mostrador.
+    Las órdenes ya pagadas no cambian; un link abierto que se pague después ya no se podrá
+    confirmar."""
+    tid = _resolve_tenant(user, tenant_id)
+    row = await db.query_one(
+        "UPDATE tenants SET netpay_secret = NULL, netpay_key_hint = NULL WHERE id = %s"
+        " RETURNING netpay_key_hint",
+        (tid,),
     )
     if row is None:
         raise HTTPException(404, "tenant no encontrado")

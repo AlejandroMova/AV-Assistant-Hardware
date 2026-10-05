@@ -19,7 +19,9 @@ en agent.py) — va a `events` vía `db.insert_event`, no a `orders`.
 
 Pagar con link (NetPay, netpay.py): `pago="link"` en /public/orders crea el link
 antes que la orden; el chat consulta GET /public/orders/{id} hasta que el webhook
-(POST /public/netpay/{store_id}), ya confirmado con NetPay, pone `paid_at`. Una
+(POST /public/netpay/{tenant_id}), ya confirmado con NetPay, pone `paid_at`. La
+llave es del tenant (una cuenta NetPay para todas sus sucursales); cada orden sigue
+siendo de su sucursal. Una
 orden de link sin pagar no sale en el tablero.
 """
 import logging
@@ -143,7 +145,10 @@ def _origen_del_chat(origin: str | None) -> str:
 
 
 async def _crear_link(store, chat: str, token: str, order_id: str, total: float) -> tuple[str, str]:
-    row = await db.query_one("SELECT netpay_secret FROM stores WHERE id = %s", (store.id,))
+    row = await db.query_one(
+        "SELECT t.netpay_secret FROM stores s JOIN tenants t ON t.id = s.tenant_id WHERE s.id = %s",
+        (store.id,),
+    )
     if not row or row["netpay_secret"] is None:
         raise HTTPException(409, "Esta tienda no tiene pago con tarjeta")
     # NetPay regresa al cliente al chat; chat.html lee ?orden= y muestra el ticket.
@@ -182,12 +187,13 @@ async def order_status(order_id: str, t: str):
     return {**row, "total": float(row["total"]), "discount": float(row["discount"])}
 
 
-@public_router.post("/public/netpay/{store_id}")
-async def netpay_webhook(store_id: str, request: Request):
-    """Aviso de NetPay (registrado al guardar la llave). No viene firmado: lo único que se
-    toma del aviso es qué sesión y qué transacción; si se pagó lo decide la transacción que
-    regresa NetPay con la llave de la tienda (`netpay.pago_valido`). Idempotente: NetPay
-    puede mandar el mismo aviso más de una vez."""
+@public_router.post("/public/netpay/{tenant_id}")
+async def netpay_webhook(tenant_id: str, request: Request):
+    """Aviso de NetPay (registrado al guardar la llave del tenant). No viene firmado: lo
+    único que se toma del aviso es qué sesión y qué transacción; si se pagó lo decide la
+    transacción que regresa NetPay con la llave del tenant (`netpay.pago_valido`). La orden
+    se busca entre TODAS las sucursales del tenant: la llave es una para todas.
+    Idempotente: NetPay puede mandar el mismo aviso más de una vez."""
     try:
         aviso = await request.json()
     except ValueError:
@@ -199,10 +205,10 @@ async def netpay_webhook(store_id: str, request: Request):
     if not session or not tx_id:
         return {"ok": True}
     orden = await db.query_one(
-        "SELECT o.id, o.number, o.total, o.paid_at, s.netpay_secret FROM orders o"
-        " JOIN stores s ON s.id = o.store_id"
-        " WHERE o.store_id = %s AND o.netpay_session_id = %s",
-        (_uuid(store_id), session),
+        "SELECT o.id, o.number, o.total, o.paid_at, s.name AS store_name, t.netpay_secret FROM orders o"
+        " JOIN stores s ON s.id = o.store_id JOIN tenants t ON t.id = s.tenant_id"
+        " WHERE t.id = %s AND o.netpay_session_id = %s",
+        (_uuid(tenant_id), session),
     )
     if orden is None or orden["paid_at"] is not None or orden["netpay_secret"] is None:
         return {"ok": True}
@@ -210,11 +216,11 @@ async def netpay_webhook(store_id: str, request: Request):
         tx = await netpay.transaccion(netpay.descifrar(orden["netpay_secret"]), str(tx_id))
     except (netpay.NetPayError, RuntimeError) as e:
         # 502 y no 200: si NetPay reintenta los avisos, que lo vuelva a mandar.
-        log.warning("netpay webhook tienda=%s orden=#%s: %s", store_id, orden["number"], e)
+        log.warning("netpay webhook %s orden=#%s: %s", orden["store_name"], orden["number"], e)
         raise HTTPException(502, "no se pudo confirmar con NetPay")
     if not netpay.pago_valido(tx, str(orden["id"]), float(orden["total"])):
-        log.warning("netpay webhook NO confirmado tienda=%s orden=#%s status=%s",
-                    store_id, orden["number"], tx.get("status"))
+        log.warning("netpay webhook NO confirmado %s orden=#%s status=%s",
+                    orden["store_name"], orden["number"], tx.get("status"))
         return {"ok": True}
     try:
         await db.execute(
@@ -225,7 +231,7 @@ async def netpay_webhook(store_id: str, request: Request):
     except psycopg.errors.UniqueViolation:
         log.warning("netpay webhook: transacción %s ya pagó otra orden", tx_id)
         return {"ok": True}
-    log.info("netpay: orden #%s pagada (tienda %s)", orden["number"], store_id)
+    log.info("netpay: orden #%s pagada (%s)", orden["number"], orden["store_name"])
     return {"ok": True}
 
 

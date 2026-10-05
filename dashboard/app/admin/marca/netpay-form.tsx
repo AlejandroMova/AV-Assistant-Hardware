@@ -7,18 +7,19 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { removeNetPayKey, saveNetPayKey, type StoreProfile } from "./store-profile-actions";
+import { removeNetPayKey, saveNetPayKey, type NetPayResult } from "./actions";
 
-// Pagar con link (NetPay): una Card por tienda, igual que StoreProfileForm. La cuenta
-// NetPay es de la ferretería; la llave la pega el admin o el superadmin y no se vuelve
-// a mostrar — solo sus últimos 4 caracteres.
-export function NetPayForm({ store, paths }: { store: StoreProfile; paths: string[] }) {
-  const [hint, setHint] = useState(store.netpay_key_hint ?? null);
+// Pagar con link (NetPay): UNA llave por tenant, para el chat de todas sus sucursales
+// (una cadena cobra con una sola cuenta NetPay). La pega el admin o el superadmin
+// (tenantId presente = /superadmin/[tid]/marca) y no se vuelve a mostrar: solo sus
+// últimos 4 caracteres.
+export function NetPayForm({ initialHint, tenantId }: { initialHint: string | null; tenantId?: string }) {
+  const [hint, setHint] = useState(initialHint);
   const [key, setKey] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, startTransition] = useTransition();
 
-  function run(action: () => ReturnType<typeof saveNetPayKey>, okText: string) {
+  function run(action: () => Promise<NetPayResult>, okText: string) {
     setMsg(null);
     startTransition(async () => {
       const r = await action();
@@ -36,7 +37,7 @@ export function NetPayForm({ store, paths }: { store: StoreProfile; paths: strin
     <Card>
       <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
-          <CreditCard className="h-4 w-4 text-muted-foreground" /> {store.name}
+          <CreditCard className="h-4 w-4 text-muted-foreground" /> Cuenta NetPay
         </CardTitle>
         <Badge variant={hint ? "success" : "secondary"}>{hint ? `Conectada …${hint}` : "Sin conectar"}</Badge>
       </CardHeader>
@@ -46,17 +47,17 @@ export function NetPayForm({ store, paths }: { store: StoreProfile; paths: strin
           onSubmit={(e) => {
             e.preventDefault();
             run(
-              () => saveNetPayKey(store.id, paths, key),
-              "Guardada. El botón «Pagar ahora con tarjeta» aparece en el chat en aproximadamente un minuto.",
+              () => saveNetPayKey(key, tenantId),
+              "Guardada. El botón «Pagar ahora con tarjeta» aparece en el chat de todas tus sucursales en aproximadamente un minuto.",
             );
           }}
         >
           <div className="grid gap-1.5">
-            <Label htmlFor={`netpay-${store.id}`} className="font-normal text-muted-foreground">
-              {hint ? "Cambiar la llave secreta de NetPay" : "Llave secreta de NetPay (sk_netpay_…)"}
+            <Label htmlFor="netpay-key" className="font-normal text-muted-foreground">
+              {hint ? "Cambiar la llave privada de NetPay" : "Llave privada de NetPay (sk_netpay_…)"}
             </Label>
             <Input
-              id={`netpay-${store.id}`}
+              id="netpay-key"
               type="password"
               autoComplete="off"
               required
@@ -66,8 +67,8 @@ export function NetPayForm({ store, paths }: { store: StoreProfile; paths: strin
               className="font-mono text-xs"
             />
             <p className="text-xs text-muted-foreground">
-              En NetPay Manager → Desarrolladores → API Keys → NetPay Checkout. El dinero llega directo a la cuenta
-              NetPay de la tienda.
+              Vale para todas tus sucursales. Está en Spin Negocios Manager → Developers. El dinero llega directo a tu
+              cuenta NetPay.
             </p>
           </div>
           <div className="flex gap-2">
@@ -80,7 +81,7 @@ export function NetPayForm({ store, paths }: { store: StoreProfile; paths: strin
                 variant="outline"
                 disabled={pending}
                 onClick={() =>
-                  run(() => removeNetPayKey(store.id, paths), "Quitada. El chat solo ofrecerá pagar en mostrador.")
+                  run(() => removeNetPayKey(tenantId), "Quitada. El chat solo ofrecerá pagar en mostrador.")
                 }
               >
                 Quitar

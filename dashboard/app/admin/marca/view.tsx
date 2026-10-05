@@ -2,9 +2,9 @@ import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { StoreProfileForm } from "@/components/store-profile-form";
 import { AssistantSettingsForm } from "@/components/assistant-settings-form";
-import { NetPayForm } from "@/components/netpay-form";
 import type { StoreProfile } from "@/components/store-profile-actions";
 import { BrandingForm } from "./branding-form";
+import { NetPayForm } from "./netpay-form";
 import type { Branding } from "./actions";
 
 // M5, extraído para M9 (post-M10): mismo patrón que AnalyticsView (M7) —
@@ -12,7 +12,12 @@ import type { Branding } from "./actions";
 // /superadmin/[tid]/marca. `tenantId` ausente = "el tenant del usuario
 // logueado" (admin normal); presente = el tenant que eligió el superadmin.
 // El backend (branding_routes._resolve_tenant) valida los dos casos.
-type BrandingResponse = Branding & { stores: { id: string; name: string; qr_token: string }[] };
+// netpay_key_hint: últimos 4 de la llave de NetPay del tenant (null = sin pago con
+// tarjeta); va aparte de Branding porque no es parte de los colores que edita BrandingForm.
+type BrandingResponse = Branding & {
+  stores: { id: string; name: string; qr_token: string }[];
+  netpay_key_hint: string | null;
+};
 
 export async function MarcaView({
   tenantId,
@@ -58,13 +63,12 @@ export async function MarcaView({
         </div>
       )}
 
-      {/* Pagar con link: admin y superadmin (la cuenta NetPay es de la ferretería). */}
-      {profileStores.length > 0 && (
+      {/* Pagar con link: una cuenta NetPay por tenant, para todas sus sucursales.
+          La editan el admin y el superadmin. */}
+      {branding && (
         <div className="mt-8 flex flex-col gap-5">
           <h2 className="font-display text-lg font-semibold text-foreground">Pagos con tarjeta (NetPay)</h2>
-          {profileStores.map((s) => (
-            <NetPayForm key={s.id} store={s} paths={[marcaPath]} />
-          ))}
+          <NetPayForm initialHint={branding.netpay_key_hint} tenantId={tenantId} />
         </div>
       )}
 

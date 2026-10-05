@@ -13,14 +13,10 @@ PUT /{sid}/profile (Q0b) edita description + store_map. Vive en este módulo, y 
 en admin_routes, por dos razones: admin_routes cuelga entero de require_superadmin
 y esto lo edita el ADMIN, y el prefijo /api/stores con _owned_store ya resuelve
 exactamente el chequeo de propiedad que hace falta.
-PUT/DELETE /{sid}/netpay: la llave de NetPay de la tienda (pagar con link), mismo
-criterio — la cuenta es de la ferretería, la ponen el admin o el superadmin.
 ponytail: si crecen más campos de tienda, se parte a store_routes.py.
 """
 import asyncio
 import io
-import logging
-import os
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -29,9 +25,6 @@ from pydantic import BaseModel, Field
 import agent
 import auth
 import db
-import netpay
-
-log = logging.getLogger("altavision.catalog")
 
 router = APIRouter(prefix="/api/stores", dependencies=[Depends(auth.require_admin)])  # solo admin/superadmin, nunca "user"
 
@@ -166,7 +159,7 @@ async def list_stores(user: dict = Depends(auth.current_user)):
     # /admin/impresos — json_agg trae la lista completa en el mismo roundtrip,
     # igual que item_count de abajo; '[]' si la tienda todavía no tiene ninguno.
     return await db.query(
-        "SELECT s.id, s.name, s.location, s.description, s.store_map, t.name AS tenant, s.netpay_key_hint,"
+        "SELECT s.id, s.name, s.location, s.description, s.store_map, t.name AS tenant,"
         "       s.catalog_source, s.catalog_updated_at,"
         "       (SELECT count(*) FROM catalog_items c WHERE c.store_id = s.id) AS item_count,"
         "       COALESCE((SELECT json_agg(json_build_object("
@@ -214,50 +207,6 @@ async def update_profile(
         (body.name, body.description, body.store_map, store_id),
     )
     return row
-
-
-class NetPayIn(BaseModel):
-    secret_key: str = Field(min_length=8, max_length=200)
-
-
-@router.put("/{store_id}/netpay")
-async def set_netpay(store_id: str, body: NetPayIn, user: dict = Depends(auth.current_user)):
-    """Guarda la llave secreta de NetPay (cifrada) y registra el webhook de pagos con esa
-    misma llave — si NetPay la rechaza, no se guarda (400). La llave nunca se regresa:
-    solo `netpay_key_hint`, los últimos 4 caracteres. El chat ofrece «Pagar ahora con
-    tarjeta» hasta 60 s después (caché de load_store_by_token)."""
-    await _owned_store(store_id, user)
-    # Un solo backend para todas las tiendas; la tienda va en la ruta del aviso. En local
-    # se cambia por la URL del túnel (NetPay no llega a localhost).
-    api_url = os.getenv("API_PUBLIC_URL", "https://api.altavision.ai")
-    key = body.secret_key.strip()  # al copiar del portal se cuela un espacio o salto de línea
-    if not key or any(c.isspace() for c in key):
-        raise HTTPException(400, "La llave no puede llevar espacios")
-    try:
-        cifrada = netpay.cifrar(key)
-        await netpay.registrar_webhook(key, f"{api_url.rstrip('/')}/public/netpay/{store_id}")
-    except RuntimeError as e:
-        raise HTTPException(503, str(e))
-    except netpay.NetPayError as e:
-        log.warning("netpay registrar_webhook tienda=%s: %s", store_id, e)
-        raise HTTPException(400, "NetPay rechazó la llave. Revisa que sea la llave secreta (sk_netpay_…) de NetPay Checkout.")
-    return await db.query_one(
-        "UPDATE stores SET netpay_secret = %s, netpay_key_hint = %s WHERE id = %s"
-        " RETURNING id, netpay_key_hint",
-        (cifrada, key[-4:], store_id),
-    )
-
-
-@router.delete("/{store_id}/netpay")
-async def delete_netpay(store_id: str, user: dict = Depends(auth.current_user)):
-    """Quita la llave: el chat vuelve a ofrecer solo pagar en mostrador. Las órdenes ya
-    pagadas no cambian; un link abierto que se pague después ya no se podrá confirmar."""
-    await _owned_store(store_id, user)
-    return await db.query_one(
-        "UPDATE stores SET netpay_secret = NULL, netpay_key_hint = NULL WHERE id = %s"
-        " RETURNING id, netpay_key_hint",
-        (store_id,),
-    )
 
 
 @router.get("/{store_id}/catalog/status")

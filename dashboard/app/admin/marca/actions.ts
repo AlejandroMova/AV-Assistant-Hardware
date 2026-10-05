@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { apiPut, apiUpload } from "@/lib/api";
+import { apiDelete, apiPut, apiUpload } from "@/lib/api";
 
 // M5 — el <input type=file> y los color pickers viven en un client component;
 // estas acciones corren en el server (donde está el access token) y reenvían al
@@ -44,4 +44,37 @@ export async function uploadLogo(fd: FormData, tenantId?: string): Promise<LogoR
   }
   revalidatePath(tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca");
   return { status, brand_logo_url: (data as Branding).brand_logo_url ?? undefined };
+}
+
+// Llave de NetPay del tenant (pagar con link en el chat de todas sus sucursales):
+// PUT/DELETE /api/branding/netpay. Regresa un resultado en vez de lanzar: en producción
+// Next esconde el mensaje de un error lanzado en una Server Action, y «NetPay rechazó la
+// llave» es justo lo que el admin tiene que leer.
+export type NetPayResult = { ok: true; hint: string | null } | { ok: false; message: string };
+
+function detail(e: unknown): string {
+  const msg = String(e);
+  return /"detail":"([^"]*)"/.exec(msg)?.[1] ?? msg;
+}
+
+export async function saveNetPayKey(secretKey: string, tenantId?: string): Promise<NetPayResult> {
+  const qs = tenantId ? `?tenant_id=${tenantId}` : "";
+  try {
+    const r = await apiPut<{ netpay_key_hint: string }>(`/api/branding/netpay${qs}`, { secret_key: secretKey });
+    revalidatePath(tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca");
+    return { ok: true, hint: r.netpay_key_hint };
+  } catch (e) {
+    return { ok: false, message: detail(e) };
+  }
+}
+
+export async function removeNetPayKey(tenantId?: string): Promise<NetPayResult> {
+  const qs = tenantId ? `?tenant_id=${tenantId}` : "";
+  try {
+    await apiDelete(`/api/branding/netpay${qs}`);
+    revalidatePath(tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca");
+    return { ok: true, hint: null };
+  } catch (e) {
+    return { ok: false, message: detail(e) };
+  }
 }

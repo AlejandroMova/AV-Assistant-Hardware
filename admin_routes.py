@@ -150,7 +150,7 @@ async def list_stores(tid: str):
     # /superadmin/{tid} sin reimplementar catalog_routes.
     return await db.query(
         "SELECT s.id, s.name, s.location, s.language, s.qr_token, s.store_map,"
-        " s.description, s.special_request, s.welcome_subtitle, s.netpay_key_hint,"
+        " s.description, s.special_request, s.welcome_subtitle,"
         " s.catalog_source, s.catalog_updated_at, s.created_at,"
         " (SELECT count(*) FROM catalog_items c WHERE c.store_id = s.id) AS item_count"
         " FROM stores s WHERE s.tenant_id = %s ORDER BY s.created_at",

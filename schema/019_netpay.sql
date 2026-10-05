@@ -1,6 +1,6 @@
 -- 019_netpay.sql — pagar con link de NetPay desde el carrito (netpay.py, orders_routes.py).
 
--- Llave secreta de NetPay de la tienda (la cuenta es de la ferretería), cifrada con
+-- Llave secreta de NetPay de la tienda (movida a tenants en 020), cifrada con
 -- Fernet (netpay.cifrar, env NETPAY_KEY_SECRET). NULL = sin NetPay: el chat solo ofrece
 -- pagar en mostrador. `netpay_key_hint` = últimos 4 caracteres, lo único que ve el dashboard.
 ALTER TABLE stores ADD COLUMN netpay_secret bytea;
