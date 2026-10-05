@@ -144,7 +144,9 @@ async def set_netpay(
         raise HTTPException(503, str(e))
     except netpay.NetPayError as e:
         log.warning("netpay registrar_webhook tenant=%s: %s", tid, e)
-        raise HTTPException(400, "NetPay rechazó la llave. Revisa que sea la llave privada (sk_netpay_…).")
+        if e.status is None or e.status >= 500:
+            raise HTTPException(502, "NetPay no respondió. Intenta de nuevo en unos minutos.")
+        raise HTTPException(400, "NetPay rechazó la llave. Revisa que sea la llave privada (sk_netpay_…) de Checkout.")
     row = await db.query_one(
         "UPDATE tenants SET netpay_secret = %s, netpay_key_hint = %s WHERE id = %s"
         " RETURNING netpay_key_hint",

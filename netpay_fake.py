@@ -8,6 +8,9 @@ igual que NetPay. Sirve para probar el flujo completo sin cuenta, túnel ni tarj
     API_PUBLIC_URL=http://localhost:8000
 
 Cualquier llave que empiece con sk_ sirve; otra = 401 (para probar «NetPay rechazó la llave»).
+Responde como la doc actual («Netpay Checkout Hosted»): link en `hostedCheckoutUrl`, `linkType`
+NETPAY_CHECKOUT obligatorio, y el espacio de la dirección de aviso se consulta (GET), se crea
+(POST, error si ya hay una) o se reemplaza (PUT).
 Todo en memoria: reiniciarlo olvida links y webhooks (hay que volver a guardar la llave).
 """
 import time
@@ -29,17 +32,41 @@ def _llave(authorization: str | None) -> str:
     return authorization
 
 
+@app.get("/v3/webhooks/")
+async def ver_webhook(authorization: str | None = Header(None)):
+    url = WEBHOOKS.get(_llave(authorization))
+    if url is None:
+        raise HTTPException(404, "webhook not found")
+    return {"id": 1, "webhook": url}
+
+
 @app.post("/v3/webhooks/")
-async def webhook(body: dict, authorization: str | None = Header(None)):
-    WEBHOOKS[_llave(authorization)] = body["webhook"]
+async def crear_webhook(body: dict, authorization: str | None = Header(None)):
+    llave = _llave(authorization)
+    if llave in WEBHOOKS:
+        raise HTTPException(400, "webhook already exists")
+    WEBHOOKS[llave] = body["webhook"]
+    return {"id": 1, "webhook": body["webhook"]}
+
+
+@app.put("/v3/webhooks/")
+async def cambiar_webhook(body: dict, authorization: str | None = Header(None)):
+    llave = _llave(authorization)
+    if llave not in WEBHOOKS:
+        raise HTTPException(404, "webhook not found")
+    WEBHOOKS[llave] = body["webhook"]
     return {"id": 1, "webhook": body["webhook"]}
 
 
 @app.post("/v3.2/checkout/session/")
 async def sesion(body: dict, request: Request, authorization: str | None = Header(None)):
+    llave = _llave(authorization)
+    if body.get("linkType") != "NETPAY_CHECKOUT":
+        raise HTTPException(400, "linkType must be NETPAY_CHECKOUT")
     sid = uuid.uuid4().hex[:24]
-    SESIONES[sid] = {"llave": _llave(authorization), "body": body}
-    return {"id": len(SESIONES), "sessionId": sid, "shortUrl": f"{request.base_url}pagar/{sid}", "paidOut": False}
+    SESIONES[sid] = {"llave": llave, "body": body}
+    return {"id": len(SESIONES), "sessionId": sid, "linkType": "NETPAY_CHECKOUT",
+            "hostedCheckoutUrl": f"{request.base_url}pagar/{sid}", "paidOut": False}
 
 
 @app.get("/v3/transactions/{tx_id}")
