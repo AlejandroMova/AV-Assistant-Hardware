@@ -824,6 +824,20 @@ El chat del cliente final es `dashboard/public/chat.html` (estático). Local:
 
 Dado que se procesan datos de clientes por tienda, nunca guardar o loggear PII sin que exista un Aviso de Privacidad asociado a esa captura de datos. Si una feature nueva del dashboard involucra datos personales, señalarlo explícitamente antes de construir.
 
+### Cupones
+
+Cupones de descuento **por tienda** (2026-10-02; por pieza y por SKU 2026-10-05). Todos los planes con asistente, sin flag en `plans.py`. El admin los crea en `/admin/cupones` (`app/admin/cupones/`, buscador de SKUs en `sku-picker.tsx`); el cliente los escribe en `chat.html` (botón CUPÓN). Backend: `coupons_routes.py` (`/api/coupons` admin, `/public/coupons/check` cliente, `/api/coupons/products` para el buscador), `schema/017_coupons.sql` + `018_coupon_per_unit.sql`. El uso se cuenta solo al crear la orden (`orders_routes.create_order` → `db.create_order`, con el máximo de usos dentro del `UPDATE` para que dos clientes no se lleven el último).
+
+- **Tipos:** `percent`, `fixed` y `per_unit` ($X por pieza). `skus` opcional en los tres (NULL = todos los productos): solo cuentan las líneas de esos SKUs. Una pieza nunca baja de $0 y el total tampoco.
+- **La cuenta vive dos veces:** `coupons_routes.descuento` (la que vale, al crear la orden) y `cartDiscount` en `chat.html` (solo para mostrarla). Un cambio en una va en la otra en el mismo cambio, o el carrito enseña un descuento y la orden cobra otro. `python coupons_routes.py` es el self-check de la cuenta.
+- **Decisiones del usuario:**
+  - El precio de las product cards **nunca cambia**; con cupón puesto solo sale el aviso «Los precios finales con tu cupón se ven en el carrito». El descuento va en un **renglón aparte** del carrito. Por qué: el descuento puede depender de la compra mínima o del carrito completo, y un precio por tarjeta engañaría.
+  - La compra mínima se compara contra **todo** el carrito, aunque el cupón sea de ciertos SKUs.
+  - Si el carrito no trae ningún SKU del cupón: «Este cupón no es válido para estos productos», el cupón no se pone (o se quita del carrito) y se cobra el precio normal. Con el carrito vacío sí se acepta (todavía no hay contra qué comparar). El servidor responde 409 con lo mismo si llega a ordenar.
+  - El buscador del admin filtra por **prefijo de SKU** (no por nombre), muestra nombre y precio.
+  - **El agente no sabe de cupones** a propósito: nada en `agent.py`/`main.ipynb`.
+- **Techo:** `/api/coupons/products` trae todo el catálogo del tenant y el navegador filtra. Con decenas de miles de productos por tienda, buscar en el servidor por tienda y prefijo.
+
 
 ## Mensaje de commit después de cada cambio
 
