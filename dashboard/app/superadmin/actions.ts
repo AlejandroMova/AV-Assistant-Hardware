@@ -103,11 +103,22 @@ export async function createUser(tid: string, formData: FormData) {
 }
 
 export async function updateUserStores(tid: string, email: string, formData: FormData) {
-  await apiPut(`/api/admin/tenants/${tid}/users/${encodeURIComponent(email)}/stores`, {
-    store_ids: formData.getAll("store_ids"),
-    all_stores: formData.get("all_stores") === "on",
-  });
+  let error = "";
+  try {
+    await apiPut(`/api/admin/tenants/${tid}/users/${encodeURIComponent(email)}/stores`, {
+      store_ids: formData.getAll("store_ids"),
+      all_stores: formData.get("all_stores") === "on",
+    });
+  } catch {
+    error = "Elige al menos una tienda.";
+  }
   revalidatePath(`/superadmin/${tid}`);
+  // Con error se queda abierta la fila de edición; sin error se cierra.
+  redirect(
+    error
+      ? `/superadmin/${tid}?edit=${encodeURIComponent(email)}&edit_error=${encodeURIComponent(error)}`
+      : `/superadmin/${tid}`,
+  );
 }
 
 export async function deleteUser(tid: string, email: string) {

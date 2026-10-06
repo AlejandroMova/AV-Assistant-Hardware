@@ -142,7 +142,8 @@ async def get_tenant(tid: str):
         raise HTTPException(404, "tenant no encontrado")
     tenant["users"] = await db.query(
         "SELECT u.email, u.role, u.auth0_sub, u.created_at, u.all_stores,"
-        " coalesce(array_agg(s.name) FILTER (WHERE s.id IS NOT NULL), '{}') AS store_names"
+        " coalesce(array_agg(s.name) FILTER (WHERE s.id IS NOT NULL), '{}') AS store_names,"
+        " coalesce(array_agg(s.id::text) FILTER (WHERE s.id IS NOT NULL), '{}') AS store_ids"
         " FROM users u"
         " LEFT JOIN user_stores us ON us.user_email = u.email"
         " LEFT JOIN stores s ON s.id = us.store_id"

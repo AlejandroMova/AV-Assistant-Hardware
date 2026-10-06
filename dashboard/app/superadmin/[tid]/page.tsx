@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { ArrowLeft, BarChart3, Globe, Package, Palette, QrCode, Store as StoreIcon, Users } from "lucide-react";
 import { apiGet } from "@/lib/api";
@@ -20,7 +21,7 @@ import { createStore, createUser, deleteUser, updatePlan, updateStatus, updateCr
 
 export const dynamic = "force-dynamic";
 
-type User = { email: string; role: string; auth0_sub: string | null; store_names: string[]; all_stores: boolean };
+type User = { email: string; role: string; auth0_sub: string | null; store_names: string[]; store_ids: string[]; all_stores: boolean };
 type Tenant = {
   id: string;
   name: string;
@@ -63,7 +64,7 @@ function StoreChecks({ stores, checked }: { stores: Store[]; checked?: User }) {
             type="checkbox"
             name="store_ids"
             value={s.id}
-            defaultChecked={checked?.store_names.includes(s.name)}
+            defaultChecked={checked?.store_ids?.includes(s.id)}
           />
           {s.name} <span className="text-muted-foreground">({s.language})</span>
         </label>
@@ -81,9 +82,10 @@ export default async function TenantDetail({
   searchParams,
 }: {
   params: { tid: string };
-  searchParams: { error?: string };
+  searchParams: { error?: string; edit?: string; edit_error?: string };
 }) {
   const { tid } = params;
+  const editing = searchParams.edit;
   let tenant: Tenant | null = null;
   let stores: Store[] = [];
   let error = "";
@@ -318,26 +320,53 @@ export default async function TenantDetail({
           </TableHeader>
           <TableBody>
             {tenant.users.map((u) => (
-              <TableRow key={u.email}>
-                <TableCell>{u.email}</TableCell>
-                <TableCell>{u.role}</TableCell>
-                <TableCell>
-                  {u.all_stores ? "Todas (incluye nuevas)" : u.store_names.length ? u.store_names.join(", ") : "—"}
-                </TableCell>
-                <TableCell>{u.auth0_sub ? "enlazado" : "pendiente"}</TableCell>
-                <TableCell className="text-right">
-                  <details className="mb-2 text-left">
-                    <summary className="cursor-pointer text-sm text-muted-foreground">Editar acceso</summary>
-                    <form action={updateUserStores.bind(null, tid, u.email)} className="mt-2 grid gap-1.5 text-sm">
-                      <StoreChecks stores={stores} checked={u} />
-                      <Button type="submit" size="sm" className="justify-self-start">Guardar</Button>
-                    </form>
-                  </details>
-                  <form action={deleteUser.bind(null, tid, u.email)}>
-                    <Button type="submit" variant="outline" size="sm">Borrar</Button>
-                  </form>
-                </TableCell>
-              </TableRow>
+              <Fragment key={u.email}>
+                <TableRow>
+                  <TableCell>{u.email}</TableCell>
+                  <TableCell>{u.role}</TableCell>
+                  <TableCell>
+                    {u.all_stores ? (
+                      <Badge variant="secondary">Todas las tiendas</Badge>
+                    ) : u.store_names.length ? (
+                      u.store_names.join(", ")
+                    ) : (
+                      "—"
+                    )}
+                  </TableCell>
+                  <TableCell>{u.auth0_sub ? "enlazado" : "pendiente"}</TableCell>
+                  <TableCell>
+                    <div className="flex justify-end gap-2">
+                      <Button asChild variant="outline" size="sm">
+                        <Link
+                          href={editing === u.email ? `/superadmin/${tid}` : `/superadmin/${tid}?edit=${encodeURIComponent(u.email)}`}
+                          scroll={false}
+                        >
+                          {editing === u.email ? "Cancelar" : "Editar"}
+                        </Link>
+                      </Button>
+                      <form action={deleteUser.bind(null, tid, u.email)}>
+                        <Button type="submit" variant="outline" size="sm">Borrar</Button>
+                      </form>
+                    </div>
+                  </TableCell>
+                </TableRow>
+                {editing === u.email && (
+                  <TableRow className="bg-muted/40 hover:bg-muted/40">
+                    <TableCell colSpan={5}>
+                      <form action={updateUserStores.bind(null, tid, u.email)} className="grid max-w-md gap-2.5 py-1">
+                        {searchParams.edit_error && (
+                          <p className="text-sm text-destructive">{searchParams.edit_error}</p>
+                        )}
+                        <fieldset className="grid gap-1.5 rounded-md border border-input bg-background px-3 py-2 text-sm">
+                          <legend className="px-1 text-xs text-muted-foreground">Tiendas a las que ve</legend>
+                          <StoreChecks stores={stores} checked={u} />
+                        </fieldset>
+                        <Button type="submit" size="sm" className="justify-self-start">Guardar</Button>
+                      </form>
+                    </TableCell>
+                  </TableRow>
+                )}
+              </Fragment>
             ))}
             {tenant.users.length === 0 && (
               <TableRow>
