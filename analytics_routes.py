@@ -145,10 +145,15 @@ async def _sections(store_ids: list, cat_ids: list, from_d: date, to_d: date, ad
     # primero sus palabras). Las demás son sinónimos del modelo ("cinta adhesiva",
     # "masking tape") y llenaban la gráfica. El turno de un search = el último
     # user_message de la sesión con id menor (los eventos se insertan en orden).
-    # ponytail: si el modelo no pone primero las palabras del cliente, sale su reformulación.
+    # Y una vez por producto en cada conversación: el cliente afina en los turnos
+    # siguientes (cinta -> cinta masking -> cinta masking 1 pulgada) y cada respuesta
+    # vuelve a buscar. Misma primera palabra en la misma sesión = mismo producto; se
+    # queda lo primero que pidió (lo específico ya sale en "Más agregados").
+    # ponytail: si el modelo no pone primero las palabras del cliente, sale su reformulación;
+    # dos productos distintos con la misma primera palabra en una sesión cuentan como uno.
     top_searches = await db.query(
         "WITH turnos AS ("
-        "  SELECT DISTINCT ON (s.session_id, u.id) lower(s.query) AS query"
+        "  SELECT DISTINCT ON (s.session_id, u.id) s.session_id, s.id, lower(s.query) AS query"
         "    FROM events s"
         "    CROSS JOIN LATERAL ("
         "      SELECT max(id) AS id FROM events"
@@ -157,8 +162,11 @@ async def _sections(store_ids: list, cat_ids: list, from_d: date, to_d: date, ad
         "   WHERE s.store_id = ANY(%s::uuid[]) AND s.kind = 'search' AND s.query IS NOT NULL"
         "     AND s.ts >= %s AND s.ts < %s"
         "   ORDER BY s.session_id, u.id, s.id"
+        "), productos AS ("
+        "  SELECT DISTINCT ON (session_id, split_part(query, ' ', 1)) query FROM turnos"
+        "   ORDER BY session_id, split_part(query, ' ', 1), id"
         ")"
-        "SELECT query, count(*) AS count FROM turnos"
+        "SELECT query, count(*) AS count FROM productos"
         " GROUP BY query ORDER BY count DESC LIMIT 20",
         (store_ids, lo, hi),
     )
