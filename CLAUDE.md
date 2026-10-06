@@ -871,3 +871,9 @@ Producto aparte: lo prende/apaga el superadmin en `/superadmin/[tid]` → tarjet
 ## Mensaje de commit después de cada cambio
 
 Al terminar cualquier cambio a archivos, cerrar la respuesta con un mensaje de commit listo para copiar (título corto + cuerpo con el qué y el porqué), aunque no se haya pedido. No hacer el commit: solo dar el mensaje. Sin comillas dobles en el mensaje.
+
+**Antes del mensaje de commit, revisar si hay que actualizar este CLAUDE.md** y, si sí, hacerlo en el mismo cambio: una feature nueva, una regla nueva, un flujo que cambió, una decisión del usuario, un pendiente o un techo conocido. Lo que ya no es cierto se corrige o se borra, no se deja junto a lo nuevo. Si no hizo falta tocarlo, decirlo en una línea.
+
+## Pruebas: siempre en el entorno local de dev
+
+Toda prueba de un cambio (tests, `curl`, el navegador, el chat, el dashboard) se corre contra el **entorno local de dev** (`./dev.sh`: Postgres en `localhost:5433`, backend en `localhost:8000`, dashboard en `localhost:3000`; asistente en línea en `<slug>.localhost:3000`), **nunca contra producción** (`api.altavision.ai`, `app.altavision.ai`, `<slug>.altavision.ai`): producción no tiene los cambios sin desplegar, así que una prueba ahí no dice nada del cambio, y puede crear pedidos o datos reales. Pagos con `netpay_fake.py` (ver "Pagos con NetPay").
