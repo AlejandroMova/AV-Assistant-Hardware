@@ -395,13 +395,8 @@ async def update_user_stores(tid: str, email: str, body: UserStoresIn):
 @router.delete("/tenants/{tid}/users/{email}", status_code=204)
 async def delete_user(tid: str, email: str):
     # Atado al tenant: desde la pantalla de un tenant no se borra a un superadmin
-    # ni a alguien de otro. user_stores se va por el ON DELETE CASCADE.
-    # ponytail: la cuenta de Auth0 se queda — sin fila en `users` auth.py ya le da
-    # 403, y si se vuelve a dar de alta, invite_user acepta el 409 de Auth0.
-    n = await db.execute(
-        "DELETE FROM users WHERE email = %s AND tenant_id = %s", (email.strip().lower(), tid)
-    )
-    if not n:
+    # ni a alguien de otro. Base y Auth0 juntas o nada (ver auth.delete_user).
+    if not await auth.delete_user(email, tid):
         raise HTTPException(404, "usuario no encontrado")
 
 

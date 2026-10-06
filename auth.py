@@ -170,6 +170,27 @@ async def require_admin(user: dict = Depends(current_user)) -> dict:
     return user
 
 
+def _auth0_configurado() -> bool:
+    return not DEV_AUTH_BYPASS and bool(
+        AUTH0_DOMAIN and AUTH0_CLIENT_ID and AUTH0_M2M_CLIENT_ID and AUTH0_M2M_CLIENT_SECRET
+    )
+
+
+async def _mgmt_token(c: httpx.AsyncClient) -> str:
+    """Token de la Management API con la app M2M (client_credentials)."""
+    r = await c.post(
+        f"https://{AUTH0_DOMAIN}/oauth/token",
+        json={
+            "grant_type": "client_credentials",
+            "client_id": AUTH0_M2M_CLIENT_ID,
+            "client_secret": AUTH0_M2M_CLIENT_SECRET,
+            "audience": f"https://{AUTH0_DOMAIN}/api/v2/",
+        },
+    )
+    r.raise_for_status()
+    return r.json()["access_token"]
+
+
 async def invite_user(email: str, locale: str = "es") -> str:
     """Crea la cuenta en Auth0 y dispara el correo de "set your password" — Auth0
     no tiene invite nativo fuera de Organizations, así que el patrón estándar es
@@ -182,23 +203,12 @@ async def invite_user(email: str, locale: str = "es") -> str:
     avisarle. Por eso atrapa el error y lo regresa como string en vez de tronar
     el POST /api/admin/users completo.
     """
-    if DEV_AUTH_BYPASS or not (AUTH0_DOMAIN and AUTH0_CLIENT_ID
-                                and AUTH0_M2M_CLIENT_ID and AUTH0_M2M_CLIENT_SECRET):
+    if not _auth0_configurado():
         return "omitido (Auth0 no configurado)"
 
     async with httpx.AsyncClient(timeout=5.0) as c:
         try:
-            token_r = await c.post(
-                f"https://{AUTH0_DOMAIN}/oauth/token",
-                json={
-                    "grant_type": "client_credentials",
-                    "client_id": AUTH0_M2M_CLIENT_ID,
-                    "client_secret": AUTH0_M2M_CLIENT_SECRET,
-                    "audience": f"https://{AUTH0_DOMAIN}/api/v2/",
-                },
-            )
-            token_r.raise_for_status()
-            mgmt_token = token_r.json()["access_token"]
+            mgmt_token = await _mgmt_token(c)
 
             create_r = await c.post(
                 f"https://{AUTH0_DOMAIN}/api/v2/users",
@@ -238,6 +248,49 @@ async def invite_user(email: str, locale: str = "es") -> str:
     return "correo enviado"
 
 
+async def _delete_auth0_user(email: str) -> None:
+    """Borra de Auth0 todas las cuentas con ese email (contraseña, Google...).
+    Busca por email y no por users.auth0_sub: un usuario "pendiente" ya tiene
+    cuenta en Auth0 (la creó invite_user) pero todavía no tiene sub en la base.
+    Truena con 502 si Auth0 falla — delete_user depende de eso para el rollback."""
+    if not _auth0_configurado():
+        return
+    async with httpx.AsyncClient(timeout=5.0) as c:
+        try:
+            h = {"Authorization": f"Bearer {await _mgmt_token(c)}"}
+            r = await c.get(f"https://{AUTH0_DOMAIN}/api/v2/users-by-email",
+                            params={"email": email}, headers=h)
+            r.raise_for_status()
+            for u in r.json():
+                d = await c.delete(f"https://{AUTH0_DOMAIN}/api/v2/users/{u['user_id']}", headers=h)
+                if d.status_code != 404:  # 404: ya no estaba, da igual
+                    d.raise_for_status()
+        except httpx.HTTPError as e:
+            body = e.response.text if isinstance(e, httpx.HTTPStatusError) else ""
+            log.warning("borrar de Auth0 falló para %s: %s %s", email, e, body)
+            raise HTTPException(502, f"no se pudo borrar la cuenta de Auth0, no se borró nada: {e}")
+
+
+async def delete_user(email: str, tenant_id: str, solo_empleados: bool = False) -> int:
+    """Baja de un usuario en la base Y en Auth0, todo o nada: el DELETE corre en
+    una transacción que solo se confirma si Auth0 también borró. Si Auth0 falla,
+    el 502 sale del `with` y psycopg hace ROLLBACK — el usuario sigue completo.
+    user_stores se va por el ON DELETE CASCADE. Regresa cuántas filas borró.
+    ponytail: si el COMMIT fallara justo después de borrar en Auth0, queda la fila
+    sin cuenta; se repara con volver a invitar (invite_user la crea de nuevo)."""
+    email = email.strip().lower()
+    async with db.pool.connection() as conn:
+        async with conn.transaction():
+            cur = await conn.execute(
+                "DELETE FROM users WHERE email = %s AND tenant_id = %s"
+                + (" AND role = 'user'" if solo_empleados else ""),
+                (email, tenant_id),
+            )
+            if cur.rowcount:
+                await _delete_auth0_user(email)
+            return cur.rowcount
+
+
 if __name__ == "__main__":
     # Self-check offline de la ruta de seguridad: un RS256 bien firmado con la
     # audiencia correcta se acepta; con otra audiencia se rechaza. No toca la red.
@@ -268,5 +321,6 @@ if __name__ == "__main__":
     if not (AUTH0_M2M_CLIENT_ID and AUTH0_M2M_CLIENT_SECRET and AUTH0_CLIENT_ID):
         result = asyncio.run(invite_user("nadie@test.com"))
         assert result.startswith("omitido"), result
+        asyncio.run(_delete_auth0_user("nadie@test.com"))  # sin Auth0: no-op, no truena
 
     print("auth offline OK")

@@ -70,11 +70,7 @@ async def remove_employee(
     tid = await _tenant_id(user, tenant_id)
     # Solo empleados ('user'), no admins — un admin no se quita a otro admin
     # desde esta pantalla (eso, si hace falta, es cosa de superadmin).
-    n = await db.execute(
-        "DELETE FROM users WHERE email = %s AND tenant_id = %s AND role = 'user'",
-        (email.strip().lower(), tid),
-    )
-    if not n:
+    if not await auth.delete_user(email, tid, solo_empleados=True):
         raise HTTPException(404, "empleado no encontrado")
 
 

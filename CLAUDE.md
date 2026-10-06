@@ -884,6 +884,10 @@ Links `<slug>.altavision.ai/<campaña>` del asistente en línea, uno por oferta.
 - **Imagen:** `POST /api/campaigns/{id}/image` (cuerpo crudo, ≤ 900 KB por el tope de las Server Actions) → `branding_routes.subir_blob` con sufijo (URL nueva por subida, sin caché vieja). Se sube después de crear la campaña.
 - **Pendiente:** prueba en vivo con Claude (abrir el link ya llama al modelo); imagen contra Vercel Blob real. **Techos:** el texto de la oferta lo escribe el admin y va tal cual al prompt; el agente no tiene candado sobre lo que diga de la oferta más allá de "no prometas otros descuentos".
 
+## ACID: siempre considerarlo
+
+Todo cambio que escriba datos se diseña pensando en ACID (atomicidad, consistencia, aislamiento, durabilidad). Si una operación toca varias filas o tablas, va en una sola transacción (`async with conn.transaction()`, como `db.set_user_stores` o `db.create_order`). Si además toca un sistema externo (Auth0, NetPay, Vercel Blob…), el paso externo corre **dentro** de la transacción y antes del COMMIT: si falla, se hace ROLLBACK y no queda nada a medias. Nunca vale "lo de la base ya quedó y lo externo solo se reporta". Ejemplo: `auth.delete_user` (borrar un usuario en `/superadmin/[tid]` o `/admin/equipo`) borra la fila y la cuenta de Auth0 juntas; si Auth0 falla, responde 502 y el usuario sigue completo. Si no se puede lograr atomicidad total entre dos sistemas, dejar escrito qué estado queda en el peor caso y cómo se repara (comentario `ponytail:`). Hoy `invite_user` (alta) todavía no cumple: si el correo de Auth0 falla, el INSERT se queda.
+
 ## Mensaje de commit después de cada cambio
 
 Al terminar cualquier cambio a archivos, cerrar la respuesta con un mensaje de commit listo para copiar (título corto + cuerpo con el qué y el porqué), aunque no se haya pedido. No hacer el commit: solo dar el mensaje. Sin comillas dobles en el mensaje.
