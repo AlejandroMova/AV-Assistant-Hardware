@@ -79,6 +79,7 @@ export async function createUser(tid: string, formData: FormData) {
       role: formData.get("role") || "admin",
       tenant_id: tid,
       store_ids: formData.getAll("store_ids"),
+      all_stores: formData.get("all_stores") === "on",
     });
     // El usuario ya quedó pre-autorizado — esto solo avisa si el correo de
     // invitación de Auth0 no salió.
@@ -99,6 +100,14 @@ export async function createUser(tid: string, formData: FormData) {
   revalidatePath(`/superadmin/${tid}`);
   // redirect lanza, por eso va fuera del try. Sin ?error= limpia el aviso anterior.
   redirect(`/superadmin/${tid}${error ? `?error=${encodeURIComponent(error)}` : ""}`);
+}
+
+export async function updateUserStores(tid: string, email: string, formData: FormData) {
+  await apiPut(`/api/admin/tenants/${tid}/users/${encodeURIComponent(email)}/stores`, {
+    store_ids: formData.getAll("store_ids"),
+    all_stores: formData.get("all_stores") === "on",
+  });
+  revalidatePath(`/superadmin/${tid}`);
 }
 
 export async function deleteUser(tid: string, email: string) {

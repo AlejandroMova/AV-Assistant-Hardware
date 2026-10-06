@@ -16,11 +16,11 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ClearErrorParam } from "./clear-error-param";
-import { createStore, createUser, deleteUser, updatePlan, updateStatus, updateCredits } from "../actions";
+import { createStore, createUser, deleteUser, updatePlan, updateStatus, updateCredits, updateUserStores } from "../actions";
 
 export const dynamic = "force-dynamic";
 
-type User = { email: string; role: string; auth0_sub: string | null; store_names: string[] };
+type User = { email: string; role: string; auth0_sub: string | null; store_names: string[]; all_stores: boolean };
 type Tenant = {
   id: string;
   name: string;
@@ -46,6 +46,31 @@ type Store = {
   qr_token: string;
   kind: "tienda" | "online";
 };
+
+// «Todas» = el usuario ve también las tiendas que se creen después (ver
+// schema/024). Con «Todas» prendido las casillas individuales se ignoran.
+function StoreChecks({ stores, checked }: { stores: Store[]; checked?: User }) {
+  return (
+    <>
+      {stores.length === 0 && <p className="text-muted-foreground">Crea una tienda primero.</p>}
+      <label className="flex items-center gap-2 font-medium">
+        <input type="checkbox" name="all_stores" defaultChecked={checked?.all_stores} />
+        Todas las tiendas (incluye las nuevas)
+      </label>
+      {stores.map((s) => (
+        <label key={s.id} className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            name="store_ids"
+            value={s.id}
+            defaultChecked={checked?.store_names.includes(s.name)}
+          />
+          {s.name} <span className="text-muted-foreground">({s.language})</span>
+        </label>
+      ))}
+    </>
+  );
+}
 
 const selectClass =
   "h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
@@ -296,9 +321,18 @@ export default async function TenantDetail({
               <TableRow key={u.email}>
                 <TableCell>{u.email}</TableCell>
                 <TableCell>{u.role}</TableCell>
-                <TableCell>{u.store_names.length ? u.store_names.join(", ") : "—"}</TableCell>
+                <TableCell>
+                  {u.all_stores ? "Todas (incluye nuevas)" : u.store_names.length ? u.store_names.join(", ") : "—"}
+                </TableCell>
                 <TableCell>{u.auth0_sub ? "enlazado" : "pendiente"}</TableCell>
                 <TableCell className="text-right">
+                  <details className="mb-2 text-left">
+                    <summary className="cursor-pointer text-sm text-muted-foreground">Editar acceso</summary>
+                    <form action={updateUserStores.bind(null, tid, u.email)} className="mt-2 grid gap-1.5 text-sm">
+                      <StoreChecks stores={stores} checked={u} />
+                      <Button type="submit" size="sm" className="justify-self-start">Guardar</Button>
+                    </form>
+                  </details>
                   <form action={deleteUser.bind(null, tid, u.email)}>
                     <Button type="submit" variant="outline" size="sm">Borrar</Button>
                   </form>
@@ -337,15 +371,7 @@ export default async function TenantDetail({
                 usuario en Auth0) — ver admin_routes.create_user. */}
             <fieldset className="grid gap-1.5 rounded-md border border-input px-3 py-2 text-sm">
               <legend className="px-1 text-xs text-muted-foreground">Tiendas a las que ve</legend>
-              {stores.length === 0 && (
-                <p className="text-muted-foreground">Crea una tienda primero.</p>
-              )}
-              {stores.map((s) => (
-                <label key={s.id} className="flex items-center gap-2">
-                  <input type="checkbox" name="store_ids" value={s.id} />
-                  {s.name} <span className="text-muted-foreground">({s.language})</span>
-                </label>
-              ))}
+              <StoreChecks stores={stores} />
             </fieldset>
             <Button type="submit" className="justify-self-start">Pre-autorizar</Button>
           </form>

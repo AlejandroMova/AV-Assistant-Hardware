@@ -62,6 +62,13 @@ class UserIn(BaseModel):
     # A qué tienda(s) del tenant ve este usuario — de ahí sale el idioma del
     # invite de Auth0 (el idioma vive por tienda, ver schema/007_user_stores.sql).
     store_ids: list[str] = []
+    # Ve todas las tiendas del tenant, también las futuras (trigger en 024).
+    all_stores: bool = False
+
+
+class UserStoresIn(BaseModel):
+    all_stores: bool = False
+    store_ids: list[str] = []
 
 
 class PlanIn(BaseModel):
@@ -134,13 +141,13 @@ async def get_tenant(tid: str):
     if tenant is None:
         raise HTTPException(404, "tenant no encontrado")
     tenant["users"] = await db.query(
-        "SELECT u.email, u.role, u.auth0_sub, u.created_at,"
+        "SELECT u.email, u.role, u.auth0_sub, u.created_at, u.all_stores,"
         " coalesce(array_agg(s.name) FILTER (WHERE s.id IS NOT NULL), '{}') AS store_names"
         " FROM users u"
         " LEFT JOIN user_stores us ON us.user_email = u.email"
         " LEFT JOIN stores s ON s.id = us.store_id"
         " WHERE u.tenant_id = %s"
-        " GROUP BY u.email, u.role, u.auth0_sub, u.created_at"
+        " GROUP BY u.email, u.role, u.auth0_sub, u.created_at, u.all_stores"
         " ORDER BY u.created_at",
         (tid,),
     )
@@ -299,13 +306,26 @@ async def delete_ficha(sid: str, sku: str, clave: str):
     return {"ok": True}
 
 
+async def _assign_stores(email, tenant_id, all_stores, store_ids):
+    """Guarda el flag all_stores y reemplaza user_stores (todas las tiendas actuales
+    si el flag está prendido; las futuras las agrega el trigger de 024)."""
+    await db.execute(
+        "UPDATE users SET all_stores = %s WHERE email = %s AND tenant_id = %s",
+        (all_stores, email, tenant_id),
+    )
+    if all_stores:
+        rows = await db.query("SELECT id FROM stores WHERE tenant_id = %s", (tenant_id,))
+        store_ids = [str(r["id"]) for r in rows]
+    return await db.set_user_stores(email, store_ids, tenant_id)
+
+
 @router.post("/users", status_code=201)
 async def create_user(body: UserIn):
     if body.role not in ROLES:
         raise HTTPException(422, f"rol inválido: {body.role}")
     if body.role in ("admin", "user") and not body.tenant_id:
         raise HTTPException(422, f"un {body.role} necesita tenant_id")
-    if body.role in ("admin", "user") and not body.store_ids:
+    if body.role in ("admin", "user") and not body.store_ids and not body.all_stores:
         raise HTTPException(422, f"un {body.role} necesita al menos una tienda")
     email = body.email.strip().lower()
     if body.tenant_id:
@@ -347,7 +367,7 @@ async def create_user(body: UserIn):
     # Un admin con tiendas en varios idiomas manda por mayoría; empate -> español.
     locale = "es"
     if body.tenant_id:
-        assigned = await db.set_user_stores(email, body.store_ids, body.tenant_id)
+        assigned = await _assign_stores(email, body.tenant_id, body.all_stores, body.store_ids)
         en_count = sum(1 for s in assigned if s["language"].startswith("English"))
         if en_count > len(assigned) - en_count:
             locale = "en"
@@ -355,6 +375,20 @@ async def create_user(body: UserIn):
     # si el correo de Auth0 falla no se deshace el INSERT, solo se reporta.
     row["auth0_invite"] = await auth.invite_user(email, locale)
     return row
+
+
+@router.put("/tenants/{tid}/users/{email}/stores")
+async def update_user_stores(tid: str, email: str, body: UserStoresIn):
+    email = email.strip().lower()
+    user = await db.query_one(
+        "SELECT role FROM users WHERE email = %s AND tenant_id = %s", (email, tid)
+    )
+    if user is None:
+        raise HTTPException(404, "usuario no encontrado")
+    if not body.all_stores and not body.store_ids:
+        raise HTTPException(422, "elige al menos una tienda")
+    assigned = await _assign_stores(email, tid, body.all_stores, body.store_ids)
+    return {"stores": len(assigned)}
 
 
 @router.delete("/tenants/{tid}/users/{email}", status_code=204)
