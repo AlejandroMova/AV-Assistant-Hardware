@@ -219,14 +219,16 @@ async def _online_config(row) -> dict:
 async def _build_store(row) -> Store:
     """Fila de stores+tenants -> Store con su catálogo cargado."""
     catalog_ids = await _catalog_ids(row)
-    # Con varias tiendas (en línea, modo "todas") un sku repetido sale de la sucursal más
-    # antigua. ponytail: precio y stock de esa sucursal aunque otra lo tenga distinto; si
+    # Con varias tiendas (en línea, modo "todas") un sku repetido sale de la sucursal cuyo
+    # catálogo se subió más recientemente: es el precio y la existencia más al día (decisión
+    # del usuario). ponytail: precio y stock de esa sucursal aunque otra lo tenga distinto; si
     # el pedido se recoge en otra, lo resuelve la tienda (pendiente en CLAUDE.md "En línea").
     items = await query(
         "SELECT DISTINCT ON (ci.sku) ci.sku, ci.name, ci.description, ci.category, ci.brand,"
         "       ci.price, ci.stock, ci.unit, ci.image, ci.manual_url"
         "  FROM catalog_items ci JOIN stores s ON s.id = ci.store_id"
-        " WHERE ci.store_id = ANY(%s) ORDER BY ci.sku, s.created_at",
+        " WHERE ci.store_id = ANY(%s)"
+        " ORDER BY ci.sku, s.catalog_updated_at DESC NULLS LAST, s.created_at DESC",
         (catalog_ids,),
     )
     catalog = [_clean_item(it) for it in items]

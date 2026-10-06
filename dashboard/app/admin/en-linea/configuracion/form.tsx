@@ -128,7 +128,7 @@ export function OnlineSettingsForm({ s }: { s: OnlineSettings }) {
           )}
           {catalogMode === "todas" && (
             <p className="text-sm text-muted-foreground">
-              Si un producto está en varias sucursales, el precio y la existencia salen de la más antigua. El pedido se recoge
+              Si un producto está en varias sucursales, el precio y la existencia salen de la que subió su catálogo más recientemente. El pedido se recoge
               en una sola sucursal: si lleva productos que esa sucursal no tiene, la tienda lo resuelve con el cliente.
             </p>
           )}

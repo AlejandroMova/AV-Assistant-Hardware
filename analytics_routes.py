@@ -129,8 +129,11 @@ async def _sections(store_ids: list, cat_ids: list, from_d: date, to_d: date, ad
     en línea, o todas las del tenant (M14). `cat_ids`: de qué catálogos salen nombre y
     categoría de un sku (el en línea puede usar el de sus sucursales)."""
     # Un sku por catálogo: con varias tiendas el mismo sku no cuenta doble.
-    catalogo = ("(SELECT DISTINCT ON (sku) sku, name, category FROM catalog_items"
-                " WHERE store_id = ANY(%s::uuid[]) ORDER BY sku)")
+    # Mismo desempate que el chat (db._build_store): el catálogo subido más recientemente.
+    catalogo = ("(SELECT DISTINCT ON (ci.sku) ci.sku, ci.name, ci.category"
+                " FROM catalog_items ci JOIN stores st ON st.id = ci.store_id"
+                " WHERE ci.store_id = ANY(%s::uuid[])"
+                " ORDER BY ci.sku, st.catalog_updated_at DESC NULLS LAST, st.created_at DESC)")
     # `ts` se guarda en UTC y la sesión de Postgres está en UTC: el rango, la hora y el
     # día van en la hora de la tienda (stores.timezone). Sin esto, en Chihuahua una
     # pregunta de las 11 salía a las 17 en horas pico.
