@@ -5,11 +5,15 @@ import { apiPut } from "@/lib/api";
 
 // M14 — PUT /api/online/settings (online_routes.py). Los números vacíos van como null
 // (envío gratis desde) o 0; el backend valida rangos y que las sucursales sean del tenant.
-export async function saveOnlineSettings(formData: FormData): Promise<{ ok: boolean; message: string }> {
+// tenantId: solo el superadmin (/superadmin/[tid]/en-linea), que no tiene tenant propio.
+export async function saveOnlineSettings(
+  tenantId: string | undefined,
+  formData: FormData,
+): Promise<{ ok: boolean; message: string }> {
   const txt = (k: string) => String(formData.get(k) ?? "").trim();
   const num = (k: string) => Number(txt(k) || 0);
   try {
-    await apiPut("/api/online/settings", {
+    await apiPut(`/api/online/settings${tenantId ? `?tenant_id=${tenantId}` : ""}`, {
       name: txt("name"),
       description: txt("description") || null,
       timezone: txt("timezone"),
@@ -29,7 +33,7 @@ export async function saveOnlineSettings(formData: FormData): Promise<{ ok: bool
       hours: txt("hours") || null,
       privacy_url: txt("privacy_url") || null,
     });
-    revalidatePath("/admin/en-linea/configuracion");
+    revalidatePath(tenantId ? `/superadmin/${tenantId}/en-linea` : "/admin/en-linea/configuracion");
     return { ok: true, message: "Guardado. Los cambios llegan al asistente en aproximadamente un minuto." };
   } catch (e) {
     const msg = String(e);

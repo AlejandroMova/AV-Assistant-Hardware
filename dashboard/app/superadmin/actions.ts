@@ -153,6 +153,7 @@ export async function updateOnline(tid: string, formData: FormData) {
     conv_limit: limite ? Number(limite) : null,
   });
   revalidatePath(`/superadmin/${tid}`);
+  revalidatePath(`/superadmin/${tid}/en-linea`);
   revalidatePath("/superadmin");
 }
 

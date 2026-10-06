@@ -1677,7 +1677,7 @@ Construido, sin commit:
   mostrador sin envíos); `online_routes.py` (config); `pagos.py` + `branding_routes` (proveedor);
   `analytics_routes._scope`; `usage_routes` (límite del en línea).
 - Dashboard: `middleware.ts` (raíz del subdominio → chat), `chat.html` (modo en línea), `/admin/en-linea`,
-  `/admin/en-linea/configuracion`, `/ordenes/en-linea`, tarjeta en `/superadmin/[tid]`, selector de
+  `/admin/en-linea/configuracion`, `/ordenes/en-linea`, `/superadmin/[tid]/en-linea` (link «En línea →» en el tenant), selector de
   analítica, selector de proveedor en Marca, badges EN LÍNEA en el mostrador.
 - Verificado en local contra Postgres + `netpay_fake.py`: pedido de recoger (pago en tienda), pedido de envío
   pagado con link, tomar y marcar enviado con guía, Excel, analítica Todo/En línea, corte por límite (403),

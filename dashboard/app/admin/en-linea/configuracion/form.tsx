@@ -57,7 +57,7 @@ function Dias({ prefijo, min, max }: { prefijo: string; min: number; max: number
 }
 
 // M14 — todo lo configurable del asistente en línea. Un solo formulario, un solo PUT.
-export function OnlineSettingsForm({ s }: { s: OnlineSettings }) {
+export function OnlineSettingsForm({ s, tenantId }: { s: OnlineSettings; tenantId?: string }) {
   const [catalogMode, setCatalogMode] = useState(s.catalog_mode);
   const [pickupMode, setPickupMode] = useState(s.pickup_mode);
   const [envio, setEnvio] = useState(s.shipping_enabled);
@@ -66,7 +66,7 @@ export function OnlineSettingsForm({ s }: { s: OnlineSettings }) {
 
   async function onSubmit(formData: FormData) {
     setSaving(true);
-    setMsg(await saveOnlineSettings(formData));
+    setMsg(await saveOnlineSettings(tenantId, formData));
     setSaving(false);
   }
 

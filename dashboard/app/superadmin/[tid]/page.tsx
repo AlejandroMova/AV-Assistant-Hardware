@@ -16,7 +16,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ClearErrorParam } from "./clear-error-param";
-import { createStore, createUser, deleteUser, updatePlan, updateStatus, updateCredits, updateOnline } from "../actions";
+import { createStore, createUser, deleteUser, updatePlan, updateStatus, updateCredits } from "../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -90,7 +90,6 @@ export default async function TenantDetail({
   const changePlan = updatePlan.bind(null, tid);
   const changeStatus = updateStatus.bind(null, tid); // M9
   const changeCredits = updateCredits.bind(null, tid); // Q2
-  const changeOnline = updateOnline.bind(null, tid); // M14
 
   const suspended = tenant.status === "suspendido";
   const today = new Date().toISOString().slice(0, 10);
@@ -184,47 +183,6 @@ export default async function TenantDetail({
         </Card>
       )}
 
-      {/* M14 — asistente en línea: producto aparte, independiente del plan. Al llegar al
-          límite del mes el chat en línea se corta ("Servicio no disponible"). */}
-      <Card className="mb-6">
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Globe className="h-4 w-4" /> Asistente en línea
-            {tenant.online_enabled ? <Badge variant="success">Activo</Badge> : <Badge variant="secondary">Apagado</Badge>}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3 text-sm">
-          <p className="text-muted-foreground">
-            Vive en <span className="font-mono text-foreground">{tenant.slug}.altavision.ai</span>
-            {tenant.online && tenant.online_enabled && (
-              <>
-                {" "}· {tenant.online.conversaciones} conversaciones este mes
-                {tenant.online_conv_limit ? ` de ${tenant.online_conv_limit}` : " (sin límite)"}
-              </>
-            )}
-          </p>
-          <form action={changeOnline} className="flex flex-wrap items-end gap-3">
-            <input type="hidden" name="enabled" value={tenant.online_enabled ? "true" : "false"} />
-            <label className="flex flex-col gap-1">
-              Límite de conversaciones al mes (vacío = sin límite)
-              <input
-                type="number" name="conv_limit" min={1} max={1000000}
-                defaultValue={tenant.online_conv_limit ?? ""}
-                className={dateClass}
-              />
-            </label>
-            <Button type="submit" size="sm" variant="outline">Guardar límite</Button>
-          </form>
-          <form action={changeOnline}>
-            <input type="hidden" name="enabled" value={tenant.online_enabled ? "false" : "true"} />
-            <input type="hidden" name="conv_limit" value={tenant.online_conv_limit ?? ""} />
-            <Button type="submit" size="sm" variant={tenant.online_enabled ? "destructive" : "default"}>
-              {tenant.online_enabled ? "Apagar asistente en línea" : "Activar asistente en línea"}
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-
       {/* ponytail: tarjeta "Pagos" ocultada por confusa (M9 registro manual sin Stripe).
           changePayment/updatePayment se quedan intactos para reactivarla si hace falta. */}
 
@@ -278,6 +236,10 @@ export default async function TenantDetail({
         </Link>
         <Link href={`/superadmin/${tid}/marca`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
           <Palette className="h-3.5 w-3.5" /> Marca →
+        </Link>
+        {/* M14 — activar/apagar, límite y configuración del asistente en línea. */}
+        <Link href={`/superadmin/${tid}/en-linea`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
+          <Globe className="h-3.5 w-3.5" /> En línea →
         </Link>
         {hasAssistant && (
           <Link href={`/superadmin/qr?tenant=${tenant.slug}`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
