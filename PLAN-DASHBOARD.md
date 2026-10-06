@@ -1686,6 +1686,35 @@ Construido, sin commit:
   prompt en línea no se ha corrido contra Claude); DNS/Vercel: el wildcard `*.altavision.ai` y que el panel
   responda en `app.altavision.ai`; NetPay real sigue sin probarse.
 
+### M15 — Campañas del asistente en línea
+**Nivel:** admin (y superadmin con `?tenant_id=` en la API; sin página propia en `/superadmin`). Solo con el
+en línea prendido. Detalle en `CLAUDE.md` → "Campañas (M15)".
+
+Decisiones del usuario (2026-10-06): un link `<tenant>.altavision.ai/<campaña>` por oferta; el mensaje de la
+campaña **se manda solo al abrir** (cuenta como conversación y contra el límite del en línea); el agente sabe
+de la oferta por el system prompt; el cupón **se crea dentro del formulario de la campaña** (mismo sistema de
+cupones, con SKUs); personalización: título, subtítulo, imagen y color de acento; resultados por campaña
+(conversaciones, pedidos, ventas).
+
+#### Estado de la implementación (2026-10-06)
+Construido, sin commit:
+- `schema/025_campaigns.sql`; `campaigns_routes.py` (CRUD, imagen, productos, `cargar` con caché 60 s);
+  `server.py` (`/public/config?c=`, `campaign` en `/chat`, evento `campaign` por sesión); `agent.py`
+  (`Store.campaign`, `build_campaign`, bloque al final del system sin `cache_control`); `coupons_routes.py`
+  (`CouponTerms`, `validar_skus`, `publico`, `catalog_products`); `branding_routes.subir_blob` (lo usan logo,
+  carteles y campañas).
+- **Bug previo arreglado:** un cupón del en línea con catálogo de una sucursal o de todas no aceptaba SKUs
+  (se validaban contra las filas propias del en línea, que no tiene) y el buscador salía vacío.
+- Dashboard: `middleware.ts` (`/<campaña>` en el host del tenant → chat), `chat.html` (banner, acento, cupón
+  puesto, mensaje automático), `/admin/en-linea/campanas` (lista con resultados + nueva) y `/[id]` (editar,
+  imagen), entrada «Campañas» en el menú.
+- Verificado en local: API (crear con cupón, repetido 409, SKU fuera del catálogo 422, slug con forma de
+  token 422, editar/desactivar también el cupón, borrar con su cupón), `/public/config` con y sin campaña,
+  números por campaña (link sin pagar no cuenta), ruteo del middleware, crear desde el formulario en el
+  navegador. `tests.py` (`test_campanas`) + self-checks verdes, `tsc` y `npm run build` limpios.
+- **Pendiente:** prueba en vivo del chat con campaña contra Claude (abrir el link ya llama al modelo; espera
+  OK del usuario, ≤ $0.50); subir la imagen contra Vercel Blob real.
+
 ## Orden y paralelismo
 
 ```

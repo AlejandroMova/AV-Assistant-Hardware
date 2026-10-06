@@ -16,10 +16,12 @@ import io
 import json
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import anthropic
+import pydantic
 import httpx
 
 AQUI = Path(__file__).parent
@@ -994,6 +996,41 @@ def test_en_linea():
     assert any("sucursal" in t for t in agent.mandar_a_vendedor(st, "garantia")["messages"])
     # La sucursal no cambia.
     assert agent.mandar_a_vendedor(_fake_store(), "diagnostico")["messages"] == agent.VENDEDOR["es"]["diagnostico"]
+
+
+def test_campanas():
+    """M15 — campaña del en línea: su bloque va al final del system, sin cache_control (ya hay 4
+    marcas), con la oferta y el cupón en palabras; los bloques de antes no cambian (caché
+    compartida y de la tienda). Sin campaña, no hay bloque."""
+    import campaigns_routes
+
+    st = _fake_store()
+    st.channel, st.online = "online", {"pickup_stores": [], "pickup_days": [0, 1], "shipping": False}
+    sku = st.catalog[0]["sku"]
+    sin = agent._stream_kwargs([], st)["system"]
+    assert agent.build_campaign(st) == "" and len(sin) == 2, sin
+    st.campaign = {"name": "Taladros", "offer": "15% en taladros DeWalt", "expires_at": "2026-10-31",
+                   "coupon": {"code": "OFERTA-TALADROS", "kind": "percent", "value": 15.0,
+                              "min_total": 500.0, "skus": [sku]}}
+    con = agent._stream_kwargs([], st)["system"]
+    assert con[:2] == sin, "la campaña no puede tocar SYSTEM_GENERIC ni SYSTEM_STORE (caché)"
+    bloque = con[-1]
+    assert "cache_control" not in bloque, "ya hay 4 marcas: la campaña va sin la suya"
+    for esperado in ("15% en taladros DeWalt", "OFERTA-TALADROS", "15% off", sku, st.catalog[0]["name"],
+                     "$500.00", "2026-10-31"):
+        assert esperado in bloque["text"], (esperado, bloque["text"])
+    sin_cupon = agent.build_campaign(replace(st, campaign={**st.campaign, "coupon": None, "expires_at": None}))
+    assert "Coupon" not in sin_cupon and "ends on" not in sin_cupon
+    por_pieza = agent._descuento_en_palabras({"kind": "per_unit", "value": 20.0, "skus": None}, {})
+    assert por_pieza == "$20.00 off each unit on every product", por_pieza
+
+    # El link de la campaña nunca se confunde con el /<token> de un QR ni con una ruta del panel.
+    for malo in ("promoabc", "admin"):
+        try:
+            campaigns_routes.CampaignIn(slug=malo, name="x", message="x", offer="x")
+            raise AssertionError(f"slug aceptado: {malo}")
+        except pydantic.ValidationError:
+            pass
 
 
 def test_special_request():
@@ -2620,6 +2657,7 @@ if __name__ == "__main__":
     test_imagen_lenta_se_guarda_despues()
     test_store_description()
     test_en_linea()
+    test_campanas()
     test_special_request()
     test_cards_cierran_el_turno()
     test_diferencias_con_medidas()

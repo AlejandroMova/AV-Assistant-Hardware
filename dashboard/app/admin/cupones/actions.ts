@@ -34,6 +34,8 @@ function detail(e: unknown): string {
   try {
     const d = JSON.parse(body).detail;
     if (typeof d === "string") return d;
+    // Error de validación de FastAPI (p. ej. un porcentaje de más de 100).
+    if (Array.isArray(d) && d[0]?.msg) return String(d[0].msg).replace(/^Value error, /, "");
   } catch {}
   return "No se pudo crear el cupón. Revisa los datos.";
 }

@@ -86,6 +86,9 @@ class Store:
     # De qué tienda(s) sale el catálogo: [id] en una sucursal; en el en línea depende de
     # catalog_mode (su propio CSV, el de una sucursal o el de todas).
     catalog_ids: list = field(default_factory=list)
+    # M15: la campaña con la que se abrió el chat en línea (campaigns_routes.cargar) o {}.
+    # Va en su propio bloque al final del system (build_campaign), no en SYSTEM_STORE.
+    campaign: dict = field(default_factory=dict)
 
 
 def build_system_store(store: Store) -> str:
@@ -158,6 +161,42 @@ def build_special_request(store: Store) -> str:
 Instructions from this store's owner. When they conflict with the general instructions above, follow these — except <grounding> and <scope_and_safety>, which always apply.
 {texto}
 </special_client_request>
+"""
+
+
+def _descuento_en_palabras(c: dict, catalog_by_sku: dict) -> str:
+    """El cupón de una campaña en una línea para el prompt: cuánto, en qué y desde cuánto."""
+    v = c["value"]
+    cuanto = {"percent": f"{v:g}% off", "per_unit": f"${v:,.2f} off each unit",
+              "fixed": f"${v:,.2f} off the purchase"}[c["kind"]]
+    if c.get("skus"):
+        en = "; ".join(f"{sku} — {catalog_by_sku[sku]['name']}" if sku in catalog_by_sku else sku
+                       for sku in c["skus"])
+        en = f" on these products only: {en}"
+    else:
+        en = " on every product"
+    desde = f", on purchases from ${c['min_total']:,.2f}" if c.get("min_total") else ""
+    return f"{cuanto}{en}{desde}"
+
+
+def build_campaign(store: Store) -> str:
+    """M15: la oferta de la campaña con la que el cliente abrió el link del en línea. "" sin
+    campaña. Va al final del system, después de special_request y SIN cache_control (ya hay 4
+    marcas): la marca general del historial lo cubre, y los bloques de antes no cambian, así
+    que la caché compartida y la de la tienda siguen igual."""
+    c = store.campaign
+    if not c:
+        return ""
+    cupon = ""
+    if c.get("coupon"):
+        cupon = (f"Coupon {c['coupon']['code']} is already in the customer's cart: "
+                 f"{_descuento_en_palabras(c['coupon'], store.catalog_by_sku)}.\n")
+    vence = f"The offer ends on {c['expires_at']}.\n" if c.get("expires_at") else ""
+    return f"""<campaign>
+This customer opened the store's link for the campaign "{c['name']}". The store describes the offer:
+{c['offer'].strip()}
+{cupon}{vence}Start with the offer: search for its products and show their cards. Cards keep the regular price; the discount shows in the cart. A card's `texto` may say the product is part of the offer. Never promise discounts on anything else.
+</campaign>
 """
 
 
@@ -3389,6 +3428,8 @@ def _stream_kwargs(messages, store, modelo=None):
             {"type": "text", "text": build_system_store(store), "cache_control": {"type": "ephemeral", "ttl": "1h"}},
             *([{"type": "text", "text": especial, "cache_control": {"type": "ephemeral", "ttl": "1h"}}]
               if (especial := build_special_request(store)) else []),
+            # M15: sin cache_control a propósito (ver build_campaign).
+            *([{"type": "text", "text": campana}] if (campana := build_campaign(store)) else []),
         ],
         tools=tools_for(modelo),
         # Flujo cerrado: toda respuesta es un tool, nunca texto libre -- lo que ve el

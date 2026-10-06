@@ -188,6 +188,14 @@ async def _catalog_ids(row) -> list:
     return [f["id"] for f in filas] or [row["id"]]
 
 
+async def catalog_ids_of(store_id) -> list:
+    """_catalog_ids de una tienda por id, sin armar el Store (cupones, campañas)."""
+    row = await query_one(
+        "SELECT id, kind, tenant_id, catalog_mode, catalog_store_id FROM stores WHERE id = %s", (store_id,)
+    )
+    return await _catalog_ids(row) if row else []
+
+
 async def _online_config(row) -> dict:
     """La configuración del en línea tal como la usan el prompt, /public/config y
     /public/orders. Envío solo si está prendido Y hay con qué cobrar el link."""

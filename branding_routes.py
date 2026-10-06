@@ -51,6 +51,36 @@ BLOB_TOKEN = os.getenv("BLOB_READ_WRITE_TOKEN", "").strip()
 BRAND_FIELDS = ("brand_logo_url", "brand_accent", "brand_navbar_bg", "brand_navbar_text")
 
 
+async def subir_blob(path: str, raw: bytes, content_type: str, sufijo: bool) -> str:
+    """Sube un archivo a Vercel Blob y regresa su URL pública. La usan el logo, los carteles
+    (assets_routes) y la imagen de una campaña (campaigns_routes). `sufijo`: Vercel le agrega
+    un pedazo al azar al nombre (una URL nueva por subida, sin caché vieja); sin él, la misma
+    ruta se pisa."""
+    if not BLOB_TOKEN:
+        raise HTTPException(500, "BLOB_READ_WRITE_TOKEN no configurado en el backend")
+    # Vercel Blob vía su API REST directa (PUT a blob.vercel-storage.com), sin el SDK
+    # de JS — el backend es Python.
+    # ponytail: esta llamada replica el contrato del SDK oficial de memoria, no está
+    # verificada en vivo contra un BLOB_READ_WRITE_TOKEN real — probarla antes de confiar
+    # en producción; si el shape de la respuesta cambió, ajustar el .json()["url"] de abajo.
+    async with httpx.AsyncClient(timeout=15.0) as c:
+        r = await c.put(
+            f"https://blob.vercel-storage.com/{path}",
+            content=raw,
+            headers={
+                "authorization": f"Bearer {BLOB_TOKEN}",
+                "x-content-type": content_type,
+                "x-add-random-suffix": "1" if sufijo else "0",
+            },
+        )
+    if r.status_code >= 400:
+        raise HTTPException(502, f"Vercel Blob rechazó la subida: {r.status_code} {r.text[:200]}")
+    url = r.json().get("url")
+    if not url:
+        raise HTTPException(502, "Vercel Blob no devolvió una url")
+    return url
+
+
 def _resolve_tenant(user: dict, tenant_id: str | None) -> str:
     """Superadmin: el tenant SIEMPRE viene de ?tenant_id= (sin él, 400 — no hay
     tenant propio que asumir). Admin normal: siempre el suyo; si manda un
@@ -223,31 +253,10 @@ async def upload_logo(
         raise HTTPException(400, "no llegó ningún archivo")
     if len(raw) > MAX_LOGO_BYTES:
         raise HTTPException(413, "el logo pasa de 512KB")
-    if not BLOB_TOKEN:
-        raise HTTPException(500, "BLOB_READ_WRITE_TOKEN no configurado en el backend")
 
-    # Vercel Blob vía su API REST directa (PUT a blob.vercel-storage.com), sin el SDK
-    # de JS — el backend es Python. x-add-random-suffix:0 y una ruta fija por tenant
-    # para que reemplazar el logo pise la misma URL en vez de acumular archivos huérfanos.
-    # ponytail: esta llamada replica el contrato del SDK oficial de memoria, no está
-    # verificada en vivo contra un BLOB_READ_WRITE_TOKEN real — probarla antes de confiar
-    # en producción; si el shape de la respuesta cambió, ajustar el .json()["url"] de abajo.
-    path = f"branding/{tid}.{ext}"
-    async with httpx.AsyncClient(timeout=15.0) as c:
-        r = await c.put(
-            f"https://blob.vercel-storage.com/{path}",
-            content=raw,
-            headers={
-                "authorization": f"Bearer {BLOB_TOKEN}",
-                "x-content-type": content_type,
-                "x-add-random-suffix": "0",
-            },
-        )
-    if r.status_code >= 400:
-        raise HTTPException(502, f"Vercel Blob rechazó la subida: {r.status_code} {r.text[:200]}")
-    url = r.json().get("url")
-    if not url:
-        raise HTTPException(502, "Vercel Blob no devolvió una url")
+    # Ruta fija por tenant y sin sufijo: reemplazar el logo pisa la misma URL en vez de
+    # acumular archivos huérfanos.
+    url = await subir_blob(f"branding/{tid}.{ext}", raw, content_type, sufijo=False)
 
     row = await db.query_one(
         "UPDATE tenants SET brand_logo_url = %s WHERE id = %s RETURNING brand_logo_url",

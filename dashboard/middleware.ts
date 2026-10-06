@@ -16,15 +16,25 @@ function tenantSlug(host: string): string | null {
   return m && !NO_SON_TENANT.has(m[1]) ? m[1] : null;
 }
 
+// M15: <slug>.altavision.ai/<campaña> también es el chat en línea (chat.html lee la campaña del
+// path). Un segmento con forma de token de QR ([a-z2-7]{8}) lo sigue reescribiendo next.config a
+// la sucursal, y las rutas del panel no son campañas (campaigns_routes.RESERVADOS no las acepta).
+const CAMPANA = /^\/[a-z0-9-]+$/;
+const TOKEN = /^\/[a-z2-7]{8}$/;
+const PANEL = /^\/(admin|superadmin|ordenes|quotes)(\/|$)/;
+
 export default function middleware(req: NextRequest, ev: NextFetchEvent) {
-  if (req.nextUrl.pathname === "/") {
+  const path = req.nextUrl.pathname;
+  const enTenant = tenantSlug(req.headers.get("host") ?? "") !== null;
+  if (path === "/" || (CAMPANA.test(path) && !TOKEN.test(path) && !PANEL.test(path))) {
     // chat.html lee el slug del mismo hostname y pide /public/config?slug=.
-    if (tenantSlug(req.headers.get("host") ?? "")) return NextResponse.rewrite(new URL("/chat.html", req.url));
+    if (enTenant) return NextResponse.rewrite(new URL("/chat.html", req.url));
     return NextResponse.next(); // el panel: app/page.tsx decide login o dashboard
   }
-  return auth ? auth(req, ev) : NextResponse.next();
+  return auth && PANEL.test(path) ? auth(req, ev) : NextResponse.next();
 }
 
 export const config = {
-  matcher: ["/", "/admin/:path*", "/superadmin/:path*", "/ordenes/:path*", "/quotes/:path*"],
+  // "/:campana" = un solo segmento (las campañas); los archivos con punto no son campaña.
+  matcher: ["/", "/:campana([a-z0-9-]+)", "/admin/:path*", "/superadmin/:path*", "/ordenes/:path*", "/quotes/:path*"],
 };

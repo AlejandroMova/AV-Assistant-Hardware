@@ -8,7 +8,7 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException
@@ -24,6 +24,7 @@ import analytics_routes  # noqa: E402
 import assets_routes  # noqa: E402
 import auth  # noqa: E402 — leen env a nivel módulo; van después de load_dotenv()
 import branding_routes  # noqa: E402
+import campaigns_routes  # noqa: E402
 import catalog_routes  # noqa: E402
 import coupons_routes  # noqa: E402
 import costos  # noqa: E402
@@ -78,6 +79,7 @@ app.include_router(orders_routes.public_router) # POST /public/orders — lo lla
 app.include_router(team_routes.router)          # alta/baja de empleados bajo /api/team
 app.include_router(online_routes.router)         # M14: configuración del asistente en línea bajo /api/online
 app.include_router(coupons_routes.router)        # cupones por tienda bajo /api/coupons (admin)
+app.include_router(campaigns_routes.router)      # M15: campañas del en línea bajo /api/campaigns
 app.include_router(coupons_routes.public_router) # POST /public/coupons/check — lo llama chat.html
 app.include_router(documentos_routes.router)        # M13: fichas técnicas en PDF bajo /api/admin
 app.include_router(documentos_routes.subida_router) # subir/extraer PDF: directo del navegador, con ticket
@@ -132,7 +134,7 @@ async def _limite_alcanzado(store) -> bool:
 
 
 @app.get("/public/config")
-async def public_config(t: str | None = None, slug: str | None = None):
+async def public_config(t: str | None = None, slug: str | None = None, c: str | None = None):
     if t:
         store, suspended = await db.load_store_by_token(t)
     elif slug:
@@ -159,6 +161,9 @@ async def public_config(t: str | None = None, slug: str | None = None):
         "token": t or store.online["token"],
         "channel": store.channel,
         "online": _online_publico(store.online),
+        # M15: la campaña del link (<slug>.altavision.ai/<c>) o null — una desconocida o
+        # vencida abre el chat normal.
+        "campaign": await campaigns_routes.cargar(store, c),
     }
 
 
@@ -338,6 +343,7 @@ class ChatRequest(BaseModel):
     message: str = ""  # puede venir vacío si el turno es solo una foto
     token: str        # M2: identifica la sucursal (stores.qr_token)
     image: ChatImage | None = None
+    campaign: str | None = None  # M15: el slug de la campaña con la que se abrió el chat en línea
 
 
 @app.post("/chat")
@@ -360,7 +366,14 @@ async def chat_endpoint(req: ChatRequest):
         if len(req.image.data) > MAX_IMAGE_B64:
             raise HTTPException(400, "Imagen demasiado grande")
         image = {"media_type": req.image.media_type, "data": req.image.data}
+    # M15: con campaña, el agente la ve en su propio bloque del system prompt
+    # (agent.build_campaign). La sesión nueva se marca con un evento `campaign` para los
+    # resultados por campaña (campaigns_routes.list_campaigns).
     log_event = _event_logger(store.id, req.session_id)
+    if campana := await campaigns_routes.cargar(store, req.campaign):
+        if req.session_id not in SESSIONS:
+            await log_event("campaign", query=campana["id"])
+        store = replace(store, campaign=campana)
     persist_image = _image_persister(store.catalog_ids or [store.id])
     persist_fact = _fact_persister(store.id)
     buscar_orden = _order_finder(store.id, req.session_id)

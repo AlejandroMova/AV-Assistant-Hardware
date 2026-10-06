@@ -16,7 +16,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 import auth
 import db
@@ -31,16 +31,27 @@ _COLS = "id, store_id, code, description, kind, value, min_total, expires_at, ma
 NO_APLICA = "Este cupón no es válido para estos productos"
 
 
-class CouponIn(BaseModel):
-    store_id: str
-    code: str = Field(min_length=1, max_length=40)
-    description: str = Field("", max_length=300)
+class CouponTerms(BaseModel):
+    """Los términos del descuento. Los comparten el cupón suelto (/admin/cupones) y el de una
+    campaña (campaigns_routes), que los manda dentro de su propio formulario."""
     kind: str = Field(pattern="^(fixed|percent|per_unit)$")
     value: float = Field(gt=0)
     min_total: float | None = Field(None, gt=0)
-    expires_at: date | None = None
     max_uses: int | None = Field(None, ge=1)
     skus: list[str] | None = Field(None, max_length=500)  # None = todos los productos
+
+    @model_validator(mode="after")
+    def _porcentaje(self):
+        if self.kind == "percent" and self.value > 100:
+            raise ValueError("un porcentaje no puede pasar de 100")
+        return self
+
+
+class CouponIn(CouponTerms):
+    store_id: str
+    code: str = Field(min_length=1, max_length=40)
+    description: str = Field("", max_length=300)
+    expires_at: date | None = None
 
 
 class CouponActiveIn(BaseModel):
@@ -98,6 +109,38 @@ async def buscar(store_id: str, code: str) -> dict | None:
     )
 
 
+async def validar_skus(store_id: str, skus: list[str] | None) -> list[str] | None:
+    """Limpia la lista de SKUs del cupón y revisa que estén en el catálogo que ve el chat de
+    esa tienda: el en línea con catálogo de una sucursal o de todas no tiene filas propias en
+    catalog_items (db.catalog_ids_of). None = todos los productos."""
+    if skus is None:
+        return None
+    skus = list(dict.fromkeys(s.strip() for s in skus if s.strip()))
+    if not skus:
+        raise HTTPException(422, "elige al menos un producto")
+    found = await db.query(
+        "SELECT DISTINCT sku FROM catalog_items WHERE store_id = ANY(%s) AND sku = ANY(%s)",
+        (await db.catalog_ids_of(store_id), skus),
+    )
+    faltan = set(skus) - {r["sku"] for r in found}
+    if faltan:
+        raise HTTPException(
+            422, "estos SKUs no están en el catálogo de la tienda: " + ", ".join(sorted(faltan))
+        )
+    return skus
+
+
+def publico(coupon: dict) -> dict:
+    """Lo que el chat necesita del cupón para mostrar el descuento (cartDiscount)."""
+    return {
+        "code": coupon["code"],
+        "kind": coupon["kind"],
+        "value": float(coupon["value"]),
+        "min_total": float(coupon["min_total"]) if coupon["min_total"] is not None else None,
+        "skus": coupon["skus"],
+    }
+
+
 async def _tenant_id(user: dict, tenant_id: str | None) -> str:
     # Mismo patrón que team_routes._tenant_id / orders_routes._tenant_id.
     if user["role"] == "superadmin":
@@ -128,8 +171,6 @@ async def create_coupon(
     body: CouponIn, user: dict = Depends(auth.current_user), tenant_id: str | None = Query(None)
 ):
     tid = await _tenant_id(user, tenant_id)
-    if body.kind == "percent" and body.value > 100:
-        raise HTTPException(422, "un porcentaje no puede pasar de 100")
     store = await db.query_one(
         "SELECT 1 FROM stores WHERE id = %s AND tenant_id = %s", (body.store_id, tid)
     )
@@ -138,20 +179,7 @@ async def create_coupon(
     code = body.code.strip().upper()
     if not code:
         raise HTTPException(422, "falta el nombre del cupón")
-    skus = None
-    if body.skus is not None:
-        skus = list(dict.fromkeys(s.strip() for s in body.skus if s.strip()))
-        if not skus:
-            raise HTTPException(422, "elige al menos un producto")
-        found = await db.query(
-            "SELECT sku FROM catalog_items WHERE store_id = %s AND sku = ANY(%s)",
-            (body.store_id, skus),
-        )
-        faltan = set(skus) - {r["sku"] for r in found}
-        if faltan:
-            raise HTTPException(
-                422, "estos SKUs no están en el catálogo de la tienda: " + ", ".join(sorted(faltan))
-            )
+    skus = await validar_skus(body.store_id, body.skus)
     # El índice único (store_id, upper(code)) decide si ya existe — sin SELECT
     # previo que otro request pueda ganarle.
     row = await db.query_one(
@@ -173,11 +201,28 @@ async def list_products(user: dict = Depends(auth.current_user), tenant_id: str 
     # ponytail: trae todo el catálogo de una vez y el navegador filtra. Si una tienda
     # llega a decenas de miles de productos, buscar en el servidor por tienda y prefijo.
     tid = await _tenant_id(user, tenant_id)
-    return await db.query(
+    filas = await db.query(
         "SELECT c.store_id, c.sku, c.name, c.price"
         "  FROM catalog_items c JOIN stores s ON s.id = c.store_id"
         " WHERE s.tenant_id = %s ORDER BY c.sku",
         (tid,),
+    )
+    # El en línea con catálogo prestado (de una sucursal o de todas) no tiene filas propias:
+    # se le ponen las de las tiendas de donde sale su catálogo, como las ve el chat.
+    online = await db.query_one(
+        "SELECT id FROM stores WHERE tenant_id = %s AND kind = 'online' AND catalog_mode <> 'propio'", (tid,)
+    )
+    if online:
+        filas += [{**p, "store_id": online["id"]} for p in await catalog_products(online["id"])]
+    return filas
+
+
+async def catalog_products(store_id) -> list[dict]:
+    """Los productos que ve el chat de `store_id` (un SKU una vez), para los buscadores de SKUs."""
+    return await db.query(
+        "SELECT DISTINCT ON (sku) sku, name, price FROM catalog_items"
+        " WHERE store_id = ANY(%s) ORDER BY sku",
+        (await db.catalog_ids_of(store_id),),
     )
 
 
@@ -225,13 +270,7 @@ async def check_coupon(body: CouponCheckIn):
         descuento(coupon, None, hoy(store.timezone))
     except ValueError as e:
         raise HTTPException(422, str(e))
-    return {
-        "code": coupon["code"],
-        "kind": coupon["kind"],
-        "value": float(coupon["value"]),
-        "min_total": float(coupon["min_total"]) if coupon["min_total"] is not None else None,
-        "skus": coupon["skus"],
-    }
+    return publico(coupon)
 
 
 if __name__ == "__main__":

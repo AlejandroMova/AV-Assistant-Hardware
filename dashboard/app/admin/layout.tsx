@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { LayoutDashboard, Package, Palette, BarChart3, Printer, ClipboardList, Users2, TicketPercent, Globe, Settings2 } from "lucide-react";
+import { LayoutDashboard, Package, Palette, BarChart3, Printer, ClipboardList, Users2, TicketPercent, Globe, Settings2, Megaphone } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { SupportButton } from "./support-button";
@@ -25,6 +25,7 @@ const NAV = [
 // M14 — asistente en línea: solo con la feature "online" (la prende el superadmin por tenant).
 const NAV_EN_LINEA = [
   { href: "/admin/en-linea", label: "Pedidos en línea", icon: <Globe className={ICON} /> },
+  { href: "/admin/en-linea/campanas", label: "Campañas", icon: <Megaphone className={ICON} /> },
   { href: "/admin/en-linea/configuracion", label: "Configurar en línea", icon: <Settings2 className={ICON} /> },
 ];
 

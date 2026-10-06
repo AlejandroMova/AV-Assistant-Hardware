@@ -238,6 +238,24 @@
     text-wrap: pretty;
   }
 
+  /* M15: banner de una campaña del en línea. A diferencia de .welcome, se queda arriba de la
+     conversación: el mensaje de la campaña se manda solo al abrir el link. */
+  .campaign-banner {
+    flex-shrink: 0;
+    margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 8px 20px 16px;
+  }
+  .campaign-banner > img {
+    width: 100%;
+    max-height: 240px;
+    object-fit: cover;
+    border-radius: 16px;
+    background: var(--surface-2);
+  }
+
   .welcome-shortcuts {
     display: flex;
     flex-direction: column;
@@ -1609,6 +1627,10 @@
   const _host = /^([a-z0-9-]+)\.(altavision\.ai|localhost)$/.exec(location.hostname);
   const slug = new URLSearchParams(location.search).get("s")
     || (_host && !["app", "api", "www"].includes(_host[1]) ? _host[1] : "");
+  // M15: <slug>.altavision.ai/<campaña> — en el en línea, el segmento del path que no es token es
+  // una campaña (middleware.ts la reescribe aquí). En local también ?c=<campaña>.
+  const campaignSlug = new URLSearchParams(location.search).get("c")
+    || (slug && !token && /^[a-z0-9-]+$/.test(_seg) ? _seg : "");
 
   // M2: BRAND ya no es constante — sale de GET /public/config?t=<token>.
   // applyBrand() no cambió de contrato: sigue recibiendo {name, logo, accent, navbarBg, navbarText}.
@@ -1668,12 +1690,15 @@
   async function loadBrand() {
     if (!token && !slug) return { ok: false, suspended: false };
     try {
-      const q = token ? `t=${encodeURIComponent(token)}` : `slug=${encodeURIComponent(slug)}`;
+      let q = token ? `t=${encodeURIComponent(token)}` : `slug=${encodeURIComponent(slug)}`;
+      if (campaignSlug) q += `&c=${encodeURIComponent(campaignSlug)}`;
       const res = await fetch(`${API_URL}/public/config?${q}`);
       if (res.status === 403) return { ok: false, suspended: true };
       if (!res.ok) return { ok: false, suspended: false };
       BRAND = await res.json();
       token = BRAND.token || token;
+      // M15: la campaña trae su propio acento (applyBrand ya calcula el contraste).
+      if (BRAND.campaign && BRAND.campaign.accent) BRAND.accent = BRAND.campaign.accent;
       applyBrand(BRAND);
       return { ok: true, suspended: false };
     } catch (err) {
@@ -2577,6 +2602,34 @@
     messagesEl.appendChild(wrap);
   }
 
+  // M15: banner de la campaña: su imagen (o el logo), su título y su subtítulo.
+  function renderCampaign(c) {
+    const wrap = document.createElement("div");
+    wrap.className = "campaign-banner";
+    if (c.image) {
+      const img = document.createElement("img");
+      img.src = c.image;
+      img.alt = c.title || c.name;
+      wrap.appendChild(img);
+    } else {
+      const logo = document.createElement("div");
+      logo.className = "welcome-logo";
+      renderLogoBox(logo, BRAND.logo, BRAND.name);
+      wrap.appendChild(logo);
+    }
+    const title = document.createElement("div");
+    title.className = "welcome-title";
+    title.textContent = c.title || `¡Hola! Soy el asistente de ${BRAND.name}`;
+    wrap.appendChild(title);
+    if (c.subtitle) {
+      const subtitle = document.createElement("div");
+      subtitle.className = "welcome-subtitle";
+      subtitle.textContent = c.subtitle;
+      wrap.appendChild(subtitle);
+    }
+    messagesEl.appendChild(wrap);
+  }
+
   function buildShortcut(iconSvg, label, onClick) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -2909,6 +2962,7 @@
 
     try {
       const body = { session_id: sessionId, message: text, token };
+      if (BRAND.campaign) body.campaign = BRAND.campaign.slug; // M15: el agente sabe de la oferta
       if (image) body.image = { media_type: image.mediaType, data: image.data };
       const res = await fetch(API_URL + "/chat", {
         method: "POST",
@@ -2984,7 +3038,16 @@
       inputEl.disabled = sendEl.disabled = true;
       return;
     }
-    renderWelcome();
+    const campaign = BRAND.campaign;
+    if (campaign) {
+      // M15: banner, cupón ya puesto y el mensaje de la campaña mandado solo. Si regresa de
+      // pagar (?orden=) no se manda otra vez.
+      renderCampaign(campaign);
+      if (campaign.coupon) setCoupon(campaign.coupon);
+      if (!new URLSearchParams(location.search).has("orden")) sendMessage(campaign.message);
+    } else {
+      renderWelcome();
+    }
     resumePayment();
   });
 
