@@ -138,6 +138,10 @@ class CartAddIn(BaseModel):
     token: str
     session_id: str = Field(min_length=1)
     sku: str = Field(min_length=1, max_length=64)
+    # Cuántas lleva ahora de ese sku (va en events.results_count). `ajuste`: cambió la cantidad
+    # con +/- (kind 'cart_qty', para no inflar "más agregados al carrito" de la analítica).
+    qty: int | None = Field(None, ge=0, le=99999)
+    ajuste: bool = False
 
 
 def build_lines(catalog_by_sku: dict, items: list[OrderItemIn]) -> list[dict]:
@@ -385,7 +389,8 @@ async def add_to_cart(body: CartAddIn):
         raise HTTPException(404, "tienda no encontrada")
     if body.sku not in store.catalog_by_sku:
         raise HTTPException(422, f"sku desconocido: {body.sku}")
-    await db.insert_event(store.id, body.session_id, "add_to_cart", skus=[body.sku])
+    await db.insert_event(store.id, body.session_id, "cart_qty" if body.ajuste else "add_to_cart",
+                          results_count=body.qty, skus=[body.sku])
 
 
 async def _tenant_id(user: dict, tenant_id: str | None) -> str:

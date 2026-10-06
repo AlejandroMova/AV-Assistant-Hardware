@@ -2628,6 +2628,32 @@ def test_costos():
     assert [f["proveedor"] for f in filas] == ["claude", "claude", "serpapi", "claude"]
 
 
+def test_estadisticas():
+    """/superadmin/estadisticas: el embudo por sesión. Escaneo sin mensaje = no se quedó; compró =
+    orden completada; el ticket de los que no compraron usa su orden sin completar o, si nunca la
+    mandaron, lo que traían en el carrito."""
+    import admin_routes
+
+    def ses(escaneo=True, escribio=True, vendedor=False, carrito=False, comprado=None, pedido=None, valor=None):
+        return dict(escaneo=escaneo, escribio=escribio, vendedor=vendedor, carrito=carrito,
+                    comprado=comprado, pedido=pedido, valor=valor)
+
+    r = admin_routes.resumir([
+        ses(escribio=False),                                     # escaneó y se fue
+        ses(vendedor=True),                                      # mandado con el vendedor
+        ses(carrito=True, comprado=300.0),                       # compró
+        ses(carrito=True, comprado=100.0, pedido=50.0),          # compró (otra orden sin completar no cuenta)
+        ses(carrito=True, valor=80.0),                           # carrito sin mandar
+        ses(carrito=True, pedido=40.0, valor=999.0),             # mandó la orden, la tienda no la completó
+        ses(escaneo=False, carrito=True, valor=None),            # de antes del escaneo; vació el carrito
+    ])
+    assert r == {"escanearon": 6, "se_quedaron": 5, "no_se_quedaron": 1, "vendedor": 1,
+                 "carrito": 5, "compraron": 2, "no_compraron": 3,
+                 "ticket_compraron": 200.0, "ticket_no_compraron": 40.0}, r
+    vacio = admin_routes.resumir([])
+    assert vacio["ticket_compraron"] is None and vacio["ticket_no_compraron"] is None
+
+
 if __name__ == "__main__":
     test_catalogo()
     test_search_catalog()
@@ -2696,5 +2722,6 @@ if __name__ == "__main__":
     test_loop_rendimiento()
     test_preguntar_cantidad_candados()
     test_costos()
+    test_estadisticas()
     test_pago_con_tarjeta_por_tienda()
     print("todo OK")

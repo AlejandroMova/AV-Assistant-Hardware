@@ -13,9 +13,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
-// M0 termina aquí: login (o stub) -> esta página muestra el JSON de /api/me.
-// Las pantallas de producto son M1+.
-
 // M6: consumo de conversaciones del mes de cada tienda del tenant, contra el
 // límite de su plan. El admin solo VE esto — el que sube de plan es el superadmin
 // (/superadmin/[tid]).
@@ -106,21 +103,6 @@ export default async function AdminPage() {
             )}
           </CardContent>
         </Card>
-      )}
-
-      <details className="mb-6 text-sm">
-        <summary className="cursor-pointer text-muted-foreground">/api/me (crudo)</summary>
-        <pre className="mt-2 overflow-x-auto rounded-md bg-secondary p-3 font-mono text-xs">
-          {JSON.stringify(me, null, 2)}
-        </pre>
-      </details>
-
-      {process.env.AUTH0_ISSUER_BASE_URL ? (
-        <a className="text-sm text-muted-foreground underline-offset-4 hover:underline" href="/api/auth/logout">
-          Cerrar sesión
-        </a>
-      ) : (
-        <p className="text-sm text-muted-foreground">Auth0 en stub — identidad vía DEV_AUTH_EMAIL.</p>
       )}
     </div>
   );

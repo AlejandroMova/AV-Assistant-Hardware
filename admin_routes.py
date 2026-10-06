@@ -8,7 +8,7 @@ y estas rutas solo las toca altavision.
 """
 import base64
 import secrets
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -497,6 +497,83 @@ async def costos_por_conversacion(from_: str | None = Query(None, alias="from"),
         },
         "conversaciones": filas[:100],
     }
+
+
+def resumir(sesiones: list[dict]) -> dict:
+    """Embudo de /superadmin/estadisticas a partir de una fila por sesión (ver estadisticas).
+    Compró = tiene una orden completada. Ticket de los que no compraron: el total de su orden si
+    la mandaron (y la tienda no la completó); si no, lo que traían en el carrito."""
+    escanearon = [x for x in sesiones if x["escaneo"]]
+    compraron = [x for x in sesiones if x["comprado"] is not None]
+    no_compraron = [x for x in sesiones if (x["carrito"] or x["pedido"] is not None)
+                    and x["comprado"] is None]
+    tickets_no = [x["pedido"] if x["pedido"] is not None else (x["valor"] or 0) for x in no_compraron]
+    return {
+        "escanearon": len(escanearon),
+        "se_quedaron": sum(1 for x in escanearon if x["escribio"]),
+        "no_se_quedaron": sum(1 for x in escanearon if not x["escribio"]),
+        "vendedor": sum(1 for x in sesiones if x["vendedor"]),
+        "carrito": len(compraron) + len(no_compraron),
+        "compraron": len(compraron),
+        "no_compraron": len(no_compraron),
+        "ticket_compraron": sum(x["comprado"] for x in compraron) / len(compraron) if compraron else None,
+        "ticket_no_compraron": sum(tickets_no) / len(tickets_no) if tickets_no else None,
+    }
+
+
+@router.get("/estadisticas")
+async def estadisticas(from_: str | None = Query(None, alias="from"), to: str | None = None):
+    """Todos los tenants: escanearon / se quedaron, mandados al vendedor, carritos, compras y
+    tickets promedio. Una sesión = una carga de chat.html (escaneo del QR o link)."""
+    zona = ZoneInfo("America/Mexico_City")
+    from_d, to_d = analytics_routes._parse_range(from_, to, zona)
+    lo = datetime.combine(from_d, time(), zona)
+    hi = datetime.combine(to_d + timedelta(days=1), time(), zona)
+    # Cantidad en el carrito: el último evento de cada sku en la sesión (add_to_cart o cart_qty
+    # con +/-); los de antes de que chat.html mandara la cantidad cuentan 1 pieza. Precio: el del
+    # catálogo de esa tienda, o si no lo tiene (en línea con catálogo prestado) el de otra del tenant.
+    # ponytail: una fila por sesión y se suma en Python, igual que /costos; con decenas de miles
+    # de sesiones por periodo, agrupar en SQL.
+    filas = await db.query(
+        "WITH ev AS ("
+        "  SELECT store_id, session_id,"
+        "         bool_or(kind = 'scan') AS escaneo, bool_or(kind = 'user_message') AS escribio,"
+        "         bool_or(kind = 'handoff') AS vendedor, bool_or(kind = 'add_to_cart') AS carrito"
+        "    FROM events WHERE ts >= %s AND ts < %s GROUP BY store_id, session_id"
+        "), cant AS ("
+        "  SELECT DISTINCT ON (store_id, session_id, skus->>0) store_id, session_id, skus->>0 AS sku,"
+        "         coalesce(results_count, 1) AS qty"
+        "    FROM events WHERE kind IN ('add_to_cart', 'cart_qty') AND ts >= %s AND ts < %s"
+        "   ORDER BY store_id, session_id, skus->>0, id DESC"
+        "), val AS ("
+        "  SELECT c.store_id, c.session_id, sum(c.qty * coalesce(p.price, 0)) AS valor"
+        "    FROM cant c JOIN stores s ON s.id = c.store_id"
+        "    LEFT JOIN LATERAL ("
+        "      SELECT ci.price FROM catalog_items ci JOIN stores st ON st.id = ci.store_id"
+        "       WHERE st.tenant_id = s.tenant_id AND ci.sku = c.sku"
+        "       ORDER BY st.id = s.id DESC, st.catalog_updated_at DESC NULLS LAST LIMIT 1"
+        "    ) p ON true"
+        "   GROUP BY c.store_id, c.session_id"
+        "), ord AS ("
+        "  SELECT o.store_id, o.session_id,"
+        "         sum(o.total) FILTER (WHERE o.status = 'completed') AS comprado,"
+        "         sum(o.total) FILTER (WHERE o.status <> 'completed') AS pedido"
+        "    FROM orders o JOIN ev ON ev.store_id = o.store_id AND ev.session_id = o.session_id"
+        "   GROUP BY o.store_id, o.session_id"
+        ")"
+        "SELECT t.name AS tenant, ev.escaneo, ev.escribio, ev.vendedor, ev.carrito,"
+        "       ord.comprado::float, ord.pedido::float, val.valor::float"
+        "  FROM ev JOIN stores s ON s.id = ev.store_id JOIN tenants t ON t.id = s.tenant_id"
+        "  LEFT JOIN ord ON ord.store_id = ev.store_id AND ord.session_id = ev.session_id"
+        "  LEFT JOIN val ON val.store_id = ev.store_id AND val.session_id = ev.session_id",
+        (lo, hi, lo, hi),
+    )
+    por_tenant: dict[str, list] = {}
+    for f in filas:
+        por_tenant.setdefault(f["tenant"], []).append(f)
+    tenants = [{"tenant": t, **resumir(fs)} for t, fs in por_tenant.items()]
+    tenants.sort(key=lambda r: (r["escanearon"], r["carrito"]), reverse=True)
+    return {"from": from_d, "to": to_d, "total": resumir(filas), "tenants": tenants}
 
 
 if __name__ == "__main__":

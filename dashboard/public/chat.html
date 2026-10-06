@@ -1692,6 +1692,7 @@
     try {
       let q = token ? `t=${encodeURIComponent(token)}` : `slug=${encodeURIComponent(slug)}`;
       if (campaignSlug) q += `&c=${encodeURIComponent(campaignSlug)}`;
+      q += `&s=${encodeURIComponent(sessionId)}`;  // cuenta el escaneo (/superadmin/estadisticas)
       const res = await fetch(`${API_URL}/public/config?${q}`);
       if (res.status === 403) return { ok: false, suspended: true };
       if (!res.ok) return { ok: false, suspended: false };
@@ -1937,14 +1938,19 @@
       CART.set(item.sku, { ...item, qty });
     }
     updateCartBadge();
-    // M11: telemetría fire-and-forget para "más agregados al carrito" /
-    // "se muestra pero no se agrega" en /admin/analitica — nunca bloquea ni
-    // rompe el carrito si falla (sin conexión, tienda suspendida, etc).
+    reportCart(item.sku, CART.get(item.sku).qty, false);
+  }
+
+  // M11: telemetría fire-and-forget para "más agregados al carrito" /
+  // "se muestra pero no se agrega" en /admin/analitica, y la cantidad para el
+  // ticket de los carritos sin comprar (/superadmin/estadisticas) — nunca bloquea
+  // ni rompe el carrito si falla (sin conexión, tienda suspendida, etc).
+  function reportCart(sku, qty, ajuste) {
     fetch(`${API_URL}/public/cart`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       keepalive: true,
-      body: JSON.stringify({ token, session_id: sessionId, sku: item.sku }),
+      body: JSON.stringify({ token, session_id: sessionId, sku, qty, ajuste }),
     }).catch(() => {});
   }
 
@@ -1955,6 +1961,7 @@
     if (item.qty <= 0) CART.delete(sku);
     updateCartBadge();
     renderCart();
+    reportCart(sku, Math.max(item.qty, 0), true);
   }
 
   // Repinta todas las filas + el total, cada vez que el carrito cambia

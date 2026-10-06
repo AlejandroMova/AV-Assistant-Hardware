@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -134,7 +134,8 @@ async def _limite_alcanzado(store) -> bool:
 
 
 @app.get("/public/config")
-async def public_config(t: str | None = None, slug: str | None = None, c: str | None = None):
+async def public_config(t: str | None = None, slug: str | None = None, c: str | None = None,
+                        s: str | None = Query(None, max_length=64)):
     if t:
         store, suspended = await db.load_store_by_token(t)
     elif slug:
@@ -147,6 +148,10 @@ async def public_config(t: str | None = None, slug: str | None = None, c: str | 
         raise HTTPException(403, "Servicio no disponible")
     if store is None:
         raise HTTPException(404, "tienda no encontrada")
+    if s:
+        # Escaneo (/superadmin/estadisticas): chat.html manda su session_id al abrir. Las vistas
+        # previas de links (WhatsApp) no corren JS, así que no cuentan.
+        await _event_logger(store.id, s)("scan")
     b = store.brand
     return {
         "name": store.name,
