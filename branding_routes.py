@@ -18,11 +18,13 @@ request via `?tenant_id=` — así puede editar el branding de cualquier tenant 
 PUT/DELETE /netpay: la llave de NetPay del tenant (pagar con link en el chat de todas
 sus sucursales). Por tenant y no por sucursal: una cadena cobra con una sola cuenta
 NetPay, y NetPay guarda una sola URL de aviso por llave (ver 020_netpay_tenant.sql).
-PUT /payment-provider (M14): con qué proveedor cobra el tenant (pagos.py). Hoy solo NetPay.
+PUT /stores/{store_id}/payment: prender/apagar el pago con tarjeta y elegir proveedor de una
+sucursal o del en línea (pagos.py; hoy solo NetPay). La llave sigue siendo del tenant.
 """
 import logging
 import os
 import re
+import uuid
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -85,41 +87,44 @@ async def get_branding(
     tid = _resolve_tenant(user, tenant_id)
     # netpay_key_hint: últimos 4 de la llave de NetPay (NULL = sin pago con tarjeta).
     row = await db.query_one(
-        f"SELECT {', '.join(BRAND_FIELDS)}, netpay_key_hint, payment_provider FROM tenants WHERE id = %s", (tid,)
+        f"SELECT {', '.join(BRAND_FIELDS)}, netpay_key_hint FROM tenants WHERE id = %s", (tid,)
     )
     if row is None:
         raise HTTPException(404, "tenant no encontrado")
     row["payment_providers"] = [{"id": k, "name": v} for k, v in pagos.NOMBRES.items()]
     # Tiendas del tenant, solo para que /admin/marca arme el iframe de preview
     # (/{qr_token}) sin un segundo endpoint — no es parte del branding en sí. El en línea
-    # (M14) solo si está prendido: apagado, su preview sería un "no disponible".
+    # (M14) solo si está prendido: apagado, su preview sería un "no disponible". También
+    # arman las filas de «Pagos con tarjeta» (payment_link/payment_provider por fila).
     row["stores"] = await db.query(
-        "SELECT s.id, s.name, s.qr_token, s.kind FROM stores s JOIN tenants t ON t.id = s.tenant_id"
+        "SELECT s.id, s.name, s.qr_token, s.kind, s.payment_link, s.payment_provider FROM stores s JOIN tenants t ON t.id = s.tenant_id"
         " WHERE s.tenant_id = %s AND (s.kind = 'tienda' OR t.online_enabled) ORDER BY s.kind = 'online', s.created_at",
         (tid,),
     )
     return row
 
 
-class ProviderIn(BaseModel):
+class StorePaymentIn(BaseModel):
+    enabled: bool
     provider: str
 
 
-@router.put("/payment-provider")
-async def set_payment_provider(
-    body: ProviderIn, tenant_id: str | None = Query(None), user: dict = Depends(auth.current_user)
+@router.put("/stores/{store_id}/payment")
+async def set_store_payment(
+    store_id: uuid.UUID, body: StorePaymentIn, tenant_id: str | None = Query(None), user: dict = Depends(auth.current_user)
 ):
-    """M14: el proveedor con el que se cobran los links (pagos.PROVEEDORES). Cada uno guarda
-    su propia llave; cambiar de proveedor no borra la del anterior."""
+    """Pago con tarjeta de una sucursal o del en línea: prendido/apagado y con qué proveedor
+    (pagos.PROVEEDORES). Llega al chat hasta 60 s después (caché de load_store_by_token)."""
     tid = _resolve_tenant(user, tenant_id)
     if body.provider not in pagos.PROVEEDORES:
         raise HTTPException(422, "proveedor de pago no soportado")
     row = await db.query_one(
-        "UPDATE tenants SET payment_provider = %s WHERE id = %s RETURNING payment_provider",
-        (body.provider, tid),
+        "UPDATE stores SET payment_link = %s, payment_provider = %s WHERE id = %s AND tenant_id = %s"
+        " RETURNING payment_link, payment_provider",
+        (body.enabled, body.provider, store_id, tid),
     )
     if row is None:
-        raise HTTPException(404, "tenant no encontrado")
+        raise HTTPException(404, "tienda no encontrada")
     return row
 
 

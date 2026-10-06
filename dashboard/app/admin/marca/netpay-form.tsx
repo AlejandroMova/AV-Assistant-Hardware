@@ -7,51 +7,76 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { removeNetPayKey, saveNetPayKey, savePaymentProvider, type NetPayResult } from "./actions";
+import { removeNetPayKey, saveNetPayKey, saveStorePayment, type NetPayResult } from "./actions";
 
-// M14 — con qué proveedor se cobran los links de pago. Cada proveedor trae su propio
-// formulario de llave abajo (hoy solo NetPay); agregar uno = una opción más aquí.
-export function PaymentProviderSelect({
-  value,
+export type PaymentStore = {
+  id: string;
+  name: string;
+  kind: string;
+  payment_link: boolean;
+  payment_provider: string;
+};
+
+// Una fila por sucursal (su QR) y otra por el en línea: prender/apagar «Pagar con tarjeta»
+// y elegir proveedor. Guarda al cambiar. La llave va aparte (NetPayForm), una por cuenta.
+export function StorePaymentRow({
+  store,
   options,
   tenantId,
 }: {
-  value: string;
+  store: PaymentStore;
   options: { id: string; name: string }[];
   tenantId?: string;
 }) {
-  const [provider, setProvider] = useState(value);
+  const [enabled, setEnabled] = useState(store.payment_link);
+  const [provider, setProvider] = useState(store.payment_provider);
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
+
+  function save(nextEnabled: boolean, nextProvider: string) {
+    setEnabled(nextEnabled);
+    setProvider(nextProvider);
+    setError("");
+    startTransition(async () => {
+      const r = await saveStorePayment(store.id, nextEnabled, nextProvider, tenantId);
+      if (!r.ok) setError(r.message);
+    });
+  }
+
   return (
-    <div className="flex flex-wrap items-center gap-3 text-sm">
-      <Label htmlFor="payment-provider" className="font-normal text-muted-foreground">Proveedor de pago</Label>
-      <select
-        id="payment-provider"
-        value={provider}
-        disabled={pending}
-        onChange={(e) => {
-          const nuevo = e.target.value;
-          setProvider(nuevo);
-          setError("");
-          startTransition(async () => {
-            const r = await savePaymentProvider(nuevo, tenantId);
-            if (!r.ok) setError(r.message);
-          });
-        }}
-        className="h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
-      >
-        {options.map((o) => (
-          <option key={o.id} value={o.id}>{o.name}</option>
-        ))}
-      </select>
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border py-3 text-sm last:border-b-0">
+      <span className="min-w-40 font-medium text-foreground">
+        {store.kind === "online" ? "En línea" : store.name}
+      </span>
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={enabled}
+          disabled={pending}
+          onChange={(e) => save(e.target.checked, provider)}
+        />
+        Pagar con tarjeta
+      </label>
+      <label className="flex items-center gap-2 text-muted-foreground">
+        Proveedor
+        <select
+          value={provider}
+          disabled={pending}
+          onChange={(e) => save(enabled, e.target.value)}
+          className="h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm text-foreground shadow-sm"
+        >
+          {options.map((o) => (
+            <option key={o.id} value={o.id}>{o.name}</option>
+          ))}
+        </select>
+      </label>
       {error && <span className="text-destructive">{error}</span>}
     </div>
   );
 }
 
-// Pagar con link (NetPay): UNA llave por tenant, para el chat de todas sus sucursales
-// (una cadena cobra con una sola cuenta NetPay). La pega el admin o el superadmin
+// Pagar con link (NetPay): UNA llave por tenant, para todas sus sucursales y el en línea
+// (una cadena cobra con una sola cuenta NetPay); cada una se prende en StorePaymentRow. La pega el admin o el superadmin
 // (tenantId presente = /superadmin/[tid]/marca) y no se vuelve a mostrar: solo sus
 // últimos 4 caracteres.
 export function NetPayForm({ initialHint, tenantId }: { initialHint: string | null; tenantId?: string }) {
@@ -89,7 +114,7 @@ export function NetPayForm({ initialHint, tenantId }: { initialHint: string | nu
             e.preventDefault();
             run(
               () => saveNetPayKey(key, tenantId),
-              "Guardada. El botón «Pagar ahora con tarjeta» aparece en el chat de todas tus sucursales en aproximadamente un minuto.",
+              "Guardada. El botón «Pagar ahora con tarjeta» aparece en aproximadamente un minuto donde tengas el pago con tarjeta prendido.",
             );
           }}
         >
@@ -108,7 +133,7 @@ export function NetPayForm({ initialHint, tenantId }: { initialHint: string | nu
               className="font-mono text-xs"
             />
             <p className="text-xs text-muted-foreground">
-              Vale para todas tus sucursales. Está en Spin Negocios Manager → Developers. El dinero llega directo a tu
+              Vale para todas tus sucursales y el en línea. Está en Spin Negocios Manager → Developers. El dinero llega directo a tu
               cuenta NetPay.
             </p>
           </div>

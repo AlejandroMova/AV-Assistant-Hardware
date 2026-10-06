@@ -1,10 +1,11 @@
 import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Card, CardContent } from "@/components/ui/card";
 import { StoreProfileForm } from "@/components/store-profile-form";
 import { AssistantSettingsForm } from "@/components/assistant-settings-form";
 import type { StoreProfile } from "@/components/store-profile-actions";
 import { BrandingForm } from "./branding-form";
-import { NetPayForm, PaymentProviderSelect } from "./netpay-form";
+import { NetPayForm, StorePaymentRow, type PaymentStore } from "./netpay-form";
 import type { Branding } from "./actions";
 
 // M5, extraído para M9 (post-M10): mismo patrón que AnalyticsView (M7) —
@@ -14,11 +15,11 @@ import type { Branding } from "./actions";
 // El backend (branding_routes._resolve_tenant) valida los dos casos.
 // netpay_key_hint: últimos 4 de la llave de NetPay del tenant (null = sin pago con
 // tarjeta); va aparte de Branding porque no es parte de los colores que edita BrandingForm.
+// stores: sucursales y el en línea (si está prendido), con su pago con tarjeta.
 type BrandingResponse = Branding & {
-  stores: { id: string; name: string; qr_token: string }[];
+  stores: (PaymentStore & { qr_token: string })[];
   netpay_key_hint: string | null;
-  payment_provider: string; // M14 — pagos.py
-  payment_providers: { id: string; name: string }[];
+  payment_providers: { id: string; name: string }[]; // pagos.NOMBRES
 };
 
 export async function MarcaView({
@@ -66,15 +67,24 @@ export async function MarcaView({
         </div>
       )}
 
-      {/* Pagar con link: una cuenta NetPay por tenant, para todas sus sucursales.
-          La editan el admin y el superadmin. */}
+      {/* Pagar con link: se prende y elige proveedor por sucursal y por en línea; la llave
+          es una por cuenta. Lo editan el admin y el superadmin. */}
       {branding && (
         <div className="mt-8 flex flex-col gap-5">
           <h2 className="font-display text-lg font-semibold text-foreground">Pagos con tarjeta</h2>
-          <PaymentProviderSelect value={branding.payment_provider} options={branding.payment_providers} tenantId={tenantId} />
-          {branding.payment_provider === "netpay" && (
-            <NetPayForm initialHint={branding.netpay_key_hint} tenantId={tenantId} />
-          )}
+          <Card>
+            <CardContent className="py-2">
+              {branding.stores.map((s) => (
+                <StorePaymentRow key={s.id} store={s} options={branding!.payment_providers} tenantId={tenantId} />
+              ))}
+              {!branding.netpay_key_hint && (
+                <p className="pb-2 pt-3 text-xs text-muted-foreground">
+                  Conecta tu cuenta NetPay abajo para que aparezca el botón «Pagar con tarjeta».
+                </p>
+              )}
+            </CardContent>
+          </Card>
+          <NetPayForm initialHint={branding.netpay_key_hint} tenantId={tenantId} />
         </div>
       )}
 

@@ -163,7 +163,8 @@ async def online_conversations(store_id) -> int:
 # consumen dos caminos distintos: el chat entra por qr_token, quoting por store_id.
 _STORE_COLS = (
     "s.id, s.name, s.location, s.language, s.store_map, s.description, t.status, t.plan,"
-    " s.special_request, s.welcome_subtitle, s.timezone, t.netpay_secret IS NOT NULL AS pay_link,"
+    # ponytail: la llave es la de NetPay porque es el único proveedor; con un 2º, checar la de s.payment_provider
+    " s.special_request, s.welcome_subtitle, s.timezone, s.payment_link AND t.netpay_secret IS NOT NULL AS pay_link,"
     " t.brand_logo_url, t.brand_accent, t.brand_navbar_bg, t.brand_navbar_text,"
     # M14: asistente en línea
     " s.kind, s.tenant_id, s.qr_token, t.online_enabled, t.online_conv_limit, s.catalog_mode, s.catalog_store_id,"

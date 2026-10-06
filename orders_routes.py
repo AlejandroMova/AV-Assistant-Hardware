@@ -30,7 +30,8 @@ costo de envío, "necesito factura" y fecha estimada. `en_linea()` valida todo e
 configuración de la tienda (nunca contra lo que diga el cliente). Envío solo con link, y
 solo desde el en línea: el chat de sucursal no hace envíos. Los datos personales
 (`customer`, `shipping`) nunca salen por /public/*.
-El proveedor del link es el del tenant (pagos.py); hoy solo NetPay.
+El pago con link se prende/apaga y elige proveedor por sucursal y por en línea
+(`stores.payment_link`/`payment_provider`, pagos.py); la llave es del tenant. Hoy solo NetPay.
 """
 import io
 import logging
@@ -272,11 +273,13 @@ def _origen_del_chat(origin: str | None) -> str:
 
 async def _crear_link(store, chat: str, token: str, order_id: str, total: float) -> tuple[str, str]:
     row = await db.query_one(
-        "SELECT t.payment_provider, t.netpay_secret FROM stores s JOIN tenants t ON t.id = s.tenant_id"
+        "SELECT s.payment_link, s.payment_provider, t.netpay_secret FROM stores s JOIN tenants t ON t.id = s.tenant_id"
         " WHERE s.id = %s",
         (store.id,),
     )
-    secreto = pagos.llave(row) if row else None
+    # payment_link apagado en Marca: el chat ya esconde el botón, pero no se confía en eso
+    # (ni en la caché de 60 s de load_store_by_token).
+    secreto = pagos.llave(row) if row and row["payment_link"] else None
     if secreto is None:
         raise HTTPException(409, "Esta tienda no tiene pago con tarjeta")
     prov = pagos.proveedor(row["payment_provider"])

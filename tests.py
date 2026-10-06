@@ -1380,6 +1380,43 @@ def test_orden_toma_precio_del_catalogo():
         pass
 
 
+def test_pago_con_tarjeta_por_tienda():
+    """Cada sucursal y el en línea prenden/apagan el pago con tarjeta en Marca
+    (stores.payment_link). Apagado, /public/orders con pago=link da 409 aunque el tenant
+    tenga llave: el servidor no confía en que el chat escondió el botón."""
+    import asyncio
+    import types
+    from fastapi import HTTPException
+    import db, orders_routes, pagos
+
+    fila = {"payment_link": False, "payment_provider": "netpay", "netpay_secret": b"cifrada"}
+
+    async def query_one(sql, params):
+        return fila
+
+    falso = types.SimpleNamespace(Error=RuntimeError, descifrar=lambda b: "sk",
+                                  crear_link=lambda *a: asyncio.sleep(0, ("ses-1", "https://pagar")))
+    store = types.SimpleNamespace(id="tienda-1", name="Centro")
+    viejo_q, viejo_p = db.query_one, pagos.PROVEEDORES["netpay"]
+    db.query_one, pagos.PROVEEDORES["netpay"] = query_one, falso
+    try:
+        try:
+            asyncio.run(orders_routes._crear_link(store, "http://x", "tok", "orden-1", 100.0))
+            raise AssertionError("cobró con el pago con tarjeta apagado")
+        except HTTPException as e:
+            assert e.status_code == 409, e.status_code
+        fila["payment_link"] = True
+        assert asyncio.run(orders_routes._crear_link(store, "http://x", "tok", "orden-1", 100.0)) == ("ses-1", "https://pagar")
+        fila["netpay_secret"] = None  # prendido pero sin llave: tampoco
+        try:
+            asyncio.run(orders_routes._crear_link(store, "http://x", "tok", "orden-1", 100.0))
+            raise AssertionError("cobró sin llave")
+        except HTTPException as e:
+            assert e.status_code == 409
+    finally:
+        db.query_one, pagos.PROVEEDORES["netpay"] = viejo_q, viejo_p
+
+
 # --- Fichas técnicas en PDF (M13) ---
 
 _PAGINA_FICHA = {
@@ -2621,4 +2658,5 @@ if __name__ == "__main__":
     test_loop_rendimiento()
     test_preguntar_cantidad_candados()
     test_costos()
+    test_pago_con_tarjeta_por_tienda()
     print("todo OK")

@@ -174,8 +174,8 @@ export function OnlineSettingsForm({ s }: { s: OnlineSettings }) {
           </label>
           {envio && !s.pay_link && (
             <p className="rounded-md bg-warning-100 px-3 py-2 text-sm text-warning-800">
-              Los envíos solo se pagan con tarjeta: el cliente no verá la opción de envío hasta que guardes la llave de tu
-              proveedor de pago en Marca.
+              Los envíos solo se pagan con tarjeta: el cliente no verá la opción de envío hasta que en Marca → «Pagos con
+              tarjeta» prendas el pago del en línea y guardes la llave de tu proveedor.
             </p>
           )}
           {envio && (
