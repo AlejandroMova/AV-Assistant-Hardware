@@ -9,7 +9,7 @@ import { Card, CardContent } from "@/components/ui/card";
 // GET /api/stores (ya trae `assets`, mismo endpoint de /admin/catalogo y
 // /admin/marca) en vez de un endpoint propio.
 type Asset = { id: string; kind: "qr" | "poster"; label: string | null; url: string };
-type Store = { id: string; name: string; assets: Asset[] };
+type Store = { id: string; name: string; kind: "tienda" | "online"; assets: Asset[] };
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +30,8 @@ export default async function ImpresosPage() {
   let stores: Store[] = [];
   let error = "";
   try {
-    stores = await apiGet<Store[]>("/api/stores");
+    // El en línea (M14) no lleva QR: su link es la raíz del subdominio.
+    stores = (await apiGet<Store[]>("/api/stores")).filter((s) => s.kind !== "online");
   } catch (e) {
     error = String(e);
   }

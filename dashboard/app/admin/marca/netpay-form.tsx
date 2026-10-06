@@ -7,7 +7,48 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { removeNetPayKey, saveNetPayKey, type NetPayResult } from "./actions";
+import { removeNetPayKey, saveNetPayKey, savePaymentProvider, type NetPayResult } from "./actions";
+
+// M14 — con qué proveedor se cobran los links de pago. Cada proveedor trae su propio
+// formulario de llave abajo (hoy solo NetPay); agregar uno = una opción más aquí.
+export function PaymentProviderSelect({
+  value,
+  options,
+  tenantId,
+}: {
+  value: string;
+  options: { id: string; name: string }[];
+  tenantId?: string;
+}) {
+  const [provider, setProvider] = useState(value);
+  const [error, setError] = useState("");
+  const [pending, startTransition] = useTransition();
+  return (
+    <div className="flex flex-wrap items-center gap-3 text-sm">
+      <Label htmlFor="payment-provider" className="font-normal text-muted-foreground">Proveedor de pago</Label>
+      <select
+        id="payment-provider"
+        value={provider}
+        disabled={pending}
+        onChange={(e) => {
+          const nuevo = e.target.value;
+          setProvider(nuevo);
+          setError("");
+          startTransition(async () => {
+            const r = await savePaymentProvider(nuevo, tenantId);
+            if (!r.ok) setError(r.message);
+          });
+        }}
+        className="h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
+      >
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>{o.name}</option>
+        ))}
+      </select>
+      {error && <span className="text-destructive">{error}</span>}
+    </div>
+  );
+}
 
 // Pagar con link (NetPay): UNA llave por tenant, para el chat de todas sus sucursales
 // (una cadena cobra con una sola cuenta NetPay). La pega el admin o el superadmin

@@ -11,7 +11,7 @@ import { updateStoreProfile, type StoreProfile } from "./store-profile-actions";
 
 // Zona de la tienda: la analítica (horas pico, días) y el vencimiento de cupones van
 // en esta hora. El backend acepta cualquier zona IANA; aquí solo las de MX y US.
-const ZONAS: [string, string][] = [
+export const ZONAS: [string, string][] = [
   ["America/Mexico_City", "México — Centro (CDMX, Guadalajara, Monterrey)"],
   ["America/Chihuahua", "México — Chihuahua"],
   ["America/Ciudad_Juarez", "México — Ciudad Juárez"],

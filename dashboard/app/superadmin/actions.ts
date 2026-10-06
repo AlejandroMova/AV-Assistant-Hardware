@@ -144,6 +144,18 @@ export async function updateCredits(tid: string, formData: FormData) {
   revalidatePath(`/superadmin/${tid}`);
 }
 
+// M14: prender/apagar el asistente en línea y su límite de conversaciones al mes
+// (vacío = sin límite). "enabled" lo lleva un <input hidden>, como updateStatus.
+export async function updateOnline(tid: string, formData: FormData) {
+  const limite = formData.get("conv_limit");
+  await apiPut(`/api/admin/tenants/${tid}/online`, {
+    enabled: formData.get("enabled") === "true",
+    conv_limit: limite ? Number(limite) : null,
+  });
+  revalidatePath(`/superadmin/${tid}`);
+  revalidatePath("/superadmin");
+}
+
 // M9: alta de un usuario superadmin — sin tenant, a diferencia de createUser (que
 // siempre ata el nuevo usuario al tenant de la pantalla en la que vive).
 export async function createSuperadmin(formData: FormData) {

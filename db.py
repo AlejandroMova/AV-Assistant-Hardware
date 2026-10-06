@@ -113,7 +113,10 @@ async def load_store_by_token(qr_token):
         # Mismo 403 "Servicio no disponible": para el cliente que escaneó el QR
         # es la misma experiencia, y no crea un tercer estado que cada llamador
         # tendría que aprender a distinguir.
-        if row["status"] != "activo" or not plans.has(row["plan"], "assistant"):
+        # M14: el asistente en línea no depende del plan sino de su propio switch
+        # (tenants.online_enabled) — es producto aparte.
+        vendido = row["online_enabled"] if row["kind"] == "online" else plans.has(row["plan"], "assistant")
+        if row["status"] != "activo" or not vendido:
             suspended = True
         else:
             store = await _build_store(row)
@@ -122,21 +125,108 @@ async def load_store_by_token(qr_token):
     return result
 
 
+async def load_store_by_slug(slug):
+    """M14: (store, suspended) del asistente en línea del tenant `slug` — lo que abre
+    <slug>.altavision.ai sin token. Resuelve el token de su fila online y de ahí todo es
+    load_store_by_token (mismo caché, mismo gating). (None, False) si el tenant no existe
+    o nunca se le prendió el en línea."""
+    row = await query_one(
+        "SELECT s.qr_token FROM stores s JOIN tenants t ON t.id = s.tenant_id"
+        " WHERE t.slug = %s AND s.kind = 'online'",
+        (slug,),
+    )
+    return await load_store_by_token(row["qr_token"]) if row else (None, False)
+
+
+# M14: conversaciones del mes del asistente en línea, para cortarlo al llegar a
+# tenants.online_conv_limit. Mismo TTL que el caché de tiendas.
+# ponytail: con varias instancias cada una cuenta por su lado y se pasa por a lo más
+# 60 s de conversaciones nuevas; si eso importa, contar contra la DB en cada sesión nueva.
+_conv_cache: dict[str, tuple[float, int]] = {}
+
+
+async def online_conversations(store_id) -> int:
+    now = time.monotonic()
+    hit = _conv_cache.get(store_id)
+    if hit and now - hit[0] < STORE_TTL:
+        return hit[1]
+    row = await query_one(
+        "SELECT count(DISTINCT session_id) AS n FROM events WHERE store_id = %s"
+        " AND kind = 'user_message' AND ts >= date_trunc('month', now())",
+        (store_id,),
+    )
+    _conv_cache[store_id] = (now, row["n"])
+    return row["n"]
+
+
 # Columnas que el cerebro necesita de una tienda. Una sola constante porque las
 # consumen dos caminos distintos: el chat entra por qr_token, quoting por store_id.
 _STORE_COLS = (
     "s.id, s.name, s.location, s.language, s.store_map, s.description, t.status, t.plan,"
     " s.special_request, s.welcome_subtitle, s.timezone, t.netpay_secret IS NOT NULL AS pay_link,"
-    " t.brand_logo_url, t.brand_accent, t.brand_navbar_bg, t.brand_navbar_text"
+    " t.brand_logo_url, t.brand_accent, t.brand_navbar_bg, t.brand_navbar_text,"
+    # M14: asistente en línea
+    " s.kind, s.tenant_id, s.qr_token, t.online_enabled, t.online_conv_limit, s.catalog_mode, s.catalog_store_id,"
+    " s.pickup_mode, s.pickup_store_id, s.pickup_days_min, s.pickup_days_max, s.shipping_enabled,"
+    " s.shipping_cost, s.free_shipping_from, s.shipping_days_min, s.shipping_days_max,"
+    " s.shipping_coverage, s.contact_phone, s.hours, s.privacy_url"
 )
+
+
+async def _catalog_ids(row) -> list:
+    """De qué tienda(s) sale el catálogo. Una sucursal: la suya. El en línea (M14), según
+    catalog_mode: su propio CSV, el de una sucursal, o el de todas las sucursales."""
+    if row["kind"] != "online" or row["catalog_mode"] == "propio":
+        return [row["id"]]
+    if row["catalog_mode"] == "sucursal":
+        return [row["catalog_store_id"] or row["id"]]  # sin sucursal elegida: el propio
+    filas = await query(
+        "SELECT id FROM stores WHERE tenant_id = %s AND kind = 'tienda' ORDER BY created_at",
+        (row["tenant_id"],),
+    )
+    return [f["id"] for f in filas] or [row["id"]]
+
+
+async def _online_config(row) -> dict:
+    """La configuración del en línea tal como la usan el prompt, /public/config y
+    /public/orders. Envío solo si está prendido Y hay con qué cobrar el link."""
+    if row["kind"] != "online":
+        return {}
+    sql = "SELECT id::text, name, location, hours FROM stores WHERE tenant_id = %s AND kind = 'tienda'"
+    params = [row["tenant_id"]]
+    if row["pickup_mode"] == "fija" and row["pickup_store_id"]:
+        sql += " AND id = %s"
+        params.append(row["pickup_store_id"])
+    sucursales = await query(sql + " ORDER BY created_at", params)
+    return {
+        "token": row["qr_token"],
+        "pickup_mode": row["pickup_mode"],
+        "pickup_stores": sucursales,
+        "pickup_days": [row["pickup_days_min"], row["pickup_days_max"]],
+        "shipping": row["shipping_enabled"] and row["pay_link"],
+        "shipping_cost": float(row["shipping_cost"]),
+        "free_shipping_from": float(row["free_shipping_from"]) if row["free_shipping_from"] else None,
+        "shipping_days": [row["shipping_days_min"], row["shipping_days_max"]],
+        "shipping_coverage": row["shipping_coverage"] or "",
+        "contact_phone": row["contact_phone"] or "",
+        "hours": row["hours"] or "",
+        "privacy_url": row["privacy_url"] or "",
+        "conv_limit": row["online_conv_limit"],
+    }
 
 
 async def _build_store(row) -> Store:
     """Fila de stores+tenants -> Store con su catálogo cargado."""
+    catalog_ids = await _catalog_ids(row)
+    # Con varias tiendas (en línea, modo "todas") un sku repetido sale de la sucursal más
+    # antigua. ponytail: precio y stock de esa sucursal aunque otra lo tenga distinto; si
+    # el pedido se recoge en otra, lo resuelve la tienda (pendiente en CLAUDE.md "En línea").
     items = await query(
-        "SELECT sku, name, description, category, brand, price, stock, unit, image, manual_url"
-        "  FROM catalog_items WHERE store_id = %s",
-        (row["id"],),
+        "SELECT DISTINCT ON (ci.sku) ci.sku, ci.name, ci.description, ci.category, ci.brand,"
+        "       ci.price, ci.stock, ci.unit, ci.image, ci.manual_url"
+        "  FROM catalog_items ci JOIN stores s ON s.id = ci.store_id"
+        " WHERE ci.store_id = ANY(%s) ORDER BY ci.sku, s.created_at",
+        (catalog_ids,),
     )
     catalog = [_clean_item(it) for it in items]
 
@@ -145,9 +235,10 @@ async def _build_store(row) -> Store:
     # sku; agent.search_catalog las busca por valor y show_product_card las
     # regresa tal cual en el resultado, así el modelo no vuelve a investigar lo
     # que ya se guardó (para otro cliente, incluso en otra sesión).
+    # Las del catálogo prestado y las que guardó esta misma tienda (el en línea guarda las suyas).
     fichas = await query(
-        "SELECT sku, clave, valor FROM product_facts WHERE store_id = %s",
-        (row["id"],),
+        "SELECT sku, clave, valor FROM product_facts WHERE store_id = ANY(%s)",
+        (list({*catalog_ids, row["id"]}),),
     )
     por_sku = {}
     for f in fichas:
@@ -186,6 +277,9 @@ async def _build_store(row) -> Store:
         pay_link=row["pay_link"],
         timezone=row["timezone"],
         documentos=documentos,
+        channel=row["kind"],
+        online=await _online_config(row),
+        catalog_ids=[str(i) for i in catalog_ids],
     )
 
 
@@ -249,7 +343,7 @@ async def replace_catalog(store_id, rows, warnings):
             )
 
 
-async def update_catalog_image(store_id, sku, url):
+async def update_catalog_image(store_ids, sku, url):
     """Búsqueda perezosa de imagen (agent.show_product_card, vía el callback
     persist_image que server.py cablea): la primera vez que un producto sin
     imagen se muestra, se busca por marca+nombre y se guarda aquí -- para que
@@ -257,8 +351,8 @@ async def update_catalog_image(store_id, sku, url):
     (cada tienda tiene su propia fila en catalog_items, aunque venda la misma
     marca que otra)."""
     await execute(
-        "UPDATE catalog_items SET image = %s WHERE store_id = %s AND sku = %s",
-        (url, store_id, sku),
+        "UPDATE catalog_items SET image = %s WHERE store_id = ANY(%s::uuid[]) AND sku = %s",
+        (url, store_ids, sku),
     )
 
 
@@ -640,8 +734,14 @@ async def charge_quote(tenant_id, quote_id) -> int:
             return row["credits"]
 
 
+# Columnas de la orden del asistente en línea (M14) que llegan en `extra`
+# (orders_routes.en_linea). Lista cerrada: el nombre de columna va al SQL tal cual.
+ORDER_EXTRA = ("fulfillment", "pickup_store_id", "customer", "shipping", "shipping_cost",
+               "needs_invoice", "eta_from", "eta_to")
+
+
 async def create_order(store_id, session_id, lines, total, coupon=None, discount=0.0,
-                       order_id=None, payment="mostrador", netpay_session_id=None) -> dict:
+                       order_id=None, payment="mostrador", netpay_session_id=None, extra=None) -> dict:
     """Saca folio (order_seq) e inserta la orden, TODO en una transacción — mismo
     patrón que create_quote, sin la parte de créditos: una orden no cobra nada.
 
@@ -654,7 +754,9 @@ async def create_order(store_id, session_id, lines, total, coupon=None, discount
     con el último uso no pasan los dos. Si ya no queda, LookupError y no hay orden.
 
     `payment='link'`: el link de NetPay ya se creó con `order_id` como referencia
-    (orders_routes.create_order), por eso el id viene de fuera."""
+    (orders_routes.create_order), por eso el id viene de fuera.
+
+    `extra`: lo del asistente en línea (ORDER_EXTRA); vacío en una sucursal."""
     from psycopg.types.json import Jsonb
 
     async with pool.connection() as conn:
@@ -675,13 +777,20 @@ async def create_order(store_id, session_id, lines, total, coupon=None, discount
             row = await cur.fetchone()
             if row is None:
                 raise LookupError("store not found")
+            extra = {k: v for k, v in (extra or {}).items() if k in ORDER_EXTRA}
+            for k in ("customer", "shipping"):
+                if extra.get(k) is not None:
+                    extra[k] = Jsonb(extra[k])
+            cols = "".join(f", {k}" for k in extra)
+            marcas = ", %s" * len(extra)
             cur = await conn.execute(
                 "INSERT INTO orders (id, store_id, number, session_id, lines, total, coupon_code, discount,"
-                "                    payment, netpay_session_id)"
-                " VALUES (coalesce(%s, gen_random_uuid()), %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                f"                    payment, netpay_session_id{cols})"
+                f" VALUES (coalesce(%s, gen_random_uuid()), %s, %s, %s, %s, %s, %s, %s, %s, %s{marcas})"
                 " RETURNING id, number, total, discount, created_at",
                 (order_id, store_id, row["order_seq"], session_id, Jsonb(lines), total,
-                 coupon["code"] if coupon else None, discount, payment, netpay_session_id),
+                 coupon["code"] if coupon else None, discount, payment, netpay_session_id,
+                 *extra.values()),
             )
             return await cur.fetchone()
 
@@ -692,7 +801,7 @@ async def last_order_for_session(store_id, session_id) -> dict | None:
     y si ya está pagada."""
     async with pool.connection() as conn:
         cur = await conn.execute(
-            "SELECT number, total, payment, paid_at IS NOT NULL AS paid FROM orders WHERE store_id = %s AND session_id = %s"
+            "SELECT number, total, payment, fulfillment, paid_at IS NOT NULL AS paid FROM orders WHERE store_id = %s AND session_id = %s"
             " ORDER BY created_at DESC LIMIT 1",
             (store_id, session_id),
         )

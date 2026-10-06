@@ -50,7 +50,11 @@ function OrderCard({
   return (
     <Card>
       <CardHeader className="flex-row items-center justify-between space-y-0 pb-2">
-        <CardTitle className="text-lg">#{order.number}</CardTitle>
+        <CardTitle className="flex items-center gap-2 text-lg">
+          #{order.number}
+          {/* M14: el folio del en línea es aparte del de la sucursal — el badge los distingue. */}
+          {order.en_linea && <Badge className="bg-primary text-primary-foreground">En línea</Badge>}
+        </CardTitle>
         <Badge variant={STATUS_VARIANT[order.status]}>{STATUS_LABEL[order.status]}</Badge>
       </CardHeader>
       <CardContent className="space-y-2">
@@ -58,6 +62,15 @@ function OrderCard({
           {order.store_name} ·{" "}
           {new Date(order.created_at).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" })}
         </p>
+        {order.customer && (
+          <p className="text-sm">
+            <span className="font-semibold">{order.customer.nombre}</span>
+            <span className="text-muted-foreground"> · {order.customer.telefono}</span>
+          </p>
+        )}
+        {order.needs_invoice && (
+          <Badge variant="warning" className="w-full justify-center py-1 font-bold uppercase">Requiere factura</Badge>
+        )}
         <ul className="space-y-1.5 text-sm">
           {order.lines.map((l) => (
             <li key={l.sku} className="flex justify-between gap-3">

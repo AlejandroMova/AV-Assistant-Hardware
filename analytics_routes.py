@@ -49,25 +49,67 @@ router = APIRouter(prefix="/api/analytics", dependencies=[Depends(auth.require_a
 DEFAULT_WINDOW_DAYS = 30
 
 
-async def _store_and_features(store_id: str, user: dict) -> tuple[dict, dict]:
-    """Valida la tienda contra el tenant del usuario (como catalog_routes) y
-    regresa (store_row, features) — features sale del plan del TENANT DUEÑO de la
-    tienda, salvo superadmin, que ve todo sin depender de ningún plan."""
-    row = await db.query_one(
-        "SELECT s.id, s.name, s.tenant_id, s.timezone, t.plan FROM stores s"
-        " JOIN tenants t ON t.id = s.tenant_id WHERE s.id = %s",
-        (store_id,),
-    )
-    if row is None:
-        raise HTTPException(404, "tienda no encontrada")
-    if user["role"] != "superadmin" and str(row["tenant_id"]) != user["tenant_id"]:
-        raise HTTPException(403, "esa tienda no es de tu tenant")
-    features = (
-        {"analytics_basic": True, "analytics_advanced": True}
-        if user["role"] == "superadmin"
-        else plans.PLAN_FEATURES.get(row["plan"], {})
-    )
-    return row, features
+SCOPES = ("todo", "online")  # además de un store_id (M14)
+
+
+async def _scope(store_id: str, tenant_id: str | None, user: dict) -> dict:
+    """Qué se mide: una sucursal (su uuid), el asistente en línea ("online") o todo el tenant
+    ("todo"). Valida contra el tenant del usuario como catalog_routes — un admin nunca lee
+    otro tenant ni mandando el id a mano; el superadmin pasa ?tenant_id= para "todo"/"online".
+
+    features: del plan del TENANT DUEÑO, salvo superadmin (ve todo) y el en línea, que es
+    producto aparte y trae su analítica completa. Zona: la de la tienda; en "todo", la de la
+    primera sucursal (ponytail: si un tenant tiene sucursales en zonas distintas, "todo" usa
+    una sola)."""
+    if store_id in SCOPES:
+        if user["role"] == "superadmin":
+            if not tenant_id:
+                raise HTTPException(400, "falta ?tenant_id=")
+            tid = tenant_id
+        elif not user["tenant_id"]:
+            raise HTTPException(403, "usuario sin tenant")
+        else:
+            tid = user["tenant_id"]
+        kinds = ("tienda", "online") if store_id == "todo" else ("online",)
+        rows = await db.query(
+            "SELECT s.id, s.name, s.kind, s.timezone, s.tenant_id, s.catalog_mode, s.catalog_store_id, t.plan"
+            "  FROM stores s JOIN tenants t ON t.id = s.tenant_id"
+            " WHERE s.tenant_id = %s AND s.kind = ANY(%s) AND (s.kind = 'tienda' OR t.online_enabled)"
+            " ORDER BY s.kind = 'online', s.created_at",
+            (tid, list(kinds)),
+        )
+        if not rows:
+            raise HTTPException(404, "no hay tiendas que medir")
+    else:
+        rows = await db.query(
+            "SELECT s.id, s.name, s.kind, s.timezone, s.tenant_id, s.catalog_mode, s.catalog_store_id, t.plan"
+            "  FROM stores s JOIN tenants t ON t.id = s.tenant_id WHERE s.id = %s",
+            (store_id,),
+        )
+        if not rows:
+            raise HTTPException(404, "tienda no encontrada")
+        if user["role"] != "superadmin" and str(rows[0]["tenant_id"]) != user["tenant_id"]:
+            raise HTTPException(403, "esa tienda no es de tu tenant")
+    if user["role"] == "superadmin" or store_id == "online" or rows[0]["kind"] == "online":
+        features = {"analytics_basic": True, "analytics_advanced": True}
+    else:
+        features = plans.PLAN_FEATURES.get(rows[0]["plan"], {})
+    # Catálogos de donde salen nombre/categoría: el del en línea puede ser prestado.
+    cat_ids = set()
+    for r in rows:
+        if r["kind"] == "online" and r["catalog_mode"] == "todas":
+            cat_ids |= {x["id"] for x in await db.query(
+                "SELECT id FROM stores WHERE tenant_id = %s AND kind = 'tienda'", (r["tenant_id"],))}
+        elif r["kind"] == "online" and r["catalog_mode"] == "sucursal" and r["catalog_store_id"]:
+            cat_ids.add(r["catalog_store_id"])
+        else:
+            cat_ids.add(r["id"])
+    nombre = {"todo": "Todo", "online": "En línea"}.get(store_id, rows[0]["name"])
+    return {
+        "id": store_id if store_id in SCOPES else str(rows[0]["id"]), "name": nombre,
+        "store_ids": [r["id"] for r in rows], "cat_ids": list(cat_ids),
+        "features": features, "zona": ZoneInfo(rows[0]["timezone"]),
+    }
 
 
 def _parse_range(from_: str | None, to: str | None, zona: ZoneInfo) -> tuple[date, date]:
@@ -81,7 +123,14 @@ def _parse_range(from_: str | None, to: str | None, zona: ZoneInfo) -> tuple[dat
     return from_d, to_d
 
 
-async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool, zona: ZoneInfo) -> dict:
+async def _sections(store_ids: list, cat_ids: list, from_d: date, to_d: date, advanced: bool,
+                    zona: ZoneInfo) -> dict:
+    """`store_ids`: de qué tiendas se cuentan los eventos y las órdenes — una sucursal, el
+    en línea, o todas las del tenant (M14). `cat_ids`: de qué catálogos salen nombre y
+    categoría de un sku (el en línea puede usar el de sus sucursales)."""
+    # Un sku por catálogo: con varias tiendas el mismo sku no cuenta doble.
+    catalogo = ("(SELECT DISTINCT ON (sku) sku, name, category FROM catalog_items"
+                " WHERE store_id = ANY(%s::uuid[]) ORDER BY sku)")
     # `ts` se guarda en UTC y la sesión de Postgres está en UTC: el rango, la hora y el
     # día van en la hora de la tienda (stores.timezone). Sin esto, en Chihuahua una
     # pregunta de las 11 salía a las 17 en horas pico.
@@ -102,23 +151,23 @@ async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool, zon
         "      SELECT max(id) AS id FROM events"
         "       WHERE store_id = s.store_id AND session_id = s.session_id"
         "         AND kind = 'user_message' AND id < s.id) u"
-        "   WHERE s.store_id = %s AND s.kind = 'search' AND s.query IS NOT NULL"
+        "   WHERE s.store_id = ANY(%s::uuid[]) AND s.kind = 'search' AND s.query IS NOT NULL"
         "     AND s.ts >= %s AND s.ts < %s"
         "   ORDER BY s.session_id, u.id, s.id"
         ")"
         "SELECT query, count(*) AS count FROM turnos"
         " GROUP BY query ORDER BY count DESC LIMIT 20",
-        (store_id, lo, hi),
+        (store_ids, lo, hi),
     )
 
     zero_results = None
     if advanced:
         zero_results = await db.query(
             "SELECT lower(query) AS query, count(*) AS count FROM events"
-            " WHERE store_id = %s AND kind = 'search' AND query IS NOT NULL"
+            " WHERE store_id = ANY(%s::uuid[]) AND kind = 'search' AND query IS NOT NULL"
             "   AND results_count = 0 AND ts >= %s AND ts < %s"
             " GROUP BY lower(query) ORDER BY count DESC LIMIT 20",
-            (store_id, lo, hi),
+            (store_ids, lo, hi),
         )
 
     # Heatmap hora x día: un user_message = un turno de cliente, así una búsqueda
@@ -127,10 +176,10 @@ async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool, zon
         "SELECT extract(dow FROM local)::int AS dow, extract(hour FROM local)::int AS hour,"
         "       count(*) AS count"
         "  FROM events, timezone(%s, ts) AS local"
-        " WHERE store_id = %s AND kind = 'user_message'"
+        " WHERE store_id = ANY(%s::uuid[]) AND kind = 'user_message'"
         "    AND ts >= %s AND ts < %s"
         " GROUP BY dow, hour ORDER BY dow, hour",
-        (zona.key, store_id, lo, hi),
+        (zona.key, store_ids, lo, hi),
     )
 
     # jsonb_array_elements_text() en el FROM ya es LATERAL implícito, pero el JOIN
@@ -140,20 +189,20 @@ async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool, zon
         "SELECT coalesce(ci.category, 'Sin categoría') AS category, count(*) AS count"
         "  FROM events e"
         "  CROSS JOIN LATERAL jsonb_array_elements_text(e.skus) AS sku"
-        "  JOIN catalog_items ci ON ci.store_id = e.store_id AND ci.sku = sku"
-        " WHERE e.store_id = %s AND e.kind = 'search' AND e.skus IS NOT NULL"
+        f"  JOIN {catalogo} ci ON ci.sku = sku"
+        " WHERE e.store_id = ANY(%s::uuid[]) AND e.kind = 'search' AND e.skus IS NOT NULL"
         "   AND e.ts >= %s AND e.ts < %s"
         " GROUP BY ci.category ORDER BY count DESC LIMIT 20",
-        (store_id, lo, hi),
+        (cat_ids, store_ids, lo, hi),
     )
 
     volume = await db.query(
         "SELECT timezone(%s, ts)::date AS day,"
         "       count(DISTINCT session_id) AS conversations, count(*) AS messages"
-        "  FROM events WHERE store_id = %s AND kind = 'user_message'"
+        "  FROM events WHERE store_id = ANY(%s::uuid[]) AND kind = 'user_message'"
         "    AND ts >= %s AND ts < %s"
         " GROUP BY day ORDER BY day",
-        (zona.key, store_id, lo, hi),
+        (zona.key, store_ids, lo, hi),
     )
 
     # Resueltas vs. al vendedor (`handoff`, ver <simple_or_complex> en agent.py).
@@ -162,19 +211,19 @@ async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool, zon
     handoffs = await db.query_one(
         "SELECT count(DISTINCT session_id) FILTER (WHERE kind = 'user_message') AS conversations,"
         "       count(DISTINCT session_id) FILTER (WHERE kind = 'handoff') AS handed_off"
-        "  FROM events WHERE store_id = %s AND kind IN ('user_message', 'handoff')"
+        "  FROM events WHERE store_id = ANY(%s::uuid[]) AND kind IN ('user_message', 'handoff')"
         "   AND ts >= %s AND ts < %s",
-        (store_id, lo, hi),
+        (store_ids, lo, hi),
     )
 
     # Qué se manda al vendedor: el mensaje del cliente en ese turno. Texto libre,
     # así que casi todo sale con count 1 -- es más una lista que un ranking.
     handoff_topics = await db.query(
         "SELECT lower(query) AS query, count(*) AS count FROM events"
-        " WHERE store_id = %s AND kind = 'handoff' AND query IS NOT NULL"
+        " WHERE store_id = ANY(%s::uuid[]) AND kind = 'handoff' AND query IS NOT NULL"
         "   AND ts >= %s AND ts < %s"
         " GROUP BY lower(query) ORDER BY count DESC, max(ts) DESC LIMIT 20",
-        (store_id, lo, hi),
+        (store_ids, lo, hi),
     )
 
     # M11 — carrito y ventas, las 4 gateadas por `advanced` igual que zero_results.
@@ -187,10 +236,10 @@ async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool, zon
             "SELECT e.skus->>0 AS sku, coalesce(ci.name, e.skus->>0) AS name,"
             "       count(DISTINCT e.session_id) AS count"
             "  FROM events e"
-            "  LEFT JOIN catalog_items ci ON ci.store_id = e.store_id AND ci.sku = e.skus->>0"
-            " WHERE e.store_id = %s AND e.kind = 'add_to_cart' AND e.ts >= %s AND e.ts < %s"
+            f"  LEFT JOIN {catalogo} ci ON ci.sku = e.skus->>0"
+            " WHERE e.store_id = ANY(%s::uuid[]) AND e.kind = 'add_to_cart' AND e.ts >= %s AND e.ts < %s"
             " GROUP BY e.skus->>0, ci.name ORDER BY count DESC LIMIT 20",
-            (store_id, lo, hi),
+            (cat_ids, store_ids, lo, hi),
         )
 
         # "Se muestra pero no se agrega": sesiones donde ese sku se pintó
@@ -199,18 +248,18 @@ async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool, zon
         shown_not_added = await db.query(
             "WITH shown AS ("
             "  SELECT DISTINCT session_id, skus->>0 AS sku FROM events"
-            "   WHERE store_id = %s AND kind = 'card_shown' AND ts >= %s AND ts < %s"
+            "   WHERE store_id = ANY(%s::uuid[]) AND kind = 'card_shown' AND ts >= %s AND ts < %s"
             "), added AS ("
             "  SELECT DISTINCT session_id, skus->>0 AS sku FROM events"
-            "   WHERE store_id = %s AND kind = 'add_to_cart' AND ts >= %s AND ts < %s"
+            "   WHERE store_id = ANY(%s::uuid[]) AND kind = 'add_to_cart' AND ts >= %s AND ts < %s"
             ")"
             "SELECT shown.sku AS sku, coalesce(ci.name, shown.sku) AS name, count(*) AS count"
             "  FROM shown"
             "  LEFT JOIN added ON added.session_id = shown.session_id AND added.sku = shown.sku"
-            "  LEFT JOIN catalog_items ci ON ci.store_id = %s AND ci.sku = shown.sku"
+            f"  LEFT JOIN {catalogo} ci ON ci.sku = shown.sku"
             " WHERE added.sku IS NULL"
             " GROUP BY shown.sku, ci.name ORDER BY count DESC LIMIT 20",
-            (store_id, lo, hi, store_id, lo, hi, store_id),
+            (store_ids, lo, hi, store_ids, lo, hi, cat_ids),
         )
 
         # Ordenado vs. completado lado a lado — la brecha entre ambos delata si
@@ -222,8 +271,8 @@ async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool, zon
             "       coalesce(sum(total) FILTER (WHERE status = 'completed'), 0)::float8 AS sales_completed,"
             "       coalesce(avg(total), 0)::float8 AS ticket_created,"
             "       coalesce(avg(total) FILTER (WHERE status = 'completed'), 0)::float8 AS ticket_completed"
-            "  FROM orders WHERE store_id = %s AND created_at >= %s AND created_at < %s",
-            (store_id, lo, hi),
+            "  FROM orders WHERE store_id = ANY(%s::uuid[]) AND created_at >= %s AND created_at < %s",
+            (store_ids, lo, hi),
         )
 
         # Tiempo de atención: primer -> último user_message de la sesión.
@@ -231,7 +280,7 @@ async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool, zon
         attention_time = await db.query_one(
             "WITH sesiones AS ("
             "  SELECT session_id, extract(epoch FROM max(ts) - min(ts)) AS segundos"
-            "    FROM events WHERE store_id = %s AND kind = 'user_message'"
+            "    FROM events WHERE store_id = ANY(%s::uuid[]) AND kind = 'user_message'"
             "      AND ts >= %s AND ts < %s"
             "   GROUP BY session_id HAVING count(*) > 1"
             ")"
@@ -239,7 +288,7 @@ async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool, zon
             "       coalesce(avg(segundos), 0)::float8 AS avg_seconds,"
             "       coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY segundos), 0)::float8 AS median_seconds"
             "  FROM sesiones",
-            (store_id, lo, hi),
+            (store_ids, lo, hi),
         )
 
     return {
@@ -259,29 +308,32 @@ async def _sections(store_id: str, from_d: date, to_d: date, advanced: bool, zon
 
 @router.get("")
 async def analytics(
-    store_id: str,
+    store_id: str,  # uuid de una sucursal, "online" o "todo" (M14)
     from_: str | None = Query(None, alias="from"),
     to: str | None = Query(None),
     format: str = Query("json", pattern="^(json|csv)$"),
+    tenant_id: str | None = Query(None),  # superadmin, con "online"/"todo"
     user: dict = Depends(auth.current_user),
 ):
-    store, features = await _store_and_features(store_id, user)
+    scope = await _scope(store_id, tenant_id, user)
+    features = scope["features"]
     if not features.get("analytics_basic"):
         raise HTTPException(403, "el plan de este tenant no incluye analítica")
     advanced = bool(features.get("analytics_advanced"))
-    zona = ZoneInfo(store["timezone"])
+    zona = scope["zona"]
     from_d, to_d = _parse_range(from_, to, zona)
+    args = (scope["store_ids"], scope["cat_ids"], from_d, to_d)
 
     if format == "csv":
         if not advanced:
             raise HTTPException(403, "exportar CSV requiere el plan pro o escala")
-        data = await _sections(store_id, from_d, to_d, advanced=True, zona=zona)
-        return _csv_response(store["name"], from_d, to_d, data)
+        data = await _sections(*args, advanced=True, zona=zona)
+        return _csv_response(scope["name"], from_d, to_d, data)
 
-    data = await _sections(store_id, from_d, to_d, advanced=advanced, zona=zona)
+    data = await _sections(*args, advanced=advanced, zona=zona)
     return {
-        "store_id": str(store["id"]),
-        "store_name": store["name"],
+        "store_id": scope["id"],
+        "store_name": scope["name"],
         "from": from_d.isoformat(),
         "to": to_d.isoformat(),
         "analytics_advanced": advanced,

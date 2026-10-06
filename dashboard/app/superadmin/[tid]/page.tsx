@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowLeft, BarChart3, Package, Palette, QrCode, Store as StoreIcon, Users } from "lucide-react";
+import { ArrowLeft, BarChart3, Globe, Package, Palette, QrCode, Store as StoreIcon, Users } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -16,7 +16,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ClearErrorParam } from "./clear-error-param";
-import { createStore, createUser, deleteUser, updatePlan, updateStatus, updateCredits } from "../actions";
+import { createStore, createUser, deleteUser, updatePlan, updateStatus, updateCredits, updateOnline } from "../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -33,6 +33,10 @@ type Tenant = {
   monthly_credits: number | null; // Q2
   features: string[]; // Q2 — qué producto trae, para no gatear por nombre de plan
   users: User[];
+  // M14 — asistente en línea: producto aparte, se prende aquí (no por plan).
+  online_enabled: boolean;
+  online_conv_limit: number | null;
+  online: { id: string; qr_token: string; conversaciones: number } | null;
 };
 type Store = {
   id: string;
@@ -40,6 +44,7 @@ type Store = {
   location: string | null;
   language: string;
   qr_token: string;
+  kind: "tienda" | "online";
 };
 
 const selectClass =
@@ -85,6 +90,7 @@ export default async function TenantDetail({
   const changePlan = updatePlan.bind(null, tid);
   const changeStatus = updateStatus.bind(null, tid); // M9
   const changeCredits = updateCredits.bind(null, tid); // Q2
+  const changeOnline = updateOnline.bind(null, tid); // M14
 
   const suspended = tenant.status === "suspendido";
   const today = new Date().toISOString().slice(0, 10);
@@ -100,7 +106,7 @@ export default async function TenantDetail({
         <ArrowLeft className="h-3.5 w-3.5" /> Tenants
       </Link>
       <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">{tenant.name}</h1>
-      <p className="mb-6 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+      <div className="mb-6 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         {hasAssistant && `${tenant.slug}.altavision.ai · `}plan {tenant.plan} ·{" "}
         {suspended ? (
           <Badge variant="destructive">Suspendido</Badge>
@@ -108,7 +114,7 @@ export default async function TenantDetail({
           <Badge variant="success" className="capitalize">{tenant.status}</Badge>
         )}
         {overdue && <Badge variant="destructive">Pago vencido</Badge>}
-      </p>
+      </div>
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2">
         {/* M6: solo superadmin cambia el plan — backend enforcea, esto solo pide el nuevo valor */}
@@ -123,6 +129,7 @@ export default async function TenantDetail({
                 <option value="pro">pro</option>
                 <option value="escala">escala</option>
                 <option value="quoting">quoting</option>
+                <option value="en_linea">solo en línea</option>
               </select>
               <Button type="submit" size="sm">Guardar plan</Button>
             </form>
@@ -177,6 +184,47 @@ export default async function TenantDetail({
         </Card>
       )}
 
+      {/* M14 — asistente en línea: producto aparte, independiente del plan. Al llegar al
+          límite del mes el chat en línea se corta ("Servicio no disponible"). */}
+      <Card className="mb-6">
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Globe className="h-4 w-4" /> Asistente en línea
+            {tenant.online_enabled ? <Badge variant="success">Activo</Badge> : <Badge variant="secondary">Apagado</Badge>}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <p className="text-muted-foreground">
+            Vive en <span className="font-mono text-foreground">{tenant.slug}.altavision.ai</span>
+            {tenant.online && tenant.online_enabled && (
+              <>
+                {" "}· {tenant.online.conversaciones} conversaciones este mes
+                {tenant.online_conv_limit ? ` de ${tenant.online_conv_limit}` : " (sin límite)"}
+              </>
+            )}
+          </p>
+          <form action={changeOnline} className="flex flex-wrap items-end gap-3">
+            <input type="hidden" name="enabled" value={tenant.online_enabled ? "true" : "false"} />
+            <label className="flex flex-col gap-1">
+              Límite de conversaciones al mes (vacío = sin límite)
+              <input
+                type="number" name="conv_limit" min={1} max={1000000}
+                defaultValue={tenant.online_conv_limit ?? ""}
+                className={dateClass}
+              />
+            </label>
+            <Button type="submit" size="sm" variant="outline">Guardar límite</Button>
+          </form>
+          <form action={changeOnline}>
+            <input type="hidden" name="enabled" value={tenant.online_enabled ? "false" : "true"} />
+            <input type="hidden" name="conv_limit" value={tenant.online_conv_limit ?? ""} />
+            <Button type="submit" size="sm" variant={tenant.online_enabled ? "destructive" : "default"}>
+              {tenant.online_enabled ? "Apagar asistente en línea" : "Activar asistente en línea"}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+
       {/* ponytail: tarjeta "Pagos" ocultada por confusa (M9 registro manual sin Stripe).
           changePayment/updatePayment se quedan intactos para reactivarla si hace falta. */}
 
@@ -198,7 +246,10 @@ export default async function TenantDetail({
           <TableBody>
             {stores.map((s) => (
               <TableRow key={s.id}>
-                <TableCell>{s.name}</TableCell>
+                <TableCell>
+                  {s.name}
+                  {s.kind === "online" && <Badge variant="secondary" className="ml-2">En línea</Badge>}
+                </TableCell>
                 <TableCell>{s.location ?? "—"}</TableCell>
                 <TableCell>{s.language}</TableCell>
                 {hasAssistant && <TableCell className="font-mono text-xs">{s.qr_token}</TableCell>}
@@ -229,14 +280,14 @@ export default async function TenantDetail({
           <Palette className="h-3.5 w-3.5" /> Marca →
         </Link>
         {hasAssistant && (
-          <>
-            <Link href={`/superadmin/qr?tenant=${tenant.slug}`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
-              <QrCode className="h-3.5 w-3.5" /> QRs de esta cadena →
-            </Link>
-            <Link href={`/superadmin/${tid}/analitica`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
-              <BarChart3 className="h-3.5 w-3.5" /> Analítica →
-            </Link>
-          </>
+          <Link href={`/superadmin/qr?tenant=${tenant.slug}`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
+            <QrCode className="h-3.5 w-3.5" /> QRs de esta cadena →
+          </Link>
+        )}
+        {(hasAssistant || tenant.online_enabled) && (
+          <Link href={`/superadmin/${tid}/analitica`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
+            <BarChart3 className="h-3.5 w-3.5" /> Analítica →
+          </Link>
         )}
       </p>
 

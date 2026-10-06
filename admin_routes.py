@@ -9,6 +9,7 @@ y estas rutas solo las toca altavision.
 import base64
 import secrets
 from datetime import date, timedelta
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -77,6 +78,13 @@ class StatusIn(BaseModel):
     status: str  # M9: activo | suspendido
 
 
+class OnlineIn(BaseModel):
+    """M14: el asistente en línea es producto aparte — se prende por tenant, no por plan.
+    conv_limit: conversaciones al mes; al llegar, el chat en línea se corta. None = sin límite."""
+    enabled: bool
+    conv_limit: int | None = Field(None, ge=1, le=1_000_000)
+
+
 class CreditsIn(BaseModel):
     """Créditos de cotización. Semántica de SET, no de delta: la pantalla muestra un
     número y un botón Guardar, no un "+5". monthly_credits=None APAGA la mesada —
@@ -95,8 +103,8 @@ async def list_tenants():
     # segundo roundtrip por tenant.
     rows = await db.query(
         "SELECT t.id, t.name, t.slug, t.plan, t.status, t.last_payment_at, t.next_due_at,"
-        " t.created_at, t.credits, t.monthly_credits,"
-        " (SELECT count(*) FROM stores s WHERE s.tenant_id = t.id) AS store_count"
+        " t.created_at, t.credits, t.monthly_credits, t.online_enabled,"
+        " (SELECT count(*) FROM stores s WHERE s.tenant_id = t.id AND s.kind = 'tienda') AS store_count"
         " FROM tenants t ORDER BY t.created_at DESC"
     )
     # Q2: features por producto — la tarjeta decide qué mostrar (subdominio, %
@@ -141,6 +149,38 @@ async def get_tenant(tid: str):
     # que /api/me. Sin esto, /superadmin/[tid] no tiene forma de saber si el tenant
     # trae el asistente o quoting.
     tenant["features"] = plans.features_for(tenant["plan"])
+    # M14: la fila del asistente en línea (None si nunca se ha prendido) + su consumo del mes.
+    tenant["online"] = await db.query_one(
+        "SELECT s.id, s.qr_token,"
+        " (SELECT count(DISTINCT e.session_id) FROM events e WHERE e.store_id = s.id"
+        "   AND e.kind = 'user_message' AND e.ts >= date_trunc('month', now())) AS conversaciones"
+        " FROM stores s WHERE s.tenant_id = %s AND s.kind = 'online'",
+        (tid,),
+    )
+    tenant.pop("netpay_secret", None)  # SELECT * trae la llave cifrada: no sale del backend
+    return tenant
+
+
+@router.put("/tenants/{tid}/online")
+async def set_online(tid: str, body: OnlineIn):
+    """M14: prende/apaga el asistente en línea y fija su límite. Al prenderlo por primera
+    vez crea su fila en `stores` (kind='online'); apagarlo NO la borra — sus pedidos,
+    catálogo y configuración siguen ahí para cuando se vuelva a prender. El chat deja de
+    responder (403) en <=60s por el caché de load_store_by_token."""
+    tenant = await db.query_one(
+        "UPDATE tenants SET online_enabled = %s, online_conv_limit = %s WHERE id = %s"
+        " RETURNING id, name, online_enabled, online_conv_limit",
+        (body.enabled, body.conv_limit, tid),
+    )
+    if tenant is None:
+        raise HTTPException(404, "tenant no encontrado")
+    if body.enabled:
+        # ON CONFLICT contra el índice único parcial: una sola fila online por tenant.
+        await db.execute(
+            "INSERT INTO stores (tenant_id, name, kind, qr_token) VALUES (%s, %s, 'online', %s)"
+            " ON CONFLICT (tenant_id) WHERE kind = 'online' DO NOTHING",
+            (tid, f"{tenant['name']} en línea", _qr_token()),
+        )
     return tenant
 
 
@@ -149,11 +189,11 @@ async def list_stores(tid: str):
     # M9: + item_count — alimenta la vista de lectura del catálogo por tienda en
     # /superadmin/{tid} sin reimplementar catalog_routes.
     return await db.query(
-        "SELECT s.id, s.name, s.location, s.language, s.qr_token, s.store_map,"
+        "SELECT s.id, s.name, s.kind, s.location, s.language, s.qr_token, s.store_map,"
         " s.description, s.special_request, s.welcome_subtitle, s.timezone,"
         " s.catalog_source, s.catalog_updated_at, s.created_at,"
         " (SELECT count(*) FROM catalog_items c WHERE c.store_id = s.id) AS item_count"
-        " FROM stores s WHERE s.tenant_id = %s ORDER BY s.created_at",
+        " FROM stores s WHERE s.tenant_id = %s ORDER BY s.kind = 'online', s.created_at",
         (tid,),
     )
 
@@ -167,7 +207,10 @@ async def create_store(tid: str, body: StoreIn):
     # aquí, no solo se esconde en el frontend.
     max_stores = plans.PLAN_FEATURES[tenant["plan"]]["max_stores"]
     if max_stores is not None:
-        count = await db.query_one("SELECT count(*) AS n FROM stores WHERE tenant_id = %s", (tid,))
+        # La fila del en línea (M14) no es una sucursal: no cuenta contra el plan.
+        count = await db.query_one(
+            "SELECT count(*) AS n FROM stores WHERE tenant_id = %s AND kind = 'tienda'", (tid,)
+        )
         if count["n"] >= max_stores:
             raise HTTPException(
                 403,
@@ -199,6 +242,7 @@ async def all_stores():
         "         ORDER BY a.created_at DESC)"
         "        FROM store_assets a WHERE a.store_id = s.id), '[]') AS assets"
         "  FROM stores s JOIN tenants t ON t.id = s.tenant_id"
+        " WHERE s.kind = 'tienda'"  # el en línea (M14) no lleva QR: su link es la raíz del subdominio
         " ORDER BY t.name, s.created_at"
     )
     # Un tenant de quoting no compró el asistente: su qr_token existe (se genera
@@ -395,7 +439,8 @@ async def costos_por_conversacion(from_: str | None = Query(None, alias="from"),
     """Cuánto costó cada conversación del chat (Claude + SerpAPI + Voyage), de `api_costos`
     (ver costos.py). Resumen del periodo y las 100 conversaciones más caras. `sonnet` es la parte de
     `claude` que se fue en Sonnet (las llamadas que leen fichas, agent.MODELO_FICHAS)."""
-    from_d, to_d = analytics_routes._parse_range(from_, to)
+    # Todas las tiendas juntas: el rango en hora del centro de México.
+    from_d, to_d = analytics_routes._parse_range(from_, to, ZoneInfo("America/Mexico_City"))
     # ponytail: agrupa todas las conversaciones del periodo y suma en Python; con decenas de
     # miles por periodo, sacar el resumen con su propia query.
     filas = await db.query(
@@ -440,7 +485,7 @@ if __name__ == "__main__":
             pass
 
     # M6: PLANS sale de plans.py, no de un set duplicado a mano.
-    assert PLANS == {"esencial", "pro", "escala", "quoting"}
+    assert PLANS == {"esencial", "pro", "escala", "quoting", "en_linea"}
     PlanIn(plan="pro")
     PlanIn(plan="quoting")
 

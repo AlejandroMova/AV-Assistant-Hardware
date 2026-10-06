@@ -161,7 +161,8 @@ además la URL le queda al cliente en el historial desde que escanea. Es para po
 viejas mueren, incluidas las que viven en historiales ajenos. Esa palanca solo existe si el token nunca
 fue un nombre adivinable, y no se puede agregar después sobre carteles ya impresos.
 
-**From Home no se programa por ahora — decisión tomada.** `CLAUDE.md:7-17` lo define como producto
+**Actualización 2026-10-05: From Home ya se construyó como "Asistente en línea" (M14, abajo).** Lo de este
+párrafo queda como historia. **From Home no se programa por ahora — decisión tomada.** `CLAUDE.md:7-17` lo define como producto
 aparte incluido en el plan Pro, y se construirá cuando haya un cliente que lo contrate. Lo que sí queda
 hecho desde ahora es **la ruta reservada**: la raíz del subdominio existe y no sirve el chat de ninguna
 sucursal. Que el esquema de URLs ya la contemple es justo lo que hace que después sea un cambio chico
@@ -1651,6 +1652,39 @@ pospuesto por decisión), OCR de PDFs escaneados, embeddings (solo si el eval ba
 fichas; ver CLAUDE.md).
 
 ---
+
+### M14 — Asistente en línea (antes "From Home")
+**Nivel:** superadmin lo prende por tenant; admin lo configura y ve los pedidos. **Producto aparte, no
+depende del plan.** Detalle de cómo funciona en `CLAUDE.md` → "Asistente en línea (M14)".
+
+Decisiones del usuario (2026-10-05): independiente del plan (existe el plan `en_linea` para quien solo compra
+esto); límite de conversaciones manual del superadmin que **corta**; catálogo propio / de una sucursal / de
+todas (con "todas" se recoge en una sola sucursal — pendiente revisar con cada cliente); recogida que elige
+el cliente o sucursal fija; envío con costo fijo + gratis desde $X, solo con tarjeta, prendible/apagable;
+rango de días de entrega para recoger y para envío; recoger pide nombre, teléfono y correo; envío pide
+dirección completa; casilla "Necesito factura" (se contacta al cliente, sin datos fiscales); paquetería y
+guía opcionales al marcar enviado; los de recoger salen también en el mostrador; un link sin pagar no se
+muestra; exportar a Excel; analítica Todo / En línea / sucursal; proveedor de pago modular (solo NetPay);
+panel en `app.altavision.ai` y `<tenant>.altavision.ai` = asistente en línea; sin paquetería integrada.
+
+#### Estado de la implementación (2026-10-05)
+Construido, sin commit:
+- `schema/022_online.sql`; `plans.py` (plan `en_linea`); `admin_routes.py` (`PUT /tenants/{tid}/online`,
+  la fila online fuera de QR y de `max_stores`); `db.py` (`load_store_by_slug`, gating por `online_enabled`,
+  `_catalog_ids`, `_online_config`, `online_conversations`, `create_order(extra=)`); `server.py`
+  (`/public/config?slug=`, corte por límite, `"online"` en features); `agent.py` (perfil `<online_orders>`,
+  textos `*_online`); `orders_routes.py` (`en_linea()`, `/api/orders/online`, `.xlsx`, guía al completar,
+  mostrador sin envíos); `online_routes.py` (config); `pagos.py` + `branding_routes` (proveedor);
+  `analytics_routes._scope`; `usage_routes` (límite del en línea).
+- Dashboard: `middleware.ts` (raíz del subdominio → chat), `chat.html` (modo en línea), `/admin/en-linea`,
+  `/admin/en-linea/configuracion`, `/ordenes/en-linea`, tarjeta en `/superadmin/[tid]`, selector de
+  analítica, selector de proveedor en Marca, badges EN LÍNEA en el mostrador.
+- Verificado en local contra Postgres + `netpay_fake.py`: pedido de recoger (pago en tienda), pedido de envío
+  pagado con link, tomar y marcar enviado con guía, Excel, analítica Todo/En línea, corte por límite (403),
+  chat de sucursal sin cambios. `tests.py` + self-checks verdes (salvo `test_search_catalog`, que ya fallaba).
+- **Pendiente:** aviso de privacidad nuevo (lo escribe el usuario); prueba en vivo con el modelo real (el
+  prompt en línea no se ha corrido contra Claude); DNS/Vercel: el wildcard `*.altavision.ai` y que el panel
+  responda en `app.altavision.ai`; NetPay real sigue sin probarse.
 
 ## Orden y paralelismo
 

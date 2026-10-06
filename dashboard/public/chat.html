@@ -1138,6 +1138,93 @@
     cursor: pointer;
   }
 
+  /* M14 — asistente en línea: recoger o envío en el carrito, y la hoja de datos. */
+  #checkout-dialog {
+    margin: auto 0 0;
+    width: 100%;
+    max-width: 720px;
+    max-height: 92vh;
+    border-radius: 24px 24px 0 0;
+    transform: translateY(100%);
+    transition: transform 280ms cubic-bezier(.2, .8, .2, 1);
+  }
+  #checkout-dialog[open] { display: flex; flex-direction: column; }
+  #checkout-dialog.open { transform: translateY(0); }
+  #checkout-dialog .sheet-header { align-items: center; }
+
+  .delivery-options { display: flex; gap: 8px; }
+  .delivery-option {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 12px;
+    border: 1.5px solid var(--border);
+    border-radius: 14px;
+    background: #fff;
+    color: var(--ink);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .delivery-option strong { font-size: 15px; }
+  .delivery-option span { font-size: 12px; line-height: 1.3; color: var(--muted); }
+  .delivery-option[aria-pressed="true"] { border-color: var(--accent-outline); box-shadow: inset 0 0 0 1px var(--accent-outline); }
+
+  .checkout-form {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 20px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .checkout-form [hidden] { display: none; }
+  .checkout-form fieldset { border: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .checkout-form legend {
+    margin-bottom: 8px;
+    padding: 0;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .checkout-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+  .checkout-form input:not([type="checkbox"]), .checkout-form select {
+    height: 46px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: #fff;
+    color: var(--ink);
+    font-family: inherit;
+    font-size: 16px; /* 16px: iOS no hace zoom al enfocar */
+    font-weight: 400;
+  }
+  .checkout-form select:disabled { opacity: 1; background: var(--surface); }
+  .checkout-row { display: flex; gap: 10px; }
+  .checkout-row label { flex: 1; min-width: 0; }
+  .checkout-form .checkout-check { flex-direction: row; align-items: center; gap: 10px; font-size: 15px; color: var(--ink); }
+  .checkout-check input { width: 20px; height: 20px; accent-color: var(--accent); }
+  .checkout-note { margin: 0; font-size: 12px; line-height: 1.4; color: var(--muted); }
+  .checkout-note a { color: inherit; }
+
+  .btn-primary, .btn-outline {
+    height: 48px;
+    border-radius: 14px;
+    font-family: inherit;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .btn-primary { border: none; background: var(--accent); color: var(--on-accent); }
+  .btn-outline { border: 1.5px solid var(--accent-outline); background: transparent; color: var(--accent-outline); }
+  .btn-primary:disabled, .btn-outline:disabled { opacity: 0.4; cursor: default; }
+
   /* Orden lista: pantalla completa. */
   #ticket-dialog {
     width: 100%;
@@ -1370,13 +1457,64 @@
     </div>
     <div id="cart-items" class="sheet-list"></div>
     <div class="sheet-footer">
+      <div id="cart-delivery" hidden></div>
       <div id="cart-coupon"></div>
+      <div id="cart-shipping" hidden></div>
       <div class="cart-total"><span>Total</span><span id="cart-total-amount">$0.00</span></div>
       <p class="cart-note">Si eres cliente frecuente, pregunta por tu precio especial en tienda.</p>
       <p id="cart-error" class="cart-error" hidden></p>
       <button id="cart-order-btn" type="button" disabled>Ordenar y pagar en mostrador</button>
       <button id="cart-pay-btn" type="button" disabled hidden>Pagar ahora con tarjeta</button>
+      <button id="cart-next-btn" class="btn-primary" type="button" hidden>Continuar</button>
       <button id="cart-continue-btn" type="button">Seguir comprando</button>
+    </div>
+  </dialog>
+
+  <!-- M14: solo el asistente en línea. Datos de contacto, sucursal o dirección, factura. -->
+  <dialog id="checkout-dialog">
+    <div class="sheet-handle"><span></span></div>
+    <div class="sheet-header">
+      <span class="sheet-title" id="checkout-title">Tus datos</span>
+      <button id="checkout-close-btn" type="button" aria-label="Cerrar">✕</button>
+    </div>
+    <form id="checkout-form" class="checkout-form">
+      <fieldset id="checkout-pickup">
+        <legend>Dónde recoges</legend>
+        <label>Sucursal<select id="co-sucursal"></select></label>
+        <p class="checkout-note" id="co-pickup-note"></p>
+      </fieldset>
+      <fieldset>
+        <legend>Tus datos</legend>
+        <label>Nombre completo<input name="nombre" autocomplete="name" required minlength="2" maxlength="120"></label>
+        <label>Teléfono (10 dígitos)<input name="telefono" type="tel" inputmode="tel" autocomplete="tel-national" required minlength="10" maxlength="20"></label>
+        <label>Correo<input name="correo" type="email" autocomplete="email" required maxlength="200"></label>
+      </fieldset>
+      <fieldset id="checkout-address">
+        <legend>Dirección de envío</legend>
+        <label>Quién recibe<input name="recibe" autocomplete="name" minlength="2" maxlength="120"></label>
+        <label>Calle<input name="calle" autocomplete="address-line1" maxlength="200"></label>
+        <div class="checkout-row">
+          <label>Número exterior<input name="num_ext" maxlength="20"></label>
+          <label>Número interior<input name="num_int" maxlength="20" placeholder="Opcional"></label>
+        </div>
+        <label>Colonia<input name="colonia" maxlength="120"></label>
+        <div class="checkout-row">
+          <label>Código postal<input name="cp" inputmode="numeric" autocomplete="postal-code" pattern="[0-9]{5}" maxlength="5"></label>
+          <label>Municipio o alcaldía<input name="municipio" autocomplete="address-level2" maxlength="120"></label>
+        </div>
+        <label>Estado<input name="estado" autocomplete="address-level1" maxlength="60"></label>
+        <label>Entre calles o referencias<input name="referencias" maxlength="300" placeholder="Opcional"></label>
+        <p class="checkout-note" id="co-shipping-note"></p>
+      </fieldset>
+      <label class="checkout-check"><input type="checkbox" name="factura" id="co-factura">Necesito factura</label>
+      <p class="checkout-note" id="co-factura-note" hidden>Te contactaremos por correo o teléfono para tu factura.</p>
+      <p class="checkout-note">Usamos estos datos solo para tu pedido. <a id="co-privacy" href="/privacidad.html" target="_blank" rel="noopener">Aviso de privacidad</a></p>
+    </form>
+    <div class="sheet-footer">
+      <div class="cart-total"><span>Total</span><span id="checkout-total">$0.00</span></div>
+      <p id="checkout-error" class="cart-error" hidden></p>
+      <button id="checkout-store-btn" class="btn-primary" type="submit" form="checkout-form" value="mostrador">Pagar en tienda al recoger</button>
+      <button id="checkout-card-btn" class="btn-outline" type="submit" form="checkout-form" value="link">Pagar ahora con tarjeta</button>
     </div>
   </dialog>
 
@@ -1454,7 +1592,8 @@
     window.addEventListener("resize", fitViewport);
   }
 
-  const API_URL = location.hostname === "localhost" ? "http://localhost:8000" : "https://api.altavision.ai";
+  // <slug>.localhost (asistente en línea en local, M14) también es local.
+  const API_URL = /(^|\.)localhost$/.test(location.hostname) ? "http://localhost:8000" : "https://api.altavision.ai";
 
   // M2: la sucursal se identifica por el token de su QR. next.config reescribe
   // /<token> -> /chat.html?t=<token>, PERO ese rewrite es interno: el navegador
@@ -1462,8 +1601,14 @@
   // Por eso el token se lee del path (primer segmento) y ?t= es solo el fallback
   // para abrir /chat.html?t=<token> directo. Mismo patrón [a-z2-7]{8} que el rewrite.
   const _seg = location.pathname.replace(/^\/+/, "").split("/")[0];
-  const token = new URLSearchParams(location.search).get("t")
+  let token = new URLSearchParams(location.search).get("t")
     || (/^[a-z2-7]{8}$/.test(_seg) ? _seg : "");
+  // M14: sin token, la raíz de <slug>.altavision.ai es el asistente en línea de ese tenant
+  // (middleware.ts la reescribe aquí). /public/config?slug= regresa su token y de ahí todo
+  // sigue igual. En local: <slug>.localhost:3000, o ?s=<slug>.
+  const _host = /^([a-z0-9-]+)\.(altavision\.ai|localhost)$/.exec(location.hostname);
+  const slug = new URLSearchParams(location.search).get("s")
+    || (_host && !["app", "api", "www"].includes(_host[1]) ? _host[1] : "");
 
   // M2: BRAND ya no es constante — sale de GET /public/config?t=<token>.
   // applyBrand() no cambió de contrato: sigue recibiendo {name, logo, accent, navbarBg, navbarText}.
@@ -1521,12 +1666,14 @@
   // borrada, QR viejo) el backend contesta 404; si el tenant está suspendido
   // (M9, superadmin) contesta 403 — son dos mensajes distintos para el cliente.
   async function loadBrand() {
-    if (!token) return { ok: false, suspended: false };
+    if (!token && !slug) return { ok: false, suspended: false };
     try {
-      const res = await fetch(`${API_URL}/public/config?t=${encodeURIComponent(token)}`);
+      const q = token ? `t=${encodeURIComponent(token)}` : `slug=${encodeURIComponent(slug)}`;
+      const res = await fetch(`${API_URL}/public/config?${q}`);
       if (res.status === 403) return { ok: false, suspended: true };
       if (!res.ok) return { ok: false, suspended: false };
       BRAND = await res.json();
+      token = BRAND.token || token;
       applyBrand(BRAND);
       return { ok: true, suspended: false };
     } catch (err) {
@@ -1562,7 +1709,21 @@
   const cartOrderBtn = document.getElementById("cart-order-btn");
   const cartPayBtn = document.getElementById("cart-pay-btn");
   const cartContinueBtn = document.getElementById("cart-continue-btn");
+  const cartNextBtn = document.getElementById("cart-next-btn");
+  const cartDeliveryEl = document.getElementById("cart-delivery");
+  const cartShippingEl = document.getElementById("cart-shipping");
 
+  const checkoutDialog = document.getElementById("checkout-dialog");
+  const checkoutForm = document.getElementById("checkout-form");
+  const checkoutTitleEl = document.getElementById("checkout-title");
+  const checkoutPickupEl = document.getElementById("checkout-pickup");
+  const checkoutAddressEl = document.getElementById("checkout-address");
+  const checkoutTotalEl = document.getElementById("checkout-total");
+  const checkoutErrorEl = document.getElementById("checkout-error");
+  const checkoutStoreBtn = document.getElementById("checkout-store-btn");
+  const checkoutCardBtn = document.getElementById("checkout-card-btn");
+  const coSucursalEl = document.getElementById("co-sucursal");
+  const coFacturaEl = document.getElementById("co-factura");
   const cartBarEl = document.getElementById("cart-bar");
   const cartBarCountEl = document.getElementById("cart-bar-count");
   const cartBarTotalEl = document.getElementById("cart-bar-total");
@@ -1856,10 +2017,162 @@
     }
 
     renderCartCoupon();
-    cartTotalEl.textContent = money(cartFinal());
+    renderDelivery();
+    cartTotalEl.textContent = money(cartFinal() + shippingCost());
+    // En línea: primero recoger o envío, y «Continuar» abre la hoja de datos.
+    cartOrderBtn.hidden = ONLINE();
     cartOrderBtn.disabled = CART.size === 0;
-    cartPayBtn.hidden = !BRAND.payLink;
+    cartPayBtn.hidden = ONLINE() || !BRAND.payLink;
     cartPayBtn.disabled = CART.size === 0;
+    cartNextBtn.hidden = !ONLINE();
+    cartNextBtn.disabled = CART.size === 0;
+  }
+
+  // ---------- M14: asistente en línea (recoger o envío) ----------
+  // BRAND.online sale de /public/config (db._online_config): sucursales de recogida, envío,
+  // tiempos. Lo que cuesta el envío aquí solo se MUESTRA; el que vale lo calcula el backend
+  // (orders_routes.en_linea).
+  function ONLINE() { return BRAND.channel === "online"; }
+  let DELIVERY = "recoger";
+
+  function shippingCost() {
+    if (!ONLINE() || DELIVERY !== "envio") return 0;
+    const o = BRAND.online;
+    return o.free_shipping_from != null && cartFinal() >= o.free_shipping_from ? 0 : o.shipping_cost;
+  }
+
+  function rangoDias([a, b]) {
+    if (b === 0) return "hoy mismo";
+    if (a === b) return `en ${a} día${a === 1 ? "" : "s"}`;
+    return `en ${a} a ${b} días`;
+  }
+
+  // "2026-10-06" -> "mar 6 oct". Al mediodía para que la zona del navegador no cambie el día.
+  function fecha(iso) {
+    return new Date(iso + "T12:00:00").toLocaleDateString("es-MX", { weekday: "short", day: "numeric", month: "short" });
+  }
+  function fechas(a, b) {
+    if (!a) return "";
+    return a === b ? `el ${fecha(a)}` : `entre el ${fecha(a)} y el ${fecha(b)}`;
+  }
+
+  function renderDelivery() {
+    cartDeliveryEl.hidden = cartShippingEl.hidden = !ONLINE();
+    if (!ONLINE()) return;
+    const o = BRAND.online;
+    if (!o.shipping) DELIVERY = "recoger";
+    cartDeliveryEl.innerHTML = "";
+    const wrap = document.createElement("div");
+    wrap.className = "delivery-options";
+    const opciones = [["recoger", "Recoger en tienda", `Listo ${rangoDias(o.pickup_days)} · paga en tienda o con tarjeta`]];
+    if (o.shipping) {
+      const costo = o.shipping_cost > 0 ? money(o.shipping_cost) : "gratis";
+      opciones.push(["envio", "Envío a domicilio", `Llega ${rangoDias(o.shipping_days)} · ${costo} · solo con tarjeta`]);
+    }
+    opciones.forEach(([valor, titulo, detalle]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "delivery-option";
+      b.setAttribute("aria-pressed", String(DELIVERY === valor));
+      const t = document.createElement("strong");
+      t.textContent = titulo;
+      const d = document.createElement("span");
+      d.textContent = detalle;
+      b.append(t, d);
+      b.addEventListener("click", () => { DELIVERY = valor; renderCart(); });
+      wrap.appendChild(b);
+    });
+    cartDeliveryEl.appendChild(wrap);
+
+    cartShippingEl.innerHTML = "";
+    cartShippingEl.hidden = DELIVERY !== "envio";
+    if (DELIVERY !== "envio") return;
+    const costo = shippingCost();
+    cartShippingEl.appendChild(couponRow("Envío", costo > 0 ? money(costo) : "Gratis"));
+    if (costo > 0 && o.free_shipping_from != null) {
+      const note = document.createElement("p");
+      note.className = "cart-coupon-note";
+      note.textContent = `Agrega ${money(o.free_shipping_from - cartFinal())} más y el envío es gratis.`;
+      cartShippingEl.appendChild(note);
+    }
+  }
+
+  const DIRECCION_OPCIONAL = new Set(["num_int", "referencias"]);
+
+  function openCheckout() {
+    if (CART.size === 0) return;
+    const o = BRAND.online;
+    const envio = DELIVERY === "envio";
+    checkoutTitleEl.textContent = envio ? "Datos de envío" : "Datos para recoger";
+    checkoutPickupEl.hidden = envio;
+    checkoutAddressEl.hidden = !envio;
+    checkoutAddressEl.querySelectorAll("input").forEach((i) => { i.required = envio && !DIRECCION_OPCIONAL.has(i.name); });
+    if (!coSucursalEl.options.length) {
+      o.pickup_stores.forEach((st) => {
+        coSucursalEl.add(new Option(st.location ? `${st.name} — ${st.location}` : st.name, st.id));
+      });
+    }
+    // Sucursal fija o una sola: se muestra pero no se elige.
+    coSucursalEl.disabled = o.pickup_mode === "fija" || o.pickup_stores.length < 2;
+    document.getElementById("co-pickup-note").textContent =
+      `Listo para recoger ${rangoDias(o.pickup_days)}.` + (o.hours ? ` Horario: ${o.hours}.` : "");
+    document.getElementById("co-shipping-note").textContent =
+      `Llega ${rangoDias(o.shipping_days)}.` + (o.shipping_coverage ? ` Enviamos a: ${o.shipping_coverage}.` : "");
+    document.getElementById("co-privacy").href = o.privacy_url || "/privacidad.html";
+    const total = cartFinal() + shippingCost();
+    checkoutTotalEl.textContent = money(total);
+    checkoutStoreBtn.hidden = envio;
+    checkoutCardBtn.hidden = !BRAND.payLink;
+    checkoutCardBtn.textContent = envio ? `Pagar ${money(total)} con tarjeta` : "Pagar ahora con tarjeta";
+    checkoutCardBtn.className = envio ? "btn-primary" : "btn-outline"; // en envío es la única forma de pagar
+    checkoutErrorEl.hidden = true;
+    checkoutStoreBtn.disabled = checkoutCardBtn.disabled = false; // el pedido anterior los dejó apagados
+    cartDialog.close();
+    checkoutDialog.showModal();
+    requestAnimationFrame(() => checkoutDialog.classList.add("open"));
+  }
+
+  // Quién recibe = quien compra, hasta que lo cambien.
+  checkoutForm.elements.nombre.addEventListener("input", (e) => {
+    const recibe = checkoutForm.elements.recibe;
+    if (!recibe.dataset.editado) recibe.value = e.target.value;
+  });
+  checkoutForm.elements.recibe.addEventListener("input", (e) => { e.target.dataset.editado = "1"; });
+  coFacturaEl.addEventListener("change", () => {
+    document.getElementById("co-factura-note").hidden = !coFacturaEl.checked;
+  });
+
+  checkoutForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const pago = (e.submitter && e.submitter.value) || "mostrador";
+    const f = Object.fromEntries(new FormData(checkoutForm));
+    const extra = {
+      fulfillment: DELIVERY,
+      customer: { nombre: f.nombre, telefono: f.telefono, correo: f.correo },
+      needs_invoice: coFacturaEl.checked,
+    };
+    if (DELIVERY === "envio") {
+      extra.shipping = Object.fromEntries(
+        ["recibe", "calle", "num_ext", "num_int", "colonia", "cp", "municipio", "estado", "referencias"]
+          .map((k) => [k, (f[k] || "").trim() || null]),
+      );
+    } else {
+      extra.pickup_store_id = coSucursalEl.value;
+    }
+    placeOrder(pago, extra);
+  });
+
+  checkoutDialog.addEventListener("click", (e) => {
+    if (e.target === checkoutDialog) checkoutDialog.close();
+  });
+  checkoutDialog.addEventListener("close", () => checkoutDialog.classList.remove("open"));
+  document.getElementById("checkout-close-btn").addEventListener("click", () => checkoutDialog.close());
+  cartNextBtn.addEventListener("click", openCheckout);
+
+  // Nombre de la sucursal de recogida, para los mensajes y el ticket.
+  function sucursalDe(id) {
+    const st = ((BRAND.online && BRAND.online.pickup_stores) || []).find((x) => x.id === id);
+    return st ? st.name : "";
   }
 
   // Arriba del total: sin cupón, el link para ponerlo; con cupón, subtotal y descuento
@@ -1997,10 +2310,12 @@
 
   // pago: "mostrador" (se cobra al recoger) o "link" (NetPay: la orden se crea con su link
   // de pago y el tablero la ve hasta que el pago se confirma).
-  async function placeOrder(pago) {
+  // extra (M14, solo en línea): fulfillment, customer, shipping o pickup_store_id, needs_invoice.
+  async function placeOrder(pago, extra = null) {
     if (CART.size === 0) return;
-    cartOrderBtn.disabled = cartPayBtn.disabled = true;
-    cartErrorEl.hidden = true;
+    const errorEl = extra ? checkoutErrorEl : cartErrorEl;
+    cartOrderBtn.disabled = cartPayBtn.disabled = checkoutStoreBtn.disabled = checkoutCardBtn.disabled = true;
+    errorEl.hidden = true;
     try {
       const lines = Array.from(CART.values());
       const res = await fetch(`${API_URL}/public/orders`, {
@@ -2012,6 +2327,7 @@
           items: lines.map((it) => ({ sku: it.sku, qty: it.qty })),
           coupon: COUPON ? COUPON.code : null,
           pago,
+          ...(extra || {}),
         }),
       });
       if (res.status === 409) {
@@ -2019,14 +2335,24 @@
         // cliente decide si ordena sin él.
         const detail = (await res.json().catch(() => ({}))).detail;
         setCoupon(null);
-        cartErrorEl.textContent = `${typeof detail === "string" ? detail : "El cupón ya no aplica"}. Lo quitamos: revisa tu total y vuelve a ordenar.`;
-        cartErrorEl.hidden = false;
+        errorEl.textContent = `${typeof detail === "string" ? detail : "El cupón ya no aplica"}. Lo quitamos: revisa tu total y vuelve a ordenar.`;
+        errorEl.hidden = false;
         return;
       }
       if (res.status === 502 || res.status === 503) {
         // NetPay no respondió: no se creó la orden ni se gastó el cupón; el carrito sigue.
-        cartErrorEl.textContent = "No pudimos abrir el pago con tarjeta. Intenta de nuevo o paga en mostrador.";
-        cartErrorEl.hidden = false;
+        errorEl.textContent = extra
+          ? "No pudimos abrir el pago con tarjeta. Intenta de nuevo en unos minutos."
+          : "No pudimos abrir el pago con tarjeta. Intenta de nuevo o paga en mostrador.";
+        errorEl.hidden = false;
+        return;
+      }
+      if (res.status === 422) {
+        // En línea: un dato que el backend no aceptó (teléfono, CP, sucursal, envío apagado).
+        const detail = (await res.json().catch(() => ({}))).detail;
+        errorEl.textContent = typeof detail === "string" ? detail
+          : "Revisa tus datos: " + (Array.isArray(detail) ? detail.map((d) => d.msg.replace(/^Value error, /, "")).join(", ") : "algo no está bien");
+        errorEl.hidden = false;
         return;
       }
       if (!res.ok) throw new Error("http " + res.status);
@@ -2038,23 +2364,30 @@
       syncProductRows();
       updateCartBar();
       cartDialog.close();
+      checkoutDialog.close();
+      const info = extra && { ...data, pickup_store: sucursalDe(extra.pickup_store_id) };
+      if (extra && extra.needs_invoice) {
+        addMessage("assistant", "Anotamos que necesitas factura: te contactaremos por correo o teléfono.");
+      }
       if (pago === "link") {
         addPayMessage(data);
         waitForPayment(data.id);
         return;
       }
-      showTicket(data.number, data.total, lines, data.discount, couponCode, false);
+      showTicket(data.number, data.total, lines, data.discount, couponCode, false, info);
       // Queda en el historial del chat aunque el cliente cierre el ticket o
       // siga comprando — no depende de que el modal (que sí desaparece) siga abierto.
       addMessage(
         "assistant",
-        `✅ Tu orden **#${data.number}** (${money(data.total)}${data.discount > 0 ? `, con ${money(data.discount)} de descuento` : ""}) está lista. Pasa al mostrador con tu número para pagar y recoger.`,
+        info
+          ? `✅ Tu pedido **#${data.number}** (${money(data.total)}) quedó registrado. Recógelo en **${info.pickup_store}** ${fechas(data.eta_from, data.eta_to)} y págalo ahí con tu número.`
+          : `✅ Tu orden **#${data.number}** (${money(data.total)}${data.discount > 0 ? `, con ${money(data.discount)} de descuento` : ""}) está lista. Pasa al mostrador con tu número para pagar y recoger.`,
       );
     } catch (err) {
-      cartErrorEl.textContent = "No se pudo enviar tu orden. Intenta de nuevo.";
-      cartErrorEl.hidden = false;
+      errorEl.textContent = "No se pudo enviar tu orden. Intenta de nuevo.";
+      errorEl.hidden = false;
     } finally {
-      cartOrderBtn.disabled = cartPayBtn.disabled = CART.size === 0;
+      cartOrderBtn.disabled = cartPayBtn.disabled = checkoutStoreBtn.disabled = checkoutCardBtn.disabled = CART.size === 0;
     }
   }
 
@@ -2119,17 +2452,33 @@
       a.classList.add("done");
       a.removeAttribute("href");
     }
-    addMessage("assistant", `✅ **Pagado.** Pasa al mostrador con tu folio **#${o.number}** y recoge tus cosas.`);
+    const info = ONLINE() ? o : null;
+    addMessage("assistant", !info
+      ? `✅ **Pagado.** Pasa al mostrador con tu folio **#${o.number}** y recoge tus cosas.`
+      : o.fulfillment === "envio"
+        ? `✅ **Pagado.** Tu pedido **#${o.number}** llega ${fechas(o.eta_from, o.eta_to)}. Te avisamos por correo o teléfono cuando salga.`
+        : `✅ **Pagado.** Recoge tu pedido **#${o.number}** en **${o.pickup_store}** ${fechas(o.eta_from, o.eta_to)}.`);
     const lines = (o.lines || []).map((l) => ({ nombre: l.name, precio: l.price, qty: l.qty }));
-    showTicket(o.number, o.total, lines, o.discount, o.coupon_code || "", true);
+    showTicket(o.number, o.total, lines, o.discount, o.coupon_code || "", true, info);
   }
 
-  function showTicket(number, total, lines, discount, couponCode, paid) {
-    ticketTitleEl.textContent = paid ? "¡Pagado!" : "Pasa al mostrador";
-    ticketSubtitleEl.innerHTML = paid
-      ? "<strong>Pasa al mostrador con este folio</strong> y recoge tus cosas."
-      : "Tu orden está lista. <strong>Muestra este número en el mostrador</strong> para pagar y recoger tus productos.";
-    ticketPayEl.textContent = paid ? "Pagado" : "Paga en mostrador";
+  // info (M14, en línea): {fulfillment, pickup_store, eta_from, eta_to, shipping_cost}.
+  function showTicket(number, total, lines, discount, couponCode, paid, info = null) {
+    const envio = info && info.fulfillment === "envio";
+    if (info) {
+      ticketTitleEl.textContent = paid ? "¡Pagado!" : "Pedido registrado";
+      ticketSubtitleEl.innerHTML = envio
+        ? `Llega <strong>${escapeHtml(fechas(info.eta_from, info.eta_to))}</strong>. Te avisamos por correo o teléfono cuando salga.`
+        : `Recógelo en <strong>${escapeHtml(info.pickup_store || "la sucursal")}</strong> ${escapeHtml(fechas(info.eta_from, info.eta_to))}`
+          + (paid ? " con este folio." : " y págalo ahí con este folio.");
+      ticketPayEl.textContent = paid ? "Pagado" : "Paga al recoger";
+    } else {
+      ticketTitleEl.textContent = paid ? "¡Pagado!" : "Pasa al mostrador";
+      ticketSubtitleEl.innerHTML = paid
+        ? "<strong>Pasa al mostrador con este folio</strong> y recoge tus cosas."
+        : "Tu orden está lista. <strong>Muestra este número en el mostrador</strong> para pagar y recoger tus productos.";
+      ticketPayEl.textContent = paid ? "Pagado" : "Paga en mostrador";
+    }
     ticketPayEl.classList.toggle("paid", paid);
     ticketNumberEl.textContent = "#" + number;
     ticketTotalEl.textContent = money(total);
@@ -2146,16 +2495,18 @@
       row.append(name, subtotal);
       ticketLinesEl.appendChild(row);
     });
-    if (discount > 0) {
+    const extraLine = (label, amount) => {
       const row = document.createElement("div");
       row.className = "ticket-line";
       const name = document.createElement("span");
-      name.textContent = `Cupón ${couponCode}`;
-      const amount = document.createElement("span");
-      amount.textContent = "−" + money(discount);
-      row.append(name, amount);
+      name.textContent = label;
+      const value = document.createElement("span");
+      value.textContent = amount;
+      row.append(name, value);
       ticketLinesEl.appendChild(row);
-    }
+    };
+    if (discount > 0) extraLine(`Cupón ${couponCode}`, "−" + money(discount));
+    if (envio) extraLine("Envío", info.shipping_cost > 0 ? money(info.shipping_cost) : "Gratis");
     ticketDialog.showModal();
   }
 
@@ -2334,7 +2685,7 @@
     if (!cards.length) return;
     const box = document.createElement("div");
     box.className = "mostrador";
-    box.innerHTML = '<div class="mostrador-titulo">' + ICONO_TIENDA + "<span>Pídelo en mostrador</span></div>" +
+    box.innerHTML = '<div class="mostrador-titulo">' + ICONO_TIENDA + `<span>${ONLINE() ? "Pregunta en la tienda" : "Pídelo en mostrador"}</span></div>` +
       '<div class="mostrador-nombres"></div><div class="mostrador-nota"></div>';
     const nombres = box.querySelector(".mostrador-nombres");
     cards.forEach((c) => {
@@ -2343,9 +2694,10 @@
       n.textContent = c.nombre;
       nombres.appendChild(n);
     });
+    const donde = ONLINE() ? "En la tienda" : "En mostrador";
     box.querySelector(".mostrador-nota").textContent = cards.length > 1
-      ? "No están en el catálogo en línea. En mostrador te dicen si los pueden conseguir."
-      : "No está en el catálogo en línea. En mostrador te dicen si lo pueden conseguir.";
+      ? `No están en el catálogo en línea. ${donde} te dicen si los pueden conseguir.`
+      : `No está en el catálogo en línea. ${donde} te dicen si lo pueden conseguir.`;
     messagesEl.appendChild(box);
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }

@@ -968,6 +968,34 @@ def test_store_description():
     assert "<business>" in NB["SYSTEM_STORE"], "main.ipynb no espejó el bloque <business>"
 
 
+
+def test_en_linea():
+    """M14 — el asistente en línea: su <store_profile> no trae mapa de pasillos (el cliente no
+    está en la tienda) y sí recoger/envío; SYSTEM_GENERIC no cambia (caché compartida con las
+    sucursales); y los textos fijos dejan de mandar "al mostrador" y mandan al contacto."""
+    online = {"pickup_stores": [{"id": "a", "name": "Sucursal Centro", "location": "Centro", "hours": None}],
+              "pickup_days": [0, 1], "shipping": True, "shipping_cost": 99.0, "free_shipping_from": 1000.0,
+              "shipping_days": [2, 5], "shipping_coverage": "Solo Chihuahua", "contact_phone": "614 123 4567",
+              "hours": "L-S 8 a 19"}
+    st = _fake_store()
+    st.channel, st.online = "online", online
+    perfil = agent.build_system_store(st)
+    assert "Pasillo 1" not in perfil and "QR" not in perfil, perfil
+    assert "Sucursal Centro" in perfil and "$99.00" in perfil and "2-5 days" in perfil and "614 123 4567" in perfil
+    assert agent.build_system_store(_fake_store()).count("Pasillo 1") == 1, "la sucursal sigue con su mapa"
+    assert agent._stream_kwargs([], st)["system"][0] == agent._stream_kwargs([], _fake_store())["system"][0]
+
+    sin_envio = agent._pedidos_en_linea({**online, "shipping": False})
+    assert "No home delivery" in sin_envio and "$99.00" not in sin_envio
+
+    textos = agent.mandar_a_vendedor(st, "diagnostico")["messages"]
+    assert any("614 123 4567" in t for t in textos) and not any("mostrador" in t for t in textos), textos
+    st.online = {**online, "contact_phone": ""}
+    assert any("sucursal" in t for t in agent.mandar_a_vendedor(st, "garantia")["messages"])
+    # La sucursal no cambia.
+    assert agent.mandar_a_vendedor(_fake_store(), "diagnostico")["messages"] == agent.VENDEDOR["es"]["diagnostico"]
+
+
 def test_special_request():
     """special_request (solo superadmin): va al FINAL del system prompt, en su
     propio bloque con cache_control; sin texto, no hay bloque. Espejo en el notebook."""
@@ -2554,6 +2582,7 @@ if __name__ == "__main__":
     test_search_product_image_sin_key()
     test_imagen_lenta_se_guarda_despues()
     test_store_description()
+    test_en_linea()
     test_special_request()
     test_cards_cierran_el_turno()
     test_diferencias_con_medidas()

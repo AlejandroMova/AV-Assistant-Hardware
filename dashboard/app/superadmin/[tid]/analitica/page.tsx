@@ -11,8 +11,8 @@ export const dynamic = "force-dynamic";
 // consulta y exporta CSV, nunca escribe — así que se reusa tal cual, solo con
 // la lista de tiendas de ESTE tenant (GET /api/admin/tenants/{tid}/stores, M1)
 // en vez de GET /api/stores (que trae las del usuario logueado).
-type Tenant = { id: string; name: string };
-type Store = { id: string; name: string };
+type Tenant = { id: string; name: string; online_enabled: boolean };
+type Store = { id: string; name: string; kind: "tienda" | "online" };
 
 export default async function TenantAnalytics({ params }: { params: { tid: string } }) {
   const { tid } = params;
@@ -47,7 +47,13 @@ export default async function TenantAnalytics({ params }: { params: { tid: strin
         </Alert>
       )}
       {!error && (
-        <AnalyticsView stores={stores.map((s) => ({ ...s, tenant: tenant?.name ?? "" }))} />
+        <AnalyticsView
+          tenantId={tid}
+          // El en línea apagado no se mide (su fila sigue existiendo, ver admin_routes.set_online).
+          stores={stores
+            .filter((s) => s.kind !== "online" || tenant?.online_enabled)
+            .map((s) => ({ ...s, tenant: tenant?.name ?? "" }))}
+        />
       )}
     </div>
   );

@@ -68,6 +68,18 @@ export async function saveNetPayKey(secretKey: string, tenantId?: string): Promi
   }
 }
 
+// M14: con qué proveedor se cobran los links (pagos.py). Hoy solo NetPay.
+export async function savePaymentProvider(provider: string, tenantId?: string): Promise<NetPayResult> {
+  const qs = tenantId ? `?tenant_id=${tenantId}` : "";
+  try {
+    await apiPut(`/api/branding/payment-provider${qs}`, { provider });
+    revalidatePath(tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca");
+    return { ok: true, hint: null };
+  } catch (e) {
+    return { ok: false, message: detail(e) };
+  }
+}
+
 export async function removeNetPayKey(tenantId?: string): Promise<NetPayResult> {
   const qs = tenantId ? `?tenant_id=${tenantId}` : "";
   try {

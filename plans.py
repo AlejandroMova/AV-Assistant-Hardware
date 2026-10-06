@@ -15,6 +15,12 @@ Dos PRODUCTOS, no uno: `assistant` (el asistente QR en tienda) y `quoting` (el
 sistema de cotizaciones, mercado US). Son mutuamente excluyentes por plan. Todo
 lo que decida qué dashboard se ve lee ESTOS FLAGS, nunca `plan == "quoting"` —
 así agregar un plan que traiga ambos productos no obliga a tocar los guards.
+
+El asistente EN LÍNEA (M14) es un tercer producto pero NO es un flag de plan: lo
+prende el superadmin por tenant (`tenants.online_enabled`) encima de cualquier plan.
+/api/me agrega "online" a `features` cuando está prendido. El plan `en_linea` es
+para el tenant que SOLO compra el en línea: sin asistente QR ni cotizaciones, pero
+con catálogo, marca y analítica, y sucursales (sin QR) para recoger pedidos.
 """
 
 PLAN_FEATURES = {
@@ -74,6 +80,21 @@ PLAN_FEATURES = {
         "quoting": True,
         "chat_photos": False,
     },
+    # Solo el asistente en línea (M14): las sucursales existen para recoger pedidos y
+    # prestar su catálogo, no tienen asistente QR. Sin límite de sucursales por lo mismo.
+    "en_linea": {
+        "max_stores": None,
+        "max_admin_users": 3,
+        "branding": True,
+        "catalog_csv": True,
+        "analytics_basic": True,
+        "analytics_advanced": True,
+        "cross_store_compare": False,
+        "catalog_api": False,
+        "assistant": False,
+        "quoting": False,
+        "chat_photos": True,
+    },
 }
 
 # Conversaciones (= sesiones, events.session_id distintas) por TIENDA al mes.
@@ -86,7 +107,9 @@ PLAN_FEATURES = {
 # feature `assistant`). Tiene que existir la llave o revienta el self-check de
 # abajo — que es justo el que atrapa el `PLAN_LIMITS.get(plan, 0)` silencioso.
 # El corte de quoting es por créditos y vive en db.charge_quote, no aquí.
-PLAN_LIMITS = {"esencial": 500, "pro": 1500, "escala": 3000, "quoting": 0}
+# `en_linea` en 0 por lo mismo: sus sucursales no tienen asistente. El límite del
+# asistente en línea lo pone el superadmin a mano (tenants.online_conv_limit).
+PLAN_LIMITS = {"esencial": 500, "pro": 1500, "escala": 3000, "quoting": 0, "en_linea": 0}
 
 
 def features_for(plan: str | None) -> list[str]:
@@ -113,8 +136,8 @@ def has(plan: str | None, feature: str) -> bool:
 
 if __name__ == "__main__":
     # Self-check offline: la tabla confirmada y las funciones derivadas.
-    assert set(PLAN_FEATURES) == set(PLAN_LIMITS) == {"esencial", "pro", "escala", "quoting"}
-    assert PLAN_LIMITS == {"esencial": 500, "pro": 1500, "escala": 3000, "quoting": 0}
+    assert set(PLAN_FEATURES) == set(PLAN_LIMITS) == {"esencial", "pro", "escala", "quoting", "en_linea"}
+    assert PLAN_LIMITS == {"esencial": 500, "pro": 1500, "escala": 3000, "quoting": 0, "en_linea": 0}
 
     # Todos los planes declaran exactamente las mismas llaves — un plan al que se
     # le olvida una feature nueva daría False por KeyError silencioso en .get().
@@ -129,9 +152,11 @@ if __name__ == "__main__":
     assert limits_for("pro") == {"max_stores": 5, "max_admin_users": 3}
     assert limits_for("escala") == {"max_stores": None, "max_admin_users": None}
 
-    # Los dos productos son mutuamente excluyentes hoy, y cada plan trae uno.
+    # Los dos productos son mutuamente excluyentes hoy: a lo más uno por plan
+    # (`en_linea` no trae ninguno — su producto se prende por tenant, no por plan).
     for nombre, flags in PLAN_FEATURES.items():
-        assert flags["assistant"] != flags["quoting"], f"{nombre} trae los dos productos o ninguno"
+        assert not (flags["assistant"] and flags["quoting"]), f"{nombre} trae los dos productos"
+    assert not has("en_linea", "assistant") and not has("en_linea", "quoting")
 
     assert has("quoting", "quoting") and not has("quoting", "assistant")
     assert has("pro", "assistant") and not has("pro", "quoting")

@@ -136,7 +136,8 @@ async def _store_id(tenant: dict, pedido: str | None) -> str:
             raise HTTPException(403, "esa tienda no es de tu tenant")
         return str(row["id"])
     row = await db.query_one(
-        "SELECT id FROM stores WHERE tenant_id = %s ORDER BY created_at LIMIT 1", (tenant["id"],)
+        "SELECT id FROM stores WHERE tenant_id = %s AND kind = 'tienda' ORDER BY created_at LIMIT 1",
+        (tenant["id"],),
     )
     if row is None:
         raise HTTPException(400, "no hay ninguna tienda con catálogo — sube tu catálogo primero")

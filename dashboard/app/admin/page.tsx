@@ -20,7 +20,7 @@ import {
 // límite de su plan. El admin solo VE esto — el que sube de plan es el superadmin
 // (/superadmin/[tid]).
 type Me = { email: string; role: string; tenant: string | null; plan: string | null; features: string[] };
-type Usage = { store_name: string; mes: string; conversaciones: number; limite: number; pct: number };
+type Usage = { store_name: string; mes: string; conversaciones: number; limite: number | null; pct: number };
 
 export default async function AdminPage() {
   let me: Me | null = null;
@@ -88,7 +88,7 @@ export default async function AdminPage() {
                         <TableRow key={u.store_name}>
                           <TableCell className="font-medium">{u.store_name}</TableCell>
                           <TableCell>{u.conversaciones}</TableCell>
-                          <TableCell>{u.limite}</TableCell>
+                          <TableCell>{u.limite ?? "Sin límite"}</TableCell>
                           <TableCell>
                             {u.pct}%
                             {u.pct >= 80 && (

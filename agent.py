@@ -78,6 +78,14 @@ class Store:
     # Fichas técnicas en PDF asignadas a esta tienda (M13): [{id, marca, titulo}]. Solo los
     # títulos; las páginas se leen con consultar_fichas. Vacío en tests/notebook.
     documentos: list = field(default_factory=list)
+    # M14: "tienda" (QR en el pasillo) u "online" (asistente en línea, <slug>.altavision.ai).
+    # `online` trae su configuración (db._online_config): sucursales de recogida, envío,
+    # tiempos, contacto. Vacío en una sucursal.
+    channel: str = "tienda"
+    online: dict = field(default_factory=dict)
+    # De qué tienda(s) sale el catálogo: [id] en una sucursal; en el en línea depende de
+    # catalog_mode (su propio CSV, el de una sucursal o el de todas).
+    catalog_ids: list = field(default_factory=list)
 
 
 def build_system_store(store: Store) -> str:
@@ -90,6 +98,14 @@ def build_system_store(store: Store) -> str:
     # Igual que <business>: sin fichas asignadas, sin bloque.
     fichas = "".join(f"- {d['marca']} — {d['titulo']}\n" for d in store.documentos)
     fichas = f"\n<fichas_disponibles>\n{fichas}</fichas_disponibles>\n" if fichas else ""
+    if store.channel == "online":
+        return f"""<store_profile>
+Store: {store.name}. Customers reach you online, from home, through the store's link — they are not in the store.
+Language: {store.language}
+{negocio}{fichas}
+{_pedidos_en_linea(store.online)}
+</store_profile>
+"""
     return f"""<store_profile>
 Store: {store.name}, located at {store.location}. Customers reach you by scanning a QR code in the store.
 Language: {store.language}
@@ -97,6 +113,38 @@ Language: {store.language}
 {store.store_map}
 </store_profile>
 """
+
+
+def _dias(rango):
+    a, b = rango
+    return f"{a} days" if a == b else f"{a}-{b} days"
+
+
+def _pedidos_en_linea(online: dict) -> str:
+    """M14: lo que el asistente en línea sabe de recoger, envío y contacto — en vez del mapa
+    de pasillos de una sucursal. Mismos bytes mientras no cambie la configuración (caché)."""
+    sucursales = "".join(
+        f"- {s['name']}" + (f", {s['location']}" if s.get("location") else "")
+        + (f" (hours: {s['hours']})" if s.get("hours") else "") + "\n"
+        for s in online.get("pickup_stores", [])
+    )
+    if online.get("shipping"):
+        gratis = f", free on orders from ${online['free_shipping_from']:,.2f}" if online.get("free_shipping_from") else ""
+        cobertura = f" Coverage: {online['shipping_coverage']}." if online.get("shipping_coverage") else ""
+        envio = (f"Home delivery: ${online['shipping_cost']:,.2f}{gratis}; arrives in "
+                 f"{_dias(online['shipping_days'])}; paid by card only.{cobertura}")
+    else:
+        envio = "No home delivery: pickup only."
+    extra = "".join(
+        f"{etiqueta}: {online[k]}\n" for k, etiqueta in (("hours", "Store hours"), ("contact_phone", "Phone"))
+        if online.get(k)
+    )
+    return f"""<online_orders>
+There is no aisle map: never say where something is in a store. Customers add products to the cart and choose pickup or delivery there; the cart shows the costs.
+Pickup at:
+{sucursales}Pickup ready in {_dias(online.get("pickup_days", [0, 1]))}; pay at pickup or by card.
+{envio}
+{extra}</online_orders>"""
 
 
 def build_special_request(store: Store) -> str:
@@ -737,6 +785,7 @@ RESPUESTAS = {
     },
 }
 # `mostrador` = se cobra al recoger; `pagada`/`sin_pagar` = pagó (o no) con el link de NetPay.
+# `es_online`/`en_online` (M14): lo que cambia en el asistente en línea — ver _textos.
 ORDEN = {
     "es": {"mostrador": "Tu orden #{number} ({total}) está lista. Pasa al mostrador con tu número.",
            "pagada": "Tu orden #{number} ya está pagada. Pasa al mostrador con tu folio y recoge tus cosas.",
@@ -746,7 +795,31 @@ ORDEN = {
            "pagada": "Your order #{number} is paid. Go to the counter with your number and pick up your things.",
            "sin_pagar": "We haven't received the payment for your order #{number} ({total}) yet. Use the «Pay» button above.",
            "sin_orden": "You don't have an order yet: add products with «Add» and tap the cart."},
+    "es_online": {"mostrador": "Tu pedido #{number} ({total}) quedó registrado. Recógelo y págalo en la sucursal con tu número.",
+                  "pagada": "Tu pedido #{number} ya está pagado. Recógelo en la sucursal con tu número.",
+                  "pagada_envio": "Tu pedido #{number} ya está pagado. Te avisamos por correo o teléfono cuando salga."},
+    "en_online": {"mostrador": "Your order #{number} ({total}) is placed. Pick it up and pay at the store with your number.",
+                  "pagada": "Your order #{number} is paid. Pick it up at the store with your number.",
+                  "pagada_envio": "Your order #{number} is paid. We'll let you know by email or phone when it ships."},
 }
+
+
+def _textos(tabla, store):
+    """tabla[idioma], con lo del asistente en línea encima ("es_online"/"en_online") cuando el
+    cliente no está en la tienda: ahí "pasa al mostrador" no aplica."""
+    idioma = _idioma(store)
+    if store.channel != "online":
+        return tabla[idioma]
+    return {**tabla[idioma], **tabla.get(f"{idioma}_online", {})}
+
+
+def _contacto(store):
+    """A dónde manda el asistente en línea lo que no resuelve: el teléfono de la configuración,
+    o la sucursal si no puso uno."""
+    tel = store.online.get("contact_phone")
+    if _idioma(store) == "es":
+        return f"llámanos o escríbenos al {tel}" if tel else "pregunta en la sucursal cuando vengas"
+    return f"call or text us at {tel}" if tel else "ask at the store when you come by"
 
 VENDEDOR = {
     "es": {
@@ -773,6 +846,31 @@ VENDEDOR = {
         "no_lo_tenemos": ["I couldn't find that in our catalog.",
                           "Ask at the counter: they can help you find an alternative."],
         "garantia": ["For warranty questions, talk to one of our employees at the counter.",
+                     "They'll tell you what it covers and how to claim it."],
+    },
+    # En línea: {contacto} sale de _contacto(store).
+    "es_online": {
+        "diagnostico": ["Para eso te conviene hablar con uno de nuestros vendedores: {contacto}.",
+                        "Ellos te ayudan a encontrar la causa y a llevarte todo lo que necesitas.",
+                        "Si ya sabes qué producto buscas, dime y te lo muestro."],
+        "trabajo_manual": ["Eso ya no lo puedo hacer yo desde aquí, pero en la tienda te lo preparan: {contacto}."],
+        "sin_dato": ["No encontré en la ficha del fabricante cuánto rinde, y no te quiero dar un número inventado.",
+                     "Para calcular cuánto llevar, {contacto}."],
+        "no_lo_tenemos": ["No encontré eso en nuestro catálogo.",
+                          "Para buscar una alternativa, {contacto}."],
+        "garantia": ["Para temas de garantía, {contacto}.",
+                     "Ahí te dicen qué cubre y cómo hacerla válida."],
+    },
+    "en_online": {
+        "diagnostico": ["For that, it's best to talk to one of our salespeople: {contacto}.",
+                        "They'll help you find the cause and get everything you need.",
+                        "If you already know what product you need, tell me and I'll show it to you."],
+        "trabajo_manual": ["I can't do that from here, but the store can prepare it for you: {contacto}."],
+        "sin_dato": ["I couldn't find the coverage on the manufacturer's sheet, and I don't want to give you a made-up number.",
+                     "To work out how much to take, {contacto}."],
+        "no_lo_tenemos": ["I couldn't find that in our catalog.",
+                          "To find an alternative, {contacto}."],
+        "garantia": ["For warranty questions, {contacto}.",
                      "They'll tell you what it covers and how to claim it."],
     },
 }
@@ -810,6 +908,12 @@ FICHA = {
            "tarjetas": "What you need:",
            "no_en_catalogo": "I couldn't find it in our catalog right now, but you can ask at the counter if it "
                              "can be ordered."},
+    "es_online": {"intro_sin_tarjetas": "No encontré estos productos en el catálogo, pero aquí está la guía del "
+                                        "fabricante. Te recomiendo hablar con uno de nuestros vendedores: {contacto}.",
+                  "no_en_catalogo": "No lo encontré actualmente en el catálogo. Para saber si se puede pedir, {contacto}."},
+    "en_online": {"intro_sin_tarjetas": "I couldn't find these products in our catalog, but here's the manufacturer's "
+                                        "guide. I recommend talking to one of our salespeople: {contacto}.",
+                  "no_en_catalogo": "I couldn't find it in our catalog right now. To ask if it can be ordered, {contacto}."},
 }
 MAX_CITAS = 4  # capa base + 2a capa + acabado + resanador: los pasos que aplican, aunque sigan en otra página
 LARGO_DESCRIPCION = 150  # caracteres: una frase corta en la tarjeta
@@ -838,6 +942,8 @@ RENDIMIENTO = {
            "cantidad": "For {medida}{manos} you need {n}, according to the {marca} guide:",
            "manos": " with {manos} coat(s)",
            "sin_cuenta": "To know how many to take, ask one of our salespeople at the counter."},
+    "es_online": {"sin_cuenta": "Para saber cuántos llevar, {contacto}."},
+    "en_online": {"sin_cuenta": "To know how many to take, {contacto}."},
 }
 
 # Lo que el cliente ya no ve cuando un tool rechaza algo: empieza igual en todos los errores.
@@ -1090,10 +1196,11 @@ async def responder(store, motivo, buscar_orden=None, turno=None):
         orden = await buscar_orden() if buscar_orden else None
         if not orden:
             return _fin([ORDEN[idioma]["sin_orden"]])
-        if orden.get("payment") == "link":
-            plantilla = ORDEN[idioma]["pagada" if orden.get("paid") else "sin_pagar"]
+        textos = _textos(ORDEN, store)
+        if orden.get("payment") == "link" and orden.get("paid"):
+            plantilla = textos["pagada_envio" if orden.get("fulfillment") == "envio" else "pagada"]
         else:
-            plantilla = ORDEN[idioma]["mostrador"]
+            plantilla = textos["sin_pagar" if orden.get("payment") == "link" else "mostrador"]
         return _fin([plantilla.format(number=orden["number"], total=f"${float(orden['total']):,.2f}")])
     if motivo not in RESPUESTAS[idioma]:
         raise ValueError(NADA_SE_MANDO + f"Unknown motivo {motivo!r}. Use one of: "
@@ -1110,7 +1217,7 @@ def mandar_a_vendedor(store, motivo, turno=None):
     Sin `turno` (el respaldo de mandar_a_vendedor_con_ficha) no se revisa.
     ponytail: cuenta una consultar_fichas en la misma respuesta, aunque el modelo todavía no
     haya leído lo que regresó."""
-    textos = VENDEDOR[_idioma(store)]
+    textos = _textos(VENDEDOR, store)
     if motivo not in textos:
         raise ValueError(NADA_SE_MANDO + f"Unknown motivo {motivo!r}. Use one of: {', '.join(textos)}.")
     if motivo == "diagnostico" and store.documentos and turno is not None and not turno["consulto_fichas"]:
@@ -1124,7 +1231,7 @@ def mandar_a_vendedor(store, motivo, turno=None):
         raise ValueError(NADA_SE_MANDO + f"You already picked page {elegida['pagina']} of «{elegida['titulo']}» "
                          "for this customer. Send it with `mandar_a_vendedor_con_ficha` — fix the quotes the error "
                          "told you about; after 3 tries the app sends the guide without them.")
-    return _fin(textos[motivo], handoff=True)
+    return _fin([t.format(contacto=_contacto(store)) for t in textos[motivo]], handoff=True)
 
 
 # Nombres de producto (B): "selotex" es SELLOTEX (0.93 de parecido), pero "selloflex" no (0.82):
@@ -1605,7 +1712,7 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
 
     def con_guia(citas=(), paginas=(), nota=""):
         intro = "intro_sin_citas" if not citas else "intro" if tarjetas else "intro_sin_tarjetas"
-        linea = FICHA[idioma][intro].format(nota=f" {nota}" if nota else "")
+        linea = _textos(FICHA, store)[intro].format(nota=f" {nota}" if nota else "", contacto=_contacto(store))
         return _fin([linea], handoff=True, guia=_guia(pag, idioma, citas, bool(tarjetas), riesgosas=riesgosas if citas else (),
                                                       paginas=paginas), cards=tarjetas)
 
@@ -1709,7 +1816,7 @@ async def mandar_a_vendedor_con_ficha(store, turno, documento_id, pagina, citas,
     # La variante que dice la guía y la tienda no tiene: tarjeta sin sku ni precio (sin carrito), con
     # el nombre como lo escribe la guía. El aviso va en aviso_stock: chat.html ya lo pinta en amarillo.
     tarjetas += [{"type": "product_card", "sku": None, "nombre": n, "texto": "", "precio": None, "imagen": None,
-                  "aviso_stock": FICHA[idioma]["no_en_catalogo"]}
+                  "aviso_stock": _textos(FICHA, store)["no_en_catalogo"].format(contacto=_contacto(store))}
                  for n in _variantes_que_no_hay(encontradas, store.catalog, vocab)]
     return con_guia(encontradas, paginas, _nota(nota, encontradas, vocab))
 
@@ -2025,7 +2132,7 @@ async def rendimiento(store, turno, sku, documento_id, pagina, cita, area=None, 
         return rechazo(f'"{encontrada}" can\'t be shown alone: read out of the guide, it could lead the customer '
                        "to do something dangerous. Quote the sentence that only states the yield.")
 
-    textos = RENDIMIENTO[idioma]
+    textos = _textos(RENDIMIENTO, store)
     guia = _guia(pag, idioma, [encontrada], aviso=False)
     intro = [textos["informar"].format(marca=pag["marca"])]
     # Sin la cuenta: la frase de la guía, y cuánto llevar lo calcula el mostrador. Se revisa también sin
@@ -2035,7 +2142,7 @@ async def rendimiento(store, turno, sku, documento_id, pagina, cita, area=None, 
     if por_que:
         log.info("rendimiento sin cuenta (%s): %r", por_que, encontrada[:80])
         tarjeta = await show_product_card(store, sku, "", persist_image=persist_image)
-        return _fin(intro, handoff=True, guia=guia, cards=[tarjeta], despues=[textos["sin_cuenta"]])
+        return _fin(intro, handoff=True, guia=guia, cards=[tarjeta], despues=[textos["sin_cuenta"].format(contacto=_contacto(store))])
     if area is None:
         tarjeta = await show_product_card(store, sku, "", persist_image=persist_image)
         return _fin(intro, guia=guia, cards=[tarjeta], despues=[UNIDADES[idioma].get(unidad, UNIDADES[idioma]["metros_cuadrados"])])
@@ -2339,7 +2446,9 @@ async def show_product_card(
         # (export sucio, conteo desfasado, material a granel) -- se deja agregar
         # al carrito siempre, y esto solo avisa que hay que confirmar en caja.
         "aviso_stock": (
-            "Sin existencia confirmada en sistema — disponible sujeto a confirmación en mostrador."
+            ("Sin existencia confirmada en sistema — disponible sujeto a confirmación de la tienda."
+             if store.channel == "online" else
+             "Sin existencia confirmada en sistema — disponible sujeto a confirmación en mostrador.")
             if not isinstance(row["stock"], (int, float)) or row["stock"] <= 0
             else None
         ),
@@ -3414,7 +3523,7 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
     if _GARANTIA in _fold(texto_usuario or ""):
         if log_event:
             await log_event("handoff", query=texto_usuario)
-        yield cerrar(VENDEDOR[idioma]["garantia"], [])
+        yield cerrar([t.format(contacto=_contacto(store)) for t in _textos(VENDEDOR, store)["garantia"]], [])
         return
 
     for _ in range(MAX_TURNS):

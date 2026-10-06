@@ -24,6 +24,7 @@ type Tenant = {
   store_count: number; // M9
   credits: number; // Q2 (solo aplica a plan quoting)
   features: string[]; // Q2 — qué producto trae, para no gatear por nombre de plan
+  online_enabled: boolean; // M14 — asistente en línea, se prende por tenant
   created_at: string;
 };
 
@@ -41,6 +42,7 @@ const PLAN_BADGE: Record<string, string> = {
   pro: "bg-accent-50 text-accent-700",
   escala: "bg-success-50 text-success-700",
   quoting: "bg-warning-50 text-warning-700",
+  en_linea: "bg-primary/10 text-primary",
 };
 
 function TenantCard({ tenant, pct, overdue }: { tenant: Tenant; pct: number; overdue: boolean }) {
@@ -55,8 +57,10 @@ function TenantCard({ tenant, pct, overdue }: { tenant: Tenant; pct: number; ove
           {/* El subdominio <slug>.altavision.ai es la entrada del asistente QR
               (chat.html) — un tenant de quoting no tiene esa puerta, así que
               mostrarlo ahí implicaría un link que no existe. */}
-          {tenant.features.includes("assistant") && (
-            <p className="truncate text-xs text-muted-foreground">{tenant.slug}.altavision.ai</p>
+          {(tenant.features.includes("assistant") || tenant.online_enabled) && (
+            <p className="truncate text-xs text-muted-foreground">
+              {tenant.slug}.altavision.ai{tenant.online_enabled && " · en línea"}
+            </p>
           )}
         </div>
         <span
@@ -197,6 +201,7 @@ export default async function SuperadminPage() {
                 <option value="pro">pro</option>
                 <option value="escala">escala</option>
                 <option value="quoting">quoting</option>
+                <option value="en_linea">solo en línea</option>
               </select>
               <Button type="submit" className="justify-self-start">
                 Crear

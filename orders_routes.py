@@ -23,20 +23,34 @@ antes que la orden; el chat consulta GET /public/orders/{id} hasta que el webhoo
 llave es del tenant (una cuenta NetPay para todas sus sucursales); cada orden sigue
 siendo de su sucursal. Una
 orden de link sin pagar no sale en el tablero.
+
+Asistente en línea (M14): la misma orden, desde la fila `kind='online'` del tenant, con
+`fulfillment` (recoger en una sucursal o envío a domicilio), datos de contacto, dirección,
+costo de envío, "necesito factura" y fecha estimada. `en_linea()` valida todo eso contra la
+configuración de la tienda (nunca contra lo que diga el cliente). Envío solo con link, y
+solo desde el en línea: el chat de sucursal no hace envíos. Los datos personales
+(`customer`, `shipping`) nunca salen por /public/*.
+El proveedor del link es el del tenant (pagos.py); hoy solo NetPay.
 """
+import io
 import logging
+import re
 import uuid
+from datetime import date, datetime, timedelta
 from typing import Literal
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from fastapi.responses import Response
+from pydantic import BaseModel, Field, field_validator
 
 import auth
 import coupons_routes
 import db
-import netpay
+import netpay  # solo para su ruta de aviso (/public/netpay); cobrar pasa por pagos.py
+import pagos
 
 log = logging.getLogger("altavision.orders")
 
@@ -51,12 +65,72 @@ class OrderItemIn(BaseModel):
     qty: int = Field(ge=1, le=99)
 
 
+def _solo_digitos(v: str) -> str:
+    return re.sub(r"\D", "", v or "")
+
+
+class CustomerIn(BaseModel):
+    """Quién compra en el asistente en línea. Teléfono de 10 dígitos (México), sin
+    importar cómo lo escriba ("614 123 4567", "(614)1234567")."""
+    nombre: str = Field(min_length=2, max_length=120)
+    telefono: str
+    correo: str = Field(max_length=200)
+
+    @field_validator("nombre")
+    @classmethod
+    def _nombre(cls, v):
+        return v.strip()
+
+    @field_validator("telefono")
+    @classmethod
+    def _telefono(cls, v):
+        d = _solo_digitos(v)
+        if len(d) != 10:
+            raise ValueError("el teléfono debe tener 10 dígitos")
+        return d
+
+    @field_validator("correo")
+    @classmethod
+    def _correo(cls, v):
+        v = v.strip()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", v):
+            raise ValueError("correo no válido")
+        return v
+
+
+class ShippingIn(BaseModel):
+    """Dirección de envío (México). Sin integración de paquetería: la tienda la lee en
+    Pedidos en línea y envía a mano."""
+    recibe: str = Field(min_length=2, max_length=120)
+    calle: str = Field(min_length=1, max_length=200)
+    num_ext: str = Field(min_length=1, max_length=20)
+    num_int: str | None = Field(None, max_length=20)
+    colonia: str = Field(min_length=1, max_length=120)
+    cp: str
+    municipio: str = Field(min_length=1, max_length=120)
+    estado: str = Field(min_length=1, max_length=60)
+    referencias: str | None = Field(None, max_length=300)
+
+    @field_validator("cp")
+    @classmethod
+    def _cp(cls, v):
+        if not re.fullmatch(r"\d{5}", (v or "").strip()):
+            raise ValueError("el código postal debe tener 5 dígitos")
+        return v.strip()
+
+
 class OrderIn(BaseModel):
     token: str
     session_id: str | None = None
     items: list[OrderItemIn] = Field(min_length=1, max_length=MAX_ITEMS)
     coupon: str | None = Field(None, max_length=40)
     pago: Literal["mostrador", "link"] = "mostrador"
+    # M14, solo el asistente en línea:
+    fulfillment: Literal["recoger", "envio"] = "recoger"
+    pickup_store_id: str | None = None
+    customer: CustomerIn | None = None
+    shipping: ShippingIn | None = None
+    needs_invoice: bool = False
 
 
 class CartAddIn(BaseModel):
@@ -93,6 +167,49 @@ def _total(lines: list[dict]) -> float:
     return round(sum(l["price"] * l["qty"] for l in lines), 2)
 
 
+def en_linea(store, body: OrderIn, productos: float, hoy: date) -> dict:
+    """Los campos extra de la orden (columnas de `orders`) según el canal. `productos` = lo que
+    se cobra de productos, ya con el cupón (el envío gratis se mide contra eso). Todo sale
+    de la configuración de la tienda (`store.online`, db._online_config); del cliente solo
+    se toma qué eligió y sus datos. ValueError -> 422.
+
+    Sucursal: nada de esto aplica — y un envío desde una sucursal se rechaza en vez de
+    ignorarse, para que un chat.html viejo o un curl no cree un pedido que nadie va a enviar.
+    ponytail: la fecha estimada cuenta días naturales, sin fines de semana ni festivos."""
+    if store.channel != "online":
+        if body.fulfillment != "recoger" or body.shipping or body.customer or body.needs_invoice:
+            raise ValueError("Los envíos y datos de entrega son solo del asistente en línea")
+        return {}
+    cfg = store.online
+    if body.customer is None:
+        raise ValueError("Faltan tus datos de contacto")
+    extra = {"fulfillment": body.fulfillment, "customer": body.customer.model_dump(),
+             "needs_invoice": body.needs_invoice}
+    if body.fulfillment == "envio":
+        if not cfg["shipping"]:
+            raise ValueError("Esta tienda no hace envíos")
+        if body.pago != "link":
+            raise ValueError("Los envíos solo se pagan con tarjeta")
+        if body.shipping is None:
+            raise ValueError("Falta la dirección de envío")
+        gratis = cfg["free_shipping_from"] is not None and productos >= cfg["free_shipping_from"]
+        extra.update(shipping=body.shipping.model_dump(), pickup_store_id=None,
+                     shipping_cost=0.0 if gratis else cfg["shipping_cost"])
+        dias = cfg["shipping_days"]
+    else:
+        ids = [s["id"] for s in cfg["pickup_stores"]]
+        if not ids:
+            raise ValueError("Esta tienda todavía no tiene sucursales para recoger")
+        # Sucursal fija: la de la configuración, diga lo que diga el cliente.
+        sucursal = ids[0] if cfg["pickup_mode"] == "fija" else body.pickup_store_id
+        if sucursal not in ids:
+            raise ValueError("Elige en qué sucursal recoges")
+        extra.update(shipping=None, pickup_store_id=sucursal, shipping_cost=0.0)
+        dias = cfg["pickup_days"]
+    extra.update(eta_from=hoy + timedelta(days=dias[0]), eta_to=hoy + timedelta(days=dias[1]))
+    return extra
+
+
 @public_router.post("/public/orders", status_code=201)
 async def create_order(body: OrderIn, request: Request):
     store, suspended = await db.load_store_by_token(body.token)
@@ -105,31 +222,40 @@ async def create_order(body: OrderIn, request: Request):
     except ValueError as e:
         raise HTTPException(422, str(e))
     subtotal = _total(lines)
+    hoy = coupons_routes.hoy(store.timezone)
     coupon, discount = None, 0.0
     if body.coupon:
         coupon = await coupons_routes.buscar(store.id, body.coupon)
         try:
-            discount = coupons_routes.descuento(coupon, lines, coupons_routes.hoy(store.timezone))
+            discount = coupons_routes.descuento(coupon, lines, hoy)
         except ValueError as e:
             # 409 y no 422: chat.html distingue "el cupón ya no aplica" (lo quita y
             # avisa) de un carrito inválido.
             raise HTTPException(409, str(e))
-    total = round(subtotal - discount, 2)
+    try:
+        extra = en_linea(store, body, round(subtotal - discount, 2), hoy)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    # El cupón descuenta productos; el envío se suma después.
+    total = round(subtotal - discount + extra.get("shipping_cost", 0.0), 2)
     order_id, session, pay_url = None, None, None
     if body.pago == "link":
-        # El link va ANTES que la orden: si NetPay falla no se gasta folio ni cupón.
+        # El link va ANTES que la orden: si el proveedor falla no se gasta folio ni cupón.
         order_id = str(uuid.uuid4())
         chat = _origen_del_chat(request.headers.get("origin"))
         session, pay_url = await _crear_link(store, chat, body.token, order_id, total)
     try:
         row = await db.create_order(
             store.id, body.session_id, lines, total, coupon, discount,
-            order_id=order_id, payment=body.pago, netpay_session_id=session,
+            order_id=order_id, payment=body.pago, netpay_session_id=session, extra=extra,
         )
     except LookupError as e:
         raise HTTPException(409, str(e))
     return {"id": str(row["id"]), "number": row["number"], "total": float(row["total"]),
-            "discount": float(row["discount"]), "pay_url": pay_url}
+            "discount": float(row["discount"]), "pay_url": pay_url,
+            "fulfillment": extra.get("fulfillment", "recoger"),
+            "shipping_cost": extra.get("shipping_cost", 0.0),
+            "eta_from": extra.get("eta_from"), "eta_to": extra.get("eta_to")}
 
 
 def _origen_del_chat(origin: str | None) -> str:
@@ -146,17 +272,21 @@ def _origen_del_chat(origin: str | None) -> str:
 
 async def _crear_link(store, chat: str, token: str, order_id: str, total: float) -> tuple[str, str]:
     row = await db.query_one(
-        "SELECT t.netpay_secret FROM stores s JOIN tenants t ON t.id = s.tenant_id WHERE s.id = %s",
+        "SELECT t.payment_provider, t.netpay_secret FROM stores s JOIN tenants t ON t.id = s.tenant_id"
+        " WHERE s.id = %s",
         (store.id,),
     )
-    if not row or row["netpay_secret"] is None:
+    secreto = pagos.llave(row) if row else None
+    if secreto is None:
         raise HTTPException(409, "Esta tienda no tiene pago con tarjeta")
-    # NetPay regresa al cliente al chat; chat.html lee ?orden= y muestra el ticket.
+    prov = pagos.proveedor(row["payment_provider"])
+    # El proveedor regresa al cliente al chat; chat.html lee ?orden= y muestra el ticket.
+    # El en línea también tiene token (su fila de stores), así que la misma ruta sirve.
     regreso = f"{chat}/{token}?orden={order_id}"
     try:
-        return await netpay.crear_link(netpay.descifrar(row["netpay_secret"]), order_id, total, store.name, regreso)
-    except (netpay.NetPayError, RuntimeError) as e:
-        log.warning("netpay crear_link tienda=%s: %s", store.id, e)
+        return await prov.crear_link(prov.descifrar(secreto), order_id, total, store.name, regreso)
+    except (prov.Error, RuntimeError) as e:
+        log.warning("%s crear_link tienda=%s: %s", row["payment_provider"], store.id, e)
         raise HTTPException(502, "No se pudo crear el link de pago. Intenta de nuevo o paga en mostrador.")
 
 
@@ -176,7 +306,9 @@ async def order_status(order_id: str, t: str):
     if store is None:
         raise HTTPException(404, "tienda no encontrada")
     row = await db.query_one(
-        "SELECT number, total, discount, coupon_code, lines, payment, paid_at IS NOT NULL AS paid"
+        "SELECT number, total, discount, coupon_code, lines, payment, paid_at IS NOT NULL AS paid,"
+        "       fulfillment, shipping_cost, eta_from, eta_to,"  # M14; nunca customer/shipping
+        "       (SELECT name FROM stores WHERE id = pickup_store_id) AS pickup_store"
         "  FROM orders WHERE id = %s AND store_id = %s",
         (_uuid(order_id), store.id),
     )
@@ -184,7 +316,8 @@ async def order_status(order_id: str, t: str):
         raise HTTPException(404, "orden no encontrada")
     # lines/discount: el chat arma el ticket aunque NetPay lo regrese a una pestaña nueva
     # (el carrito vivía en memoria de la otra).
-    return {**row, "total": float(row["total"]), "discount": float(row["discount"])}
+    return {**row, "total": float(row["total"]), "discount": float(row["discount"]),
+            "shipping_cost": float(row["shipping_cost"])}
 
 
 @public_router.post("/public/netpay/{tenant_id}")
@@ -281,20 +414,141 @@ async def stats(user: dict = Depends(auth.require_admin), tenant_id: str | None 
     )
 
 
+# Columnas de una orden para los tableros. `store_name` es dónde se entrega: la sucursal
+# de recogida si es del en línea (M14), la propia si es de una sucursal.
+_ORDER_COLS = (
+    "o.id, o.number, o.lines, o.total, o.coupon_code, o.discount, o.status, o.taken_by, o.taken_at,"
+    " o.completed_at, o.created_at, o.payment, o.paid_at, coalesce(ps.name, s.name) AS store_name,"
+    " s.kind = 'online' AS en_linea, o.fulfillment, o.customer, o.needs_invoice, o.eta_from, o.eta_to"
+)
+_ORDER_FROM = (
+    "  FROM orders o JOIN stores s ON s.id = o.store_id"
+    "  LEFT JOIN stores ps ON ps.id = o.pickup_store_id"
+)
+
+
 @router.get("")
 async def list_orders(user: dict = Depends(auth.current_user), tenant_id: str | None = Query(None)):
     # Órdenes activas + completadas del último día — el tablero no necesita
     # arrastrar el historial completo (eso es cosa de /stats).
+    # M14: los pedidos en línea para recoger también salen aquí (se entregan en el mostrador);
+    # los de envío solo en Pedidos en línea.
     tid = await _tenant_id(user, tenant_id)
     return await db.query(
-        "SELECT o.id, o.number, o.lines, o.total, o.coupon_code, o.discount, o.status, o.taken_by, o.taken_at,"
-        "       o.completed_at, o.created_at, o.payment, o.paid_at, s.name AS store_name"
-        "  FROM orders o JOIN stores s ON s.id = o.store_id"
-        " WHERE s.tenant_id = %s"
+        f"SELECT {_ORDER_COLS}{_ORDER_FROM}"
+        " WHERE s.tenant_id = %s AND o.fulfillment = 'recoger'"
         "   AND NOT (o.payment = 'link' AND o.paid_at IS NULL)"  # link sin pagar: aún no existe para el mostrador
         "   AND (o.status <> 'completed' OR o.completed_at >= now() - interval '1 day')"
         " ORDER BY o.created_at",
         (tid,),
+    )
+
+
+async def _pedidos_en_linea(tid: str, from_: str | None, to: str | None) -> tuple[list, str]:
+    """Pedidos del asistente en línea en el rango (por fecha de creación, en la zona del en
+    línea), los más nuevos primero. Sin los de link sin pagar: igual que en el mostrador,
+    no existen hasta que se paga. Regresa (pedidos, zona)."""
+    tienda = await db.query_one(
+        "SELECT id, timezone FROM stores WHERE tenant_id = %s AND kind = 'online'", (tid,)
+    )
+    if tienda is None:
+        return [], "America/Mexico_City"
+    zona = tienda["timezone"]
+    hoy = datetime.now(ZoneInfo(zona)).date()
+    try:
+        hasta = date.fromisoformat(to) if to else hoy
+        desde = date.fromisoformat(from_) if from_ else hasta - timedelta(days=30)
+    except ValueError:
+        raise HTTPException(400, "fecha inválida (usa AAAA-MM-DD)")
+    filas = await db.query(
+        f"SELECT {_ORDER_COLS}, o.shipping, o.shipping_cost, o.carrier, o.tracking{_ORDER_FROM}"
+        " WHERE o.store_id = %s AND NOT (o.payment = 'link' AND o.paid_at IS NULL)"
+        "   AND (o.created_at AT TIME ZONE %s)::date BETWEEN %s AND %s"
+        " ORDER BY o.created_at DESC",
+        (tienda["id"], zona, desde, hasta),
+    )
+    return filas, zona
+
+
+@router.get("/online")
+async def list_online_orders(
+    user: dict = Depends(auth.current_user), tenant_id: str | None = Query(None),
+    from_: str | None = Query(None, alias="from"), to: str | None = None,
+):
+    """Pedidos en línea (M14). Admin y empleados: los empleados los preparan y envían."""
+    tid = await _tenant_id(user, tenant_id)
+    filas, zona = await _pedidos_en_linea(tid, from_, to)
+    return {"timezone": zona, "orders": filas}
+
+
+ESTADOS = {"recoger": {"pending": "Nuevo", "taken": "Preparando", "completed": "Entregado"},
+           "envio": {"pending": "Nuevo", "taken": "Preparando", "completed": "Enviado"}}
+
+
+def _filas_excel(pedidos: list, zona: str) -> list[list]:
+    """Una fila por pedido, en el orden de COLUMNAS_EXCEL. Puro (sin DB) para el self-check."""
+    filas = []
+    for o in pedidos:
+        c = o.get("customer") or {}
+        e = o.get("shipping") or {}
+        envio = o["fulfillment"] == "envio"
+        direccion = ", ".join(x for x in (
+            f"{e.get('calle', '')} {e.get('num_ext', '')}".strip() + (f" int. {e['num_int']}" if e.get("num_int") else ""),
+            e.get("colonia"), f"CP {e['cp']}" if e.get("cp") else None, e.get("municipio"), e.get("estado"),
+        ) if x)
+        filas.append([
+            o["number"],
+            o["created_at"].astimezone(ZoneInfo(zona)).strftime("%Y-%m-%d %H:%M"),
+            "Envío" if envio else "Recoger",
+            "" if envio else o["store_name"],
+            "Pagado" if o["paid_at"] else "Paga en tienda",
+            ESTADOS[o["fulfillment"]][o["status"]],
+            "Sí" if o["needs_invoice"] else "No",
+            c.get("nombre", ""), c.get("telefono", ""), c.get("correo", ""),
+            e.get("recibe", ""), direccion, e.get("referencias") or "",
+            ", ".join(f"{l['qty']} x {l['name']} ({l['sku']})" for l in o["lines"]),
+            float(o["total"]) - float(o["shipping_cost"]) + float(o["discount"]),
+            float(o["discount"]), float(o["shipping_cost"]), float(o["total"]),
+            o["eta_from"].isoformat() if o["eta_from"] else "",
+            o["eta_to"].isoformat() if o["eta_to"] else "",
+            o.get("carrier") or "", o.get("tracking") or "",
+        ])
+    return filas
+
+
+COLUMNAS_EXCEL = [
+    "Folio", "Fecha", "Entrega", "Sucursal de recogida", "Pago", "Estado", "Requiere factura",
+    "Cliente", "Teléfono", "Correo", "Recibe", "Dirección", "Referencias", "Productos",
+    "Subtotal", "Descuento", "Envío", "Total", "Entrega desde", "Entrega hasta", "Paquetería", "Guía",
+]
+
+
+@router.get("/online.xlsx")
+async def export_online_orders(
+    user: dict = Depends(auth.current_user), tenant_id: str | None = Query(None),
+    from_: str | None = Query(None, alias="from"), to: str | None = None,
+):
+    """Los mismos pedidos de /online, en Excel (openpyxl). Declarado antes de /{order_id}/..."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+
+    tid = await _tenant_id(user, tenant_id)
+    pedidos, zona = await _pedidos_en_linea(tid, from_, to)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Pedidos en línea"
+    ws.append(COLUMNAS_EXCEL)
+    for fila in _filas_excel(pedidos, zona):
+        ws.append(fila)
+    for celda in ws[1]:
+        celda.font = Font(bold=True)
+    ws.freeze_panes = "A2"
+    out = io.BytesIO()
+    wb.save(out)
+    return Response(
+        out.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="pedidos-en-linea.xlsx"'},
     )
 
 
@@ -324,20 +578,29 @@ async def take_order(
     return row
 
 
+class CompleteIn(BaseModel):
+    # M14: al marcar "Enviado" un pedido de envío, paquetería y guía opcionales.
+    carrier: str | None = Field(None, max_length=60)
+    tracking: str | None = Field(None, max_length=80)
+
+
 @router.post("/{order_id}/complete")
 async def complete_order(
-    order_id: str, user: dict = Depends(auth.current_user), tenant_id: str | None = Query(None)
+    order_id: str, user: dict = Depends(auth.current_user), tenant_id: str | None = Query(None),
+    body: CompleteIn | None = None,
 ):
     # Un user solo completa lo que él tomó; un admin/superadmin completa
     # cualquiera (mismo criterio de "el admin también puede tomar/completar").
     tid = await _tenant_id(user, tenant_id)
     is_admin = user["role"] in ("admin", "superadmin")
     row = await db.query_one(
-        "UPDATE orders o SET status = 'completed', completed_at = now()"
+        "UPDATE orders o SET status = 'completed', completed_at = now(),"
+        " carrier = %s, tracking = %s"
         " FROM stores s WHERE o.id = %s AND o.store_id = s.id AND s.tenant_id = %s"
         "   AND o.status = 'taken' AND (o.taken_by = %s OR %s)"
         " RETURNING o.id, o.number, o.status",
-        (order_id, tid, user["email"], is_admin),
+        ((body and (body.carrier or "").strip()) or None, (body and (body.tracking or "").strip()) or None,
+         order_id, tid, user["email"], is_admin),
     )
     if row is None:
         exists = await db.query_one(
@@ -417,5 +680,81 @@ if __name__ == "__main__":
             raise SystemExit(f"CartAddIn aceptó algo inválido: {bad}")
         except pydantic.ValidationError:
             pass
+
+    # M14 — en_linea: todo sale de la configuración, nada del cliente.
+    from types import SimpleNamespace
+
+    cfg = {"pickup_mode": "elige", "pickup_stores": [{"id": "A"}, {"id": "B"}], "pickup_days": [0, 1],
+           "shipping": True, "shipping_cost": 99.0, "free_shipping_from": 1000.0, "shipping_days": [2, 5]}
+    online = SimpleNamespace(channel="online", online=cfg)
+    tienda = SimpleNamespace(channel="tienda", online={})
+    cliente = {"nombre": "Ana", "telefono": "(614) 123-4567", "correo": "ana@x.mx"}
+    casa = {"recibe": "Ana", "calle": "Juárez", "num_ext": "10", "colonia": "Centro", "cp": "31000",
+            "municipio": "Chihuahua", "estado": "Chihuahua"}
+    hoy = date(2026, 10, 5)
+
+    def pedido(**kw):
+        return OrderIn(token="t", items=items, **kw)
+
+    assert en_linea(tienda, pedido(), 500, hoy) == {}
+    for malo in (pedido(fulfillment="envio", pago="link", shipping=casa), pedido(customer=cliente)):
+        try:
+            en_linea(tienda, malo, 500, hoy)
+            raise SystemExit("una sucursal aceptó datos de entrega")
+        except ValueError:
+            pass
+
+    x = en_linea(online, pedido(customer=cliente, pickup_store_id="B", needs_invoice=True), 500, hoy)
+    assert x["pickup_store_id"] == "B" and x["shipping_cost"] == 0 and x["needs_invoice"]
+    assert x["customer"]["telefono"] == "6141234567"
+    assert (x["eta_from"], x["eta_to"]) == (date(2026, 10, 5), date(2026, 10, 6))
+    # Fija: la sucursal de la configuración aunque el cliente mande otra.
+    fija = SimpleNamespace(channel="online", online={**cfg, "pickup_mode": "fija", "pickup_stores": [{"id": "A"}]})
+    assert en_linea(fija, pedido(customer=cliente, pickup_store_id="B"), 500, hoy)["pickup_store_id"] == "A"
+
+    x = en_linea(online, pedido(customer=cliente, fulfillment="envio", pago="link", shipping=casa), 500, hoy)
+    assert x["shipping_cost"] == 99.0 and x["pickup_store_id"] is None and x["eta_to"] == date(2026, 10, 10)
+    assert en_linea(online, pedido(customer=cliente, fulfillment="envio", pago="link", shipping=casa),
+                    1000, hoy)["shipping_cost"] == 0.0, "envío gratis desde $1000"
+    sin_envio = SimpleNamespace(channel="online", online={**cfg, "shipping": False})
+    for tienda_, malo in (
+        (online, pedido(fulfillment="envio", pago="link", shipping=casa)),                    # sin datos
+        (online, pedido(customer=cliente, fulfillment="envio", shipping=casa)),               # envío en mostrador
+        (online, pedido(customer=cliente, fulfillment="envio", pago="link")),                 # sin dirección
+        (online, pedido(customer=cliente, pickup_store_id="Z")),                              # sucursal ajena
+        (sin_envio, pedido(customer=cliente, fulfillment="envio", pago="link", shipping=casa)),
+    ):
+        try:
+            en_linea(tienda_, malo, 500, hoy)
+            raise SystemExit(f"en_linea aceptó {malo}")
+        except ValueError:
+            pass
+    for malo in ({**cliente, "telefono": "123"}, {**cliente, "correo": "ana"}):
+        try:
+            CustomerIn(**malo)
+            raise SystemExit(f"CustomerIn aceptó {malo}")
+        except pydantic.ValidationError:
+            pass
+    try:
+        ShippingIn(**{**casa, "cp": "3100"})
+        raise SystemExit("ShippingIn aceptó un CP de 4 dígitos")
+    except pydantic.ValidationError:
+        pass
+
+    # Excel: una fila por pedido, alineada con las columnas.
+    from datetime import timezone as tz
+    fila = _filas_excel([{
+        "number": 7, "created_at": datetime(2026, 10, 5, 18, 0, tzinfo=tz.utc), "fulfillment": "envio",
+        "store_name": "En línea", "paid_at": datetime(2026, 10, 5, tzinfo=tz.utc), "status": "completed",
+        "needs_invoice": True, "customer": x["customer"], "shipping": {**casa, "num_int": "B"},
+        "lines": [{"sku": "PT-1", "name": "Pintura", "qty": 2, "price": 250.0}],
+        "total": 549.0, "shipping_cost": 99.0, "discount": 50.0,
+        "eta_from": date(2026, 10, 7), "eta_to": date(2026, 10, 10), "carrier": "DHL", "tracking": "123",
+    }], "America/Chihuahua")[0]
+    assert len(fila) == len(COLUMNAS_EXCEL)
+    d = dict(zip(COLUMNAS_EXCEL, fila))
+    assert d["Fecha"] == "2026-10-05 12:00" and d["Entrega"] == "Envío" and d["Estado"] == "Enviado"
+    assert d["Requiere factura"] == "Sí" and d["Subtotal"] == 500.0 and d["Envío"] == 99.0
+    assert d["Dirección"] == "Juárez 10 int. B, Centro, CP 31000, Chihuahua, Chihuahua", d["Dirección"]
 
     print("orders_routes offline OK")

@@ -4,7 +4,7 @@ import { StoreProfileForm } from "@/components/store-profile-form";
 import { AssistantSettingsForm } from "@/components/assistant-settings-form";
 import type { StoreProfile } from "@/components/store-profile-actions";
 import { BrandingForm } from "./branding-form";
-import { NetPayForm } from "./netpay-form";
+import { NetPayForm, PaymentProviderSelect } from "./netpay-form";
 import type { Branding } from "./actions";
 
 // M5, extraído para M9 (post-M10): mismo patrón que AnalyticsView (M7) —
@@ -17,6 +17,8 @@ import type { Branding } from "./actions";
 type BrandingResponse = Branding & {
   stores: { id: string; name: string; qr_token: string }[];
   netpay_key_hint: string | null;
+  payment_provider: string; // M14 — pagos.py
+  payment_providers: { id: string; name: string }[];
 };
 
 export async function MarcaView({
@@ -54,10 +56,11 @@ export async function MarcaView({
         <BrandingForm initial={branding} qrToken={branding.stores[0]?.qr_token ?? null} tenantId={tenantId} />
       )}
 
-      {profileStores.length > 0 && (
+      {/* El en línea (M14) edita nombre, descripción y zona en su propia configuración. */}
+      {profileStores.some((s) => s.kind !== "online") && (
         <div className="mt-8 flex flex-col gap-5">
           <h2 className="font-display text-lg font-semibold text-foreground">Perfil de la tienda</h2>
-          {profileStores.map((s) => (
+          {profileStores.filter((s) => s.kind !== "online").map((s) => (
             <StoreProfileForm key={s.id} store={s} paths={[marcaPath]} />
           ))}
         </div>
@@ -67,8 +70,11 @@ export async function MarcaView({
           La editan el admin y el superadmin. */}
       {branding && (
         <div className="mt-8 flex flex-col gap-5">
-          <h2 className="font-display text-lg font-semibold text-foreground">Pagos con tarjeta (NetPay)</h2>
-          <NetPayForm initialHint={branding.netpay_key_hint} tenantId={tenantId} />
+          <h2 className="font-display text-lg font-semibold text-foreground">Pagos con tarjeta</h2>
+          <PaymentProviderSelect value={branding.payment_provider} options={branding.payment_providers} tenantId={tenantId} />
+          {branding.payment_provider === "netpay" && (
+            <NetPayForm initialHint={branding.netpay_key_hint} tenantId={tenantId} />
+          )}
         </div>
       )}
 

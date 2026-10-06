@@ -13,6 +13,7 @@ export type StoreProfile = {
   description: string | null;
   store_map: string | null;
   timezone: string;
+  kind?: "tienda" | "online"; // M14
   // Solo vienen de GET /api/admin/tenants/{tid}/stores (superadmin).
   special_request?: string | null;
   welcome_subtitle?: string | null;

@@ -42,17 +42,20 @@ export type AnalyticsData = {
   handoff_topics: Bucket[];
 };
 
-function qs(storeId: string, from: string, to: string, extra?: Record<string, string>) {
-  return new URLSearchParams({ store_id: storeId, from, to, ...extra }).toString();
+// storeId: uuid de una sucursal, "online" o "todo" (M14). tenantId solo lo manda el
+// superadmin (no tiene tenant propio para "todo"/"online").
+function qs(storeId: string, from: string, to: string, tenantId?: string, extra?: Record<string, string>) {
+  return new URLSearchParams({ store_id: storeId, from, to, ...(tenantId ? { tenant_id: tenantId } : {}), ...extra }).toString();
 }
 
 export async function fetchAnalytics(
   storeId: string,
   from: string,
   to: string,
+  tenantId?: string,
 ): Promise<{ data?: AnalyticsData; error?: string }> {
   try {
-    return { data: await apiGet<AnalyticsData>(`/api/analytics?${qs(storeId, from, to)}`) };
+    return { data: await apiGet<AnalyticsData>(`/api/analytics?${qs(storeId, from, to, tenantId)}`) };
   } catch (e) {
     return { error: String(e) };
   }
@@ -62,10 +65,11 @@ export async function exportCsv(
   storeId: string,
   from: string,
   to: string,
+  tenantId?: string,
 ): Promise<{ csv?: string; filename?: string; error?: string }> {
   try {
     const { text, filename } = await apiGetText(
-      `/api/analytics?${qs(storeId, from, to, { format: "csv" })}`,
+      `/api/analytics?${qs(storeId, from, to, tenantId, { format: "csv" })}`,
     );
     return { csv: text, filename: filename ?? "analitica.csv" };
   } catch (e) {

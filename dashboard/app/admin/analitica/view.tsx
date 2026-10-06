@@ -18,7 +18,7 @@ import {
   HandoffTopics,
 } from "./charts";
 
-type Store = { id: string; name: string; tenant: string };
+type Store = { id: string; name: string; tenant: string; kind?: "tienda" | "online" };
 
 function isoDaysAgo(n: number): string {
   const d = new Date();
@@ -60,8 +60,17 @@ function duration(seconds: number): string {
 const fieldClass =
   "h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
-export function AnalyticsView({ stores }: { stores: Store[] }) {
-  const [storeId, setStoreId] = useState(stores[0]?.id ?? "");
+// M14: además de cada sucursal, "En línea" (el asistente en línea) y "Todo" (todas juntas).
+// tenantId: solo el superadmin, que no tiene tenant propio para "todo"/"online".
+export function AnalyticsView({ stores, tenantId }: { stores: Store[]; tenantId?: string }) {
+  const sucursales = stores.filter((s) => s.kind !== "online");
+  const conEnLinea = stores.some((s) => s.kind === "online");
+  const opciones = [
+    ...(stores.length > 1 ? [{ id: "todo", name: "Todo" }] : []),
+    ...(conEnLinea ? [{ id: "online", name: "En línea" }] : []),
+    ...sucursales,
+  ];
+  const [storeId, setStoreId] = useState(opciones[0]?.id ?? "");
   const [from, setFrom] = useState(isoDaysAgo(29));
   const [to, setTo] = useState(isoDaysAgo(0));
   const [data, setData] = useState<AnalyticsData | null>(null);
@@ -74,7 +83,7 @@ export function AnalyticsView({ stores }: { stores: Store[] }) {
     let cancelled = false;
     setLoading(true);
     setError("");
-    fetchAnalytics(storeId, from, to).then((r) => {
+    fetchAnalytics(storeId, from, to, tenantId).then((r) => {
       if (cancelled) return;
       if (r.error) setError(r.error);
       else setData(r.data ?? null);
@@ -83,11 +92,11 @@ export function AnalyticsView({ stores }: { stores: Store[] }) {
     return () => {
       cancelled = true;
     };
-  }, [storeId, from, to]);
+  }, [storeId, from, to, tenantId]);
 
   async function download() {
     setExporting(true);
-    const r = await exportCsv(storeId, from, to);
+    const r = await exportCsv(storeId, from, to, tenantId);
     setExporting(false);
     if (r.error) {
       setError(r.error);
@@ -114,7 +123,7 @@ export function AnalyticsView({ stores }: { stores: Store[] }) {
             Tienda
           </Label>
           <select id="analitica-tienda" className={fieldClass} value={storeId} onChange={(e) => setStoreId(e.target.value)}>
-            {stores.map((s) => (
+            {opciones.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
               </option>

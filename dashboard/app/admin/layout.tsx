@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { LayoutDashboard, Package, Palette, BarChart3, Printer, ClipboardList, Users2, TicketPercent } from "lucide-react";
+import { LayoutDashboard, Package, Palette, BarChart3, Printer, ClipboardList, Users2, TicketPercent, Globe, Settings2 } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { SupportButton } from "./support-button";
@@ -21,6 +21,11 @@ const NAV = [
   { href: "/admin/ordenes", label: "Órdenes", icon: <ClipboardList className={ICON} /> },
   { href: "/admin/cupones", label: "Cupones", icon: <TicketPercent className={ICON} /> },
   { href: "/admin/equipo", label: "Equipo", icon: <Users2 className={ICON} /> },
+];
+// M14 — asistente en línea: solo con la feature "online" (la prende el superadmin por tenant).
+const NAV_EN_LINEA = [
+  { href: "/admin/en-linea", label: "Pedidos en línea", icon: <Globe className={ICON} /> },
+  { href: "/admin/en-linea/configuracion", label: "Configurar en línea", icon: <Settings2 className={ICON} /> },
 ];
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -60,7 +65,11 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     <DashboardShell
       role="admin"
       groupLabel="Panel"
-      items={NAV}
+      items={[
+        // Sin asistente QR (plan "solo en línea") no hay carteles que imprimir.
+        ...NAV.filter((i) => i.href !== "/admin/impresos" || features.length === 0 || features.includes("assistant")),
+        ...(features.includes("online") ? NAV_EN_LINEA : []),
+      ]}
       userEmail={email}
       userRole={role}
     >

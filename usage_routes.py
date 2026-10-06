@@ -36,8 +36,8 @@ async def usage(user: dict = Depends(auth.current_user)):
         where, params = " WHERE s.tenant_id = %s", (user["tenant_id"],)
 
     rows = await db.query(
-        "SELECT s.id AS store_id, s.name AS store_name,"
-        "       t.id AS tenant_id, t.name AS tenant_name, t.plan,"
+        "SELECT s.id AS store_id, s.name AS store_name, s.kind,"
+        "       t.id AS tenant_id, t.name AS tenant_name, t.plan, t.online_enabled, t.online_conv_limit,"
         "       count(DISTINCT e.session_id) FILTER ("
         "         WHERE e.kind = 'user_message'"
         "           AND e.ts >= date_trunc('month', now())"
@@ -45,7 +45,7 @@ async def usage(user: dict = Depends(auth.current_user)):
         "  FROM stores s"
         "  JOIN tenants t ON t.id = s.tenant_id"
         "  LEFT JOIN events e ON e.store_id = s.id" + where +
-        " GROUP BY s.id, s.name, t.id, t.name, t.plan"
+        " GROUP BY s.id, s.name, s.kind, t.id, t.name, t.plan, t.online_enabled, t.online_conv_limit"
         " ORDER BY t.name, s.name",
         params,
     )
@@ -56,9 +56,16 @@ async def usage(user: dict = Depends(auth.current_user)):
         # conversaciones que contar: aparecería como "0 / 0" y con el badge en 0%,
         # que se lee como "no lo usan" en vez de "esto no aplica". Se omite.
         # El consumo de ESE producto son créditos y vive en el sidebar de /quotes.
-        if not plans.has(r["plan"], "assistant"):
+        # M14: el asistente en línea cuenta contra su propio límite (lo pone el superadmin y
+        # SÍ corta, ver server._limite_alcanzado); apagado no se lista. None = sin límite.
+        if r["kind"] == "online":
+            if not r["online_enabled"]:
+                continue
+            limite = r["online_conv_limit"]
+        elif not plans.has(r["plan"], "assistant"):
             continue
-        limite = plans.PLAN_LIMITS.get(r["plan"], 0)
+        else:
+            limite = plans.PLAN_LIMITS.get(r["plan"], 0)
         conv = r["conversaciones"] or 0
         pct = round(100 * conv / limite, 1) if limite else 0.0
         out.append({
@@ -67,6 +74,7 @@ async def usage(user: dict = Depends(auth.current_user)):
             "tenant_id": str(r["tenant_id"]),
             "tenant_name": r["tenant_name"],
             "plan": r["plan"],
+            "kind": r["kind"],
             "mes": mes,
             "conversaciones": conv,
             "limite": limite,

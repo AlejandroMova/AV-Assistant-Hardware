@@ -30,6 +30,7 @@ import costos  # noqa: E402
 import db  # noqa: E402
 import documentos_routes  # noqa: E402
 import orders_routes  # noqa: E402
+import online_routes  # noqa: E402
 import plans  # noqa: E402
 import quoting_routes  # noqa: E402
 import team_routes  # noqa: E402
@@ -75,6 +76,7 @@ app.include_router(quoting_routes.router)  # Q1: cotizaciones bajo /api/quotes
 app.include_router(orders_routes.router)        # órdenes (admin/user) bajo /api/orders
 app.include_router(orders_routes.public_router) # POST /public/orders — lo llama el cliente desde chat.html
 app.include_router(team_routes.router)          # alta/baja de empleados bajo /api/team
+app.include_router(online_routes.router)         # M14: configuración del asistente en línea bajo /api/online
 app.include_router(coupons_routes.router)        # cupones por tienda bajo /api/coupons (admin)
 app.include_router(coupons_routes.public_router) # POST /public/coupons/check — lo llama chat.html
 app.include_router(documentos_routes.router)        # M13: fichas técnicas en PDF bajo /api/admin
@@ -85,13 +87,15 @@ app.include_router(documentos_routes.public_router) # GET /public/documentos/{id
 @app.get("/api/me")
 async def me(user: dict = Depends(auth.current_user)):
     tenant = plan = None
+    online = False
     creditos = {}
     if user["tenant_id"]:
         row = await db.query_one(
-            "SELECT name, plan FROM tenants WHERE id = %s", (user["tenant_id"],)
+            "SELECT name, plan, online_enabled FROM tenants WHERE id = %s", (user["tenant_id"],)
         )
         if row:
             tenant, plan = row["name"], row["plan"]
+            online = row["online_enabled"]
             # Quoting: el saldo viaja en /api/me porque el layout del dashboard ya
             # lo llama en cada navegación — el contador del sidebar no necesita
             # endpoint propio ni polling. La mesada se aplica aquí (perezosa, sin
@@ -108,19 +112,34 @@ async def me(user: dict = Depends(auth.current_user)):
         "role": user["role"],
         "tenant": tenant,
         "plan": plan,
-        "features": plans.features_for(plan),  # M6: PLAN_FEATURES es la única fuente
+        # M6: PLAN_FEATURES es la única fuente — más "online" (M14), que se prende por
+        # tenant y no por plan.
+        "features": plans.features_for(plan) + (["online"] if online else []),
         **creditos,
     }
 
 
 # --- Chat del cliente final — público, resuelto por token (M2) ---
 # El qr_token es UNIQUE y hay uno por sucursal, así que basta para identificar la
-# tienda. El subdominio (tenant) solo importa para "From Home" (ruta raíz, sin
-# token) que está diferido — eso lo resuelve el middleware de Vercel, no esto.
+# tienda. El asistente en línea (M14) entra por la raíz del subdominio, sin token:
+# /public/config lo resuelve por `slug` y le regresa su token a chat.html, que de
+# ahí en adelante usa el token igual que una sucursal.
+async def _limite_alcanzado(store) -> bool:
+    """M14: el en línea se corta al llegar a tenants.online_conv_limit (las sucursales
+    solo cuentan, ver usage_routes)."""
+    limite = store.online.get("conv_limit") if store.channel == "online" else None
+    return bool(limite) and await db.online_conversations(store.id) >= limite
+
+
 @app.get("/public/config")
-async def public_config(t: str):
-    store, suspended = await db.load_store_by_token(t)
-    if suspended:
+async def public_config(t: str | None = None, slug: str | None = None):
+    if t:
+        store, suspended = await db.load_store_by_token(t)
+    elif slug:
+        store, suspended = await db.load_store_by_slug(slug.lower())
+    else:
+        raise HTTPException(404, "tienda no encontrada")
+    if suspended or (store is not None and await _limite_alcanzado(store)):
         # M9: tenant suspendido — distinto de token inválido, chat.html lo muestra
         # con su propio mensaje en vez de "enlace no válido".
         raise HTTPException(403, "Servicio no disponible")
@@ -136,7 +155,18 @@ async def public_config(t: str):
         "photos": store.photos,  # M12: el plan trae `chat_photos` -> chat.html muestra el botón
         "subtitle": store.welcome_subtitle,  # "" -> chat.html usa su subtítulo por default
         "payLink": store.pay_link,  # tienda con llave de NetPay -> «Pagar ahora con tarjeta»
+        # M14: el token con el que sigue el chat (el en línea llega por slug) y su configuración.
+        "token": t or store.online["token"],
+        "channel": store.channel,
+        "online": _online_publico(store.online),
     }
+
+
+def _online_publico(online: dict) -> dict | None:
+    """Lo que chat.html necesita para el carrito en línea. Sin conv_limit (es del negocio)."""
+    if not online:
+        return None
+    return {k: v for k, v in online.items() if k not in ("conv_limit", "token")}
 
 
 def _historial_inicial(store):
@@ -192,16 +222,16 @@ def _event_logger(store_id, session_id):
     return log_event
 
 
-def _image_persister(store_id):
+def _image_persister(store_ids):
     """Callback async que agent.show_product_card usa (vía tool_funcs) para
     guardar en la DB una imagen recién encontrada por búsqueda perezosa. Mismo
     patrón que _event_logger: un fallo al guardar no debe tumbar el turno del
     cliente -- la imagen simplemente se buscará otra vez la próxima."""
     async def persist_image(sku, url):
         try:
-            await db.update_catalog_image(store_id, sku, url)
+            await db.update_catalog_image(store_ids, sku, url)
         except Exception:
-            log.exception("no se pudo guardar la imagen de %s (tienda %s)", sku, store_id)
+            log.exception("no se pudo guardar la imagen de %s (tiendas %s)", sku, store_ids)
 
     return persist_image
 
@@ -318,6 +348,9 @@ async def chat_endpoint(req: ChatRequest):
         raise HTTPException(403, "Servicio no disponible")
     if store is None:
         raise HTTPException(404, "tienda no encontrada")
+    if req.session_id not in SESSIONS and await _limite_alcanzado(store):
+        # Solo corta conversaciones nuevas: la que ya iba termina aunque cruce el límite.
+        raise HTTPException(403, "Servicio no disponible")
     image = None
     if req.image:
         if not store.photos:
@@ -328,7 +361,7 @@ async def chat_endpoint(req: ChatRequest):
             raise HTTPException(400, "Imagen demasiado grande")
         image = {"media_type": req.image.media_type, "data": req.image.data}
     log_event = _event_logger(store.id, req.session_id)
-    persist_image = _image_persister(store.id)
+    persist_image = _image_persister(store.catalog_ids or [store.id])
     persist_fact = _fact_persister(store.id)
     buscar_orden = _order_finder(store.id, req.session_id)
     buscar_fichas = _fichas_finder(store.id)

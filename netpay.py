@@ -32,6 +32,9 @@ class NetPayError(Exception):
         self.status = status
 
 
+Error = NetPayError  # nombre común de la interfaz de proveedores (pagos.py)
+
+
 def _fernet() -> Fernet:
     llave = os.getenv("NETPAY_KEY_SECRET")
     if not llave:

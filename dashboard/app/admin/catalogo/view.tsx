@@ -17,6 +17,7 @@ export type CatalogStore = {
   catalog_source: "csv" | "api";
   catalog_updated_at: string | null;
   item_count: number;
+  kind?: "tienda" | "online"; // M14
 };
 
 const LABELS = {
@@ -55,6 +56,11 @@ export function CatalogoView({ stores, lang = "es" }: { stores: CatalogStore[]; 
               {s.tenant}
               {s.location ? ` · ${s.location}` : ""}
             </p>
+            {s.kind === "online" && (
+              <p className="text-sm text-muted-foreground">
+                Catálogo propio del asistente en línea: solo se usa si en «Configurar en línea» elegiste catálogo propio.
+              </p>
+            )}
           </CardHeader>
           <CardContent>
             {s.catalog_source === "api" ? (

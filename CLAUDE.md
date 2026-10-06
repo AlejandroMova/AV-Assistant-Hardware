@@ -4,17 +4,9 @@ Asistente de IA para tiendas físicas, activado por QR (sin hardware, sin instal
 
 **Vertical y mercado:** ferreterías, tanto en Estados Unidos como en México.
 
-## "From Home" — producto aparte (incluido en el plan Pro)
+## Asistente "En línea" — producto aparte (M14, antes "From Home")
 
-Producto separado del asistente en tienda. En vez de un QR en el pasillo, el retailer recibe **un solo link con su marca** (`your-brand.altavision.ai`) que le da a sus clientes: así los atiende **desde casa, antes de que lleguen a la tienda**.
-
-- **Atención en casa, no en el mostrador:** el cliente resuelve su duda antes de salir.
-- **Un link con marca, sin QR:** nada que escanear ni imprimir.
-- **Llegan a la tienda que sí lo tiene:** el asistente los dirige a la sucursal con stock (mismo `search_catalog` / disponibilidad por tienda).
-- **Captura la demanda que no veías:** consultas que hoy nunca llegan al piso quedan registradas.
-- También puede mandar al cliente a checkout online si lo prefiere.
-
-Comparte el cerebro del agente; cambia el punto de entrada (link con branding del tenant en vez de QR de tienda) y que la respuesta ruteé a sucursal/online en lugar de a un pasillo.
+Producto separado del asistente en tienda, **independiente del plan**: el superadmin lo prende por tenant. En vez de un QR en el pasillo, el retailer recibe **un solo link con su marca** (`<slug>.altavision.ai`, la raíz del subdominio) para atender a sus clientes **desde casa**: preguntan, arman su carrito y eligen **recoger en tienda** o **envío a domicilio**. Mismo cerebro y mismo `chat.html`; cambia el punto de entrada, el perfil de tienda del prompt y el carrito. Detalle completo en "Asistente en línea (M14)", abajo.
 
 ## Tecnología / arquitectura
 
@@ -826,6 +818,8 @@ El chat del cliente final es `dashboard/public/chat.html` (estático). Local:
 
 Dado que se procesan datos de clientes por tienda, nunca guardar o loggear PII sin que exista un Aviso de Privacidad asociado a esa captura de datos. Si una feature nueva del dashboard involucra datos personales, señalarlo explícitamente antes de construir.
 
+**El asistente en línea (M14) sí captura PII**: nombre, teléfono y correo (recoger y envío) y dirección (envío), en `orders.customer` / `orders.shipping`. No pasan por el modelo (van directo de la hoja de datos a `POST /public/orders`), nunca salen por `/public/*`, y `orders` no se borra con `retention.py` (es registro comercial). La hoja enlaza a `stores.privacy_url` del en línea o, vacío, a `/privacidad.html`. **Pendiente:** `privacidad.html` todavía dice "no te pedimos nombre, teléfono o correo" — falso para el en línea; el usuario va a escribir el aviso genérico nuevo.
+
 ### Cupones
 
 Cupones de descuento **por tienda** (2026-10-02; por pieza y por SKU 2026-10-05). Todos los planes con asistente, sin flag en `plans.py`. El admin los crea en `/admin/cupones` (`app/admin/cupones/`, buscador de SKUs en `sku-picker.tsx`); el cliente los escribe en `chat.html` (botón CUPÓN). Backend: `coupons_routes.py` (`/api/coupons` admin, `/public/coupons/check` cliente, `/api/coupons/products` para el buscador), `schema/017_coupons.sql` + `018_coupon_per_unit.sql`. El uso se cuenta solo al crear la orden (`orders_routes.create_order` → `db.create_order`, con el máximo de usos dentro del `UPDATE` para que dos clientes no se lleven el último).
@@ -842,7 +836,7 @@ Cupones de descuento **por tienda** (2026-10-02; por pieza y por SKU 2026-10-05)
 
 ### Pagos con NetPay (pagar con link)
 
-El carrito de `chat.html` ofrece «Ordenar y pagar en mostrador» (lo de siempre) y, si el tenant guardó su llave, «Pagar ahora con tarjeta» (2026-10-05). Todos los planes con asistente, sin flag en `plans.py`. Único módulo que habla con NetPay: `netpay.py`. Rutas: `orders_routes.py` (`pago: "link"` en `/public/orders`, `GET /public/orders/{id}`, aviso `POST /public/netpay/{tenant_id}`) y `branding_routes.py` (`PUT/DELETE /api/branding/netpay`). Migraciones `019_netpay.sql` + `020_netpay_tenant.sql`.
+El carrito de `chat.html` ofrece «Ordenar y pagar en mostrador» (lo de siempre) y, si el tenant guardó su llave, «Pagar ahora con tarjeta» (2026-10-05). Todos los planes con asistente, sin flag en `plans.py`. Único módulo que habla con NetPay: `netpay.py`. **Desde M14 cobrar pasa por `pagos.py`** (proveedor modular, ver abajo); NetPay es el único proveedor hoy. Rutas: `orders_routes.py` (`pago: "link"` en `/public/orders`, `GET /public/orders/{id}`, aviso `POST /public/netpay/{tenant_id}`) y `branding_routes.py` (`PUT/DELETE /api/branding/netpay`). Migraciones `019_netpay.sql` + `020_netpay_tenant.sql`.
 
 - **Flujo:** el link se crea **antes** que la orden (si NetPay falla, no se gasta folio ni cupón; 502 y el carrito sigue). El chat muestra «Pagar $X» (un `<a target="_blank">`, no `window.open`, por el bloqueador de pop-ups) y consulta `GET /public/orders/{id}` cada 5 s hasta 30 min. Cuando el aviso confirma el pago: «Pagado. Pasa al mostrador con tu folio #N» + ticket con sello PAGADO. NetPay regresa al cliente a `<origen del chat>/<token>?orden=<id>` (`&cancelado=1` si no pagó), y `resumePayment` muestra lo mismo aunque sea otra pestaña.
 - **Tablero:** una orden de link **sin pagar no sale** (aparece cuando se paga). Cada tarjeta lleva el sello «PAGADO CON TARJETA» (verde) o «COBRAR EN MOSTRADOR · $X» (ámbar). `responder(orden)` del asistente distingue mostrador, pagada y sin pagar (`agent.ORDEN`, espejo en `main.ipynb`).
@@ -854,6 +848,25 @@ El carrito de `chat.html` ofrece «Ordenar y pagar en mostrador» (lo de siempre
 - **Probar en local:** `netpay_fake.py` (`uvicorn netpay_fake:app --port 8001` + `NETPAY_API_URL=http://localhost:8001`, `API_PUBLIC_URL=http://localhost:8000`) imita la API con una página de Aprobar/Rechazar; nunca se despliega. `python netpay.py` es el self-check offline.
 - **Pendiente:** probar contra el sandbox real de NetPay (solo se ha probado con `netpay_fake.py`). Si la transacción real no trae `merchantReferenceCode`, se ajusta `pago_valido`. Techo: un link abandonado gasta folio y uso de cupón.
 
+
+### Proveedor de pago modular (`pagos.py`, M14)
+
+`tenants.payment_provider` (CHECK, hoy solo `'netpay'`) dice con qué se cobran los links. `pagos.PROVEEDORES = {"netpay": netpay}`: cada proveedor es un módulo con la interfaz de `netpay.py` (`crear_link`, `registrar_webhook`, `transaccion`, `pago_valido`, `cifrar`/`descifrar`, `Error`) y su llave en `tenants.<nombre>_secret`; `pagos.llave(fila)` la saca según el proveedor elegido. `orders_routes._crear_link` cobra por ahí; el aviso de pago es por proveedor (`/public/netpay/{tid}` se queda igual). En Marca → «Pagos con tarjeta», el selector «Proveedor de pago» (`PUT /api/branding/payment-provider`) y abajo el formulario de la llave de ese proveedor. **Agregar uno:** el módulo, una entrada en `PROVEEDORES` y `NOMBRES`, su valor en el CHECK (migración nueva), sus columnas de llave, su ruta de aviso y su formulario. `python pagos.py` revisa que cada proveedor tenga la interfaz.
+
+### Asistente en línea (M14)
+
+Producto aparte: lo prende/apaga el superadmin en `/superadmin/[tid]` → tarjeta «Asistente en línea» (`PUT /api/admin/tenants/{tid}/online`), **no** un flag de plan. `/api/me.features` trae `"online"` cuando está prendido. Para un tenant que solo compra esto existe el plan `en_linea` (sin asistente QR ni cotizaciones; sus sucursales existen para recoger y prestar catálogo). Migración `022_online.sql`.
+
+- **Modelo: una fila más de `stores`** con `kind='online'` (máximo una por tenant, índice único parcial). Se crea al prenderlo por primera vez; apagarlo no la borra. Así reusa sin código nuevo: token, `/chat`, `events`, `orders` (folio propio), cupones (los suyos), fichas PDF, ajustes del asistente del superadmin, subida de CSV. No cuenta contra `max_stores` ni sale en QR/carteles. `/api/stores` la lista (con `kind`) solo mientras está prendido.
+- **Ruteo:** `dashboard/middleware.ts` reescribe `/` de `<slug>.altavision.ai` a `/chat.html` (excepto `app`, `api`, `www`; el panel vive en `app.altavision.ai`). `chat.html` lee el slug del hostname y pide `GET /public/config?slug=`; la respuesta trae el `token` de la fila online y de ahí todo sigue por token. En local: `<slug>.localhost:3000` (o `?s=<slug>`); `chat.html` trata `*.localhost` como local para el `API_URL`.
+- **Gating:** `db.load_store_by_token` sirve la fila online si `tenants.online_enabled` y el tenant está activo (no mira la feature `assistant`). **Límite de conversaciones** (`tenants.online_conv_limit`, lo pone el superadmin; vacío = sin límite): a diferencia de las sucursales, **corta**. `server._limite_alcanzado` responde 403 en `/public/config` y en `/chat` para sesiones nuevas (la que ya iba termina). Conteo cacheado 60 s (`db.online_conversations`).
+- **Configuración** (`/admin/en-linea/configuracion`, `online_routes.py`, `GET/PUT /api/online/settings`): nombre, descripción, zona horaria, teléfono de contacto, horario, link de aviso de privacidad; **catálogo** propio / de una sucursal / de todas (`catalog_mode`, `db._catalog_ids`: con "todas" un SKU repetido sale de la sucursal más antigua); **recogida** el cliente elige / sucursal fija, con rango de días; **envío** on/off, costo fijo, gratis desde $X (contra productos ya con cupón), rango de días, cobertura (solo texto, no bloquea). Todo llega al chat en `/public/config` → `online` (`db._online_config`). El envío solo se ofrece si está prendido **y** el tenant puede cobrar con link.
+- **Cerebro:** `build_system_store` con `channel == "online"` cambia `store_map` por `<online_orders>` (sucursales de recogida, envío, contacto) y dice que el cliente no está en la tienda. `SYSTEM_GENERIC` no cambia (caché compartida). Los textos fijos que decían "mostrador" tienen variante `es_online`/`en_online` (`agent._textos`) que manda al teléfono de contacto (`_contacto`) o a la sucursal: `VENDEDOR`, `ORDEN`, `FICHA` (`intro_sin_tarjetas`, `no_en_catalogo`), `RENDIMIENTO.sin_cuenta`, y el aviso de stock de la tarjeta. **No se espeja en `main.ipynb`**: el notebook es el prototipo del asistente de sucursal. `test_en_linea` lo fija.
+- **Carrito en línea** (`chat.html`, mismo archivo, modo por `BRAND.channel`): primero **Recoger en tienda** / **Envío a domicilio** (cada uno con su rango de días); «Continuar» abre la hoja de datos: nombre, teléfono y correo siempre; sucursal si recoge; dirección completa si es envío (quién recibe, calle, núm. ext/int, colonia, CP, municipio, estado, referencias); casilla **«Necesito factura»** (el chat avisa que lo contactan por correo o teléfono; no se piden datos fiscales). Recoger: pagar en tienda o con tarjeta. **Envío: solo con tarjeta.** Mensajes y ticket dicen dónde recoge o cuándo llega.
+- **Backend del pedido** (`orders_routes.en_linea`): todo sale de la configuración, nada del cliente (costo de envío, sucursal fija, fechas). Envío ⇒ `pago='link'` (también CHECK en la tabla); envío o datos de entrega desde una **sucursal** ⇒ 422 — el chat QR nunca hace envíos. Guarda `fulfillment`, `pickup_store_id`, `customer`, `shipping`, `shipping_cost`, `needs_invoice` y `eta_from`/`eta_to` (fecha estimada fija al crearse, en la zona del en línea, días naturales). Total = productos − cupón + envío.
+- **Pedidos en línea** (`/admin/en-linea`, y `/ordenes/en-linea` para empleados; `components/online-orders.tsx`, `GET /api/orders/online`): tabla con badges grandes de **ENTREGA** (ENVÍO / RECOGER + sucursal) y **PAGO** (PAGADO / POR PAGAR · EN TIENDA), factura, filtros, detalle con dirección y contacto, tomar → marcar enviado (paquetería y guía opcionales, `orders.carrier`/`tracking`) o entregado. Un link sin pagar no aparece (igual que mostrador). **Exportar Excel** (`GET /api/orders/online.xlsx`, `openpyxl`). Los de **recoger** salen también en el tablero de mostrador de su sucursal con badge EN LÍNEA, cliente y factura; los de envío no.
+- **Analítica:** selector Todo / En línea / cada sucursal (`store_id=todo|online|<uuid>`, `analytics_routes._scope`). El en línea trae su analítica completa; "Todo" respeta el plan. **Consumo:** la fila online cuenta contra `online_conv_limit` en `/api/usage`.
+- **Pendiente / techos:** con catálogo de "todas", un pedido se recoge en UNA sucursal aunque lleve productos de otra (lo resuelve la tienda con el cliente). Sin paquetería integrada: se envía a mano. El folio del en línea es aparte del de la sucursal (#1 en ambas): el badge EN LÍNEA los distingue en el mostrador. Aviso de privacidad nuevo pendiente (ver Privacidad).
 
 ## Mensaje de commit después de cada cambio
 
