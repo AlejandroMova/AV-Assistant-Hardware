@@ -3303,15 +3303,47 @@ def nuevo_turno(messages=()):
             "busquedas_con_ficha": 0, "avisos_tarjeta": set(), "consultas_fichas": 0}
 
 
-def _aviso_de_tarjeta(turno, row, catalogo):
+REVISOR_TARJETAS = """A customer of a hardware store wrote a message, and the store's assistant wants to show them one product. Decide whether that product is what the customer is asking for.
+
+<rules>
+- The product name is the store's short catalog label. It rarely repeats the customer's words: it doesn't say where the product is used (a room, a roof, a wall, a garden) or the verb of the job (paint, seal, cut, measure). Judge by what kind of product it is, not by matching words.
+- SI: it is the kind of product the customer asked for, or what someone would buy for what they described.
+- NO: it is a different kind of product than the one they asked for, even if it shares a word with the message, or it doesn't fit what they described (a different material, a different use, a different size or type they named). When the customer names a product, another product that could do a similar job is NO: the assistant can still offer it, saying it's a substitute.
+</rules>
+
+Answer with one word: SI or NO."""
+
+
+async def revisar_tarjeta(mensaje, row):
+    """True si el revisor (una llamada corta, sin pensar) dice que la tarjeta es OTRO producto que el que pidió
+    el cliente. Eval fuera del chat (2026-10-07, 33 casos x3, 11 nunca vistos al escribir el prompt): 32/33
+    estables; distingue lugar o uso (azotea, sala) de otro producto (placa vs cinta, PVC vs cobre, otra medida).
+    Techo: un sustituto muy cercano (clavos -> tornillos para madera) lo da por bueno. Si la API falla, False:
+    la tarjeta pasa -- un error técnico nunca debe acabar en "no lo tenemos"."""
+    try:
+        r = await client.messages.create(
+            model=model, max_tokens=5, system=REVISOR_TARJETAS, thinking={"type": "disabled"},
+            messages=[{"role": "user", "content": f"<customer>{mensaje}</customer>\n"
+                                                  f"<product>{row['name']} ({row.get('category') or ''})</product>"}],
+        )
+    except Exception:
+        log.exception("revisor de tarjetas falló; la tarjeta %s pasa", row["sku"])
+        return False
+    costos.claude(model, r.usage)
+    texto = "".join(b.text for b in r.content if b.type == "text").strip().upper()
+    return texto.startswith("NO")
+
+
+async def _aviso_de_tarjeta(turno, row, catalogo):
     """¿La tarjeta es lo que pidió el cliente? En la prueba A/B (2026-10-07), "busco placa aislante" → Haiku
-    5.5 mostró «Cinta aislante negra»: comparte la palabra común y es otro producto. Palabras pedidas = las del
-    mensaje de este turno que el modelo también usó en sus búsquedas (él mismo las trató como producto; sin
-    listas de palabras), menos conectores y medidas. Si el nombre, descripción o categoría de la tarjeta no
-    trae alguna (_trae_palabra: singular, abreviatura del POS), error con aviso UNA vez por sku: si el modelo
-    la vuelve a mandar (el catálogo lo llama distinto, o es un sustituto), pasa.
+    5.5 mostró «Cinta aislante negra»: comparte la palabra común y es otro producto.
+    1. Filtro gratis (palabras): sospechosa si no trae alguna palabra del mensaje de este turno que el modelo
+       también usó en sus búsquedas (sin conectores ni medidas). Solo, avisaba de más con lugar o uso (azotea,
+       sala) y verbos (pintar): en vivo, el modelo se rindió con "no lo tenemos" teniendo el impermeabilizante.
+    2. Las sospechosas las decide revisar_tarjeta. Si dice que es otro producto, error con aviso UNA vez por sku:
+       si el modelo la vuelve a mandar (es un sustituto), pasa.
     ponytail: solo el mensaje de este turno; si dijo el producto en un turno anterior y ahora contestó un chip
-    ("No estoy seguro"), no se revisa. Una comparación ("¿X o Y?") avisa de más una vez."""
+    ("No estoy seguro"), no se revisa."""
     mensaje = turno["mensaje"] or ""
     if mensaje.startswith(PREFIJO_CALCULAR) or row["sku"] in turno["avisos_tarjeta"]:
         return
@@ -3320,15 +3352,14 @@ def _aviso_de_tarjeta(turno, row, catalogo):
                                         if len(p) >= 3 and p not in _CONECTORES and not _es_medida(p))
                if w in buscadas]
     texto = " ".join(str(row.get(k) or "") for k in ("name", "description", "category"))
-    faltan = [w for w in pedidas if not _trae_palabra(texto, w, catalogo)]
-    if not faltan:
+    if all(_trae_palabra(texto, w, catalogo) for w in pedidas) or not await revisar_tarjeta(mensaje, row):
         return
     turno["avisos_tarjeta"].add(row["sku"])
-    raise ValueError(NADA_SE_MANDO + f"The customer asked for «{mensaje.strip()}» and «{row['name']}» doesn't say "
-                     f"«{', '.join(faltan)}». Check it's what they asked for. If it isn't, don't show it: search with "
-                     "other words, or if the store doesn't carry it, `mandar_a_vendedor(motivo=\"no_lo_tenemos\")`. If it "
-                     "is (the catalog names it differently), or you show it as a substitute (say so in `texto`), call "
-                     "`show_product_card` again for it.")
+    log.info("tarjeta dudosa: %s para «%s»", row["name"], mensaje[:80])
+    raise ValueError(NADA_SE_MANDO + f"A reviewer says «{row['name']}» is a different product than what the customer "
+                     f"asked for («{mensaje.strip()}»). If it isn't what they asked for, don't show it: search with other "
+                     "words, or if the store doesn't carry it, `mandar_a_vendedor(motivo=\"no_lo_tenemos\")`. If you show "
+                     "it as a substitute, say so in `texto` and call `show_product_card` again for it.")
 
 
 # Fichas: después de consultar_fichas, los productos los nombra la guía con su nombre exacto -- están
@@ -3371,10 +3402,10 @@ def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_
         return grupos
 
     # Todo por nombre: un parámetro nuevo en show_product_card no puede recorrer a los demás de lugar.
-    def tarjeta(sku, texto, **opcionales):
+    async def tarjeta(sku, texto, **opcionales):
         if sku in store.catalog_by_sku:  # un sku desconocido lo rechaza show_product_card
-            _aviso_de_tarjeta(turno, store.catalog_by_sku[sku], store.catalog)
-        return show_product_card(store, sku, texto, **opcionales, persist_image=persist_image)
+            await _aviso_de_tarjeta(turno, store.catalog_by_sku[sku], store.catalog)
+        return await show_product_card(store, sku, texto, **opcionales, persist_image=persist_image)
 
     return {
         "search_catalog": buscar,

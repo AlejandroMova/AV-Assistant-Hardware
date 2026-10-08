@@ -630,22 +630,23 @@ inventado 12 → 3, pero hubo reintento en 19 de 25 turnos (una llamada más, ~2
 Techos: una palabra inventada que no está en ningún nombre del catálogo se cuela; el texto de
 respuestas con cards no se revisa; que pregunte medida antes que tipo no lo cubre ninguno.
 
-**Candado de tarjetas: ¿es lo que pidió?** (`agent._aviso_de_tarjeta`, en el `show_product_card` de
-`tool_funcs`; espejo en `run_conversation`, 2026-10-07). Salió de la prueba A/B con Haiku 5.5: "busco
-placa aislante" → «Cinta aislante negra» (comparte la palabra común, es otro producto). Palabras pedidas =
-las del mensaje de este turno que el modelo también usó en sus búsquedas (él mismo las trató como
-producto; sin listas de palabras), menos `_CONECTORES` y medidas. Si el nombre, descripción o categoría de
-la tarjeta no trae alguna (`_trae_palabra`), error con aviso **una vez por sku**: si el modelo la vuelve a
-mandar (el catálogo la llama distinto o es un sustituto), pasa. Las tarjetas no se repiten cuando el modelo
-reenvía todas. Sin búsqueda en el turno o con «Calcular este», no se revisa. Techos: solo el mensaje de
-este turno; una comparación ("¿X o Y?") y nombres de tienda (tornillos → «Pijas») avisan de más una vez
-(~1 s y una llamada más). En vivo (5 corridas): placa aislante 5/5 "no lo tenemos" (4 por el prompt, 1 por
-el candado). **Problema conocido, sin arreglar:** las palabras de uso o lugar (azotea, sala) y los verbos
-(pintar, impermeabilizar) también entran a las búsquedas del modelo y cuentan como pedidas: "impermeabilizar
-mi azotea" avisó con «Impermeabilizante acrílico» y en 1 de 2 corridas el modelo se rindió con "no lo
-tenemos" teniéndolo. Arreglo propuesto: contar solo palabras que salen en algún nombre del catálogo. `test_aviso_de_tarjeta` lo fija. En el mismo cambio, `<tools>` dice que un resultado que solo
-comparte la palabra común es otro producto (ejemplo malo con marcadores) y que un sustituto lo dice en su
-`texto`.
+**Candado de tarjetas: ¿es lo que pidió?** (`agent._aviso_de_tarjeta` + `revisar_tarjeta`, en el
+`show_product_card` de `tool_funcs`; espejo en `run_conversation`, 2026-10-07). Salió de la prueba A/B con
+Haiku 5.5: "busco placa aislante" → «Cinta aislante negra» (comparte la palabra común, es otro producto). Dos
+pasos: (1) **filtro gratis de palabras**: la tarjeta es sospechosa si no trae alguna palabra del mensaje de
+este turno que el modelo también usó en sus búsquedas (sin `_CONECTORES` ni medidas); (2) **las sospechosas
+las decide `revisar_tarjeta`**, una llamada corta a `agent.model` sin pensar (`REVISOR_TARJETAS`, "SI"/"NO",
+~$0.0001). Si dice que es otro producto, error con aviso **una vez por sku**: si el modelo la vuelve a mandar
+(sustituto, dicho en el `texto`), pasa. Si la API del revisor falla, la tarjeta pasa: un error técnico nunca
+termina en "no lo tenemos". Las tarjetas no se repiten cuando el modelo reenvía todas. Sin búsqueda en el turno
+o con «Calcular este», no se revisa. Por qué el revisor: solo con palabras, el candado avisaba de más con
+lugar o uso (azotea, sala) y verbos (pintar): avisó en 10 de 10 corridas de "tornillos para madera" (Pijas) y
+en una corrida el modelo se rindió con "no lo tenemos" teniendo el impermeabilizante. Eval del revisor fuera del
+chat (33 casos x3, 11 nunca vistos al escribir el prompt): 32/33 estables; techo: un sustituto muy cercano que
+el cliente no nombró (clavos → «Tornillos para madera») lo da por bueno. En vivo después (12 corridas: placa,
+azotea, tornillos, pintura para mi sala): 0 avisos de más, mismas respuestas correctas. `test_aviso_de_tarjeta`
+lo fija. En el mismo cambio, `<tools>` dice que un resultado que solo comparte la palabra común es otro producto
+(ejemplo malo con marcadores) y que un sustituto lo dice en su `texto`.
 
 **Candado de `fuera_de_tema`** (`responder`, junto al de `saludo`; espejo en el notebook): después de un
 `search_catalog` en el turno se rechaza ("lo buscaste: es un producto; si no lo hay, `no_lo_tenemos`").

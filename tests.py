@@ -2453,37 +2453,67 @@ def test_saludo_despues_de_buscar():
 
 
 def test_aviso_de_tarjeta():
-    """Prueba A/B (2026-10-07): "busco placa aislante" → «Cinta aislante negra». Una tarjeta que no trae una
-    palabra que el cliente pidió y el modelo buscó se rechaza con aviso, una vez por sku; la segunda pasa.
-    Lo que sí es (singular/plural, conectores fuera) pasa a la primera. Espejo en el notebook."""
+    """Prueba A/B (2026-10-07): "busco placa aislante" → «Cinta aislante negra». Un filtro de palabras gratis
+    marca la tarjeta como sospechosa y revisar_tarjeta decide: si es otro producto, aviso una vez por sku (la
+    segunda pasa); si es lo que pidió con otras palabras (azotea, sala), pasa sin aviso. Lo que no es
+    sospechoso no llama al revisor. Si la API del revisor falla, la tarjeta pasa. Espejo en el notebook."""
     st = _fake_store()
+    llamadas, otro = [], {"EL-6009"}  # revisor falso: la cinta aislante es otro producto; lo demás, lo pedido
+
+    async def revisor(mensaje, row):
+        llamadas.append(row["sku"])
+        return row["sku"] in otro
+
+    originales = agent.revisar_tarjeta, NB["revisar_tarjeta"]
+    agent.revisar_tarjeta = revisor
+    NB["revisar_tarjeta"] = lambda mensaje, row: asyncio.run(revisor(mensaje, row))
 
     def turno_de(mensaje, queries):
         t = agent.nuevo_turno([{"role": "user", "content": mensaje}])
         agent.tool_funcs(st, turno=t)["search_catalog"](queries)
         return t
 
-    for funcs_de, catalogo in ((lambda t: agent.tool_funcs(st, turno=t), st.catalog), (None, None)):
-        def tarjeta(t, sku):
-            if funcs_de:
-                return asyncio.run(funcs_de(t)["show_product_card"](sku=sku, texto="x"))
-            NB["_aviso_de_tarjeta"](t, NB["CATALOG_BY_SKU"][sku], NB["CATALOG"])
+    try:
+        for es_agent in (True, False):
+            def tarjeta(t, sku):
+                if es_agent:
+                    return asyncio.run(agent.tool_funcs(st, turno=t)["show_product_card"](sku=sku, texto="x"))
+                NB["_aviso_de_tarjeta"](t, NB["CATALOG_BY_SKU"][sku], NB["CATALOG"])
 
-        t = turno_de("busco placa aislante", ["placa aislante", "unicel"])
-        try:
-            tarjeta(t, "EL-6009")
-            raise AssertionError("aceptó cinta aislante para placa aislante")
-        except ValueError as e:
-            assert "placa" in str(e) and "no_lo_tenemos" in str(e)
-        tarjeta(t, "EL-6009")  # la vuelve a mandar: pasa
-        # Lo que sí es: plural, conectores ("para") fuera, palabras en otro orden.
-        tarjeta(turno_de("¿tienen brochas?", ["brochas", "brocha pintar"]), "PT-2007")
-        tarjeta(turno_de("necesito pintura blanca para exterior", ["pintura blanca para exterior", "vinilica"]),
-                "PT-2001")
-        tarjeta(turno_de("tornillos para madera", ["tornillos para madera", "pija"]), "HW-3301")
-        # Sin búsqueda en el turno (repite una tarjeta ya vista) o con «Calcular este»: no se revisa.
-        tarjeta(agent.nuevo_turno([{"role": "user", "content": "¿cuánto costaba la placa aislante?"}]), "EL-6009")
-        tarjeta(turno_de("Calcular: Cinta aislante negra", ["placa aislante", "unicel"]), "EL-6009")
+            llamadas.clear()
+            t = turno_de("busco placa aislante", ["placa aislante", "unicel"])
+            try:
+                tarjeta(t, "EL-6009")
+                raise AssertionError("aceptó cinta aislante para placa aislante")
+            except ValueError as e:
+                assert "Cinta aislante" in str(e) and "no_lo_tenemos" in str(e)
+            tarjeta(t, "EL-6009")  # la vuelve a mandar como sustituto: pasa, sin volver a preguntar
+            assert llamadas == ["EL-6009"], llamadas
+            # Sospechosa por palabras (no dice "azotea") pero el revisor dice que sí es: pasa sin aviso.
+            tarjeta(turno_de("necesito impermeabilizar mi azotea de 30 m2", ["impermeabilizante azotea", "impermeabilizar"]),
+                    "CN-1007")
+            assert llamadas[-1] == "CN-1007"
+            # No sospechosas: plural, conectores fuera, palabras en otro orden. No llaman al revisor.
+            llamadas.clear()
+            tarjeta(turno_de("¿tienen brochas?", ["brochas", "brocha pintar"]), "PT-2007")
+            tarjeta(turno_de("necesito pintura blanca para exterior", ["pintura blanca para exterior", "vinilica"]),
+                    "PT-2001")
+            tarjeta(turno_de("tornillos para madera", ["tornillos para madera", "pija"]), "HW-3301")
+            # Sin búsqueda en el turno (repite una tarjeta ya vista) o con «Calcular este»: no se revisa.
+            tarjeta(agent.nuevo_turno([{"role": "user", "content": "¿cuánto costaba la placa aislante?"}]), "EL-6009")
+            tarjeta(turno_de("Calcular: Cinta aislante negra", ["placa aislante", "unicel"]), "EL-6009")
+            assert llamadas == [], llamadas
+    finally:
+        agent.revisar_tarjeta, NB["revisar_tarjeta"] = originales
+
+    # Si la API del revisor falla, la tarjeta pasa: un error técnico nunca termina en "no lo tenemos".
+    async def truena(**kw):
+        raise anthropic.APIConnectionError(request=httpx.Request("POST", "https://x"))
+    real, agent.client = agent.client, SimpleNamespace(messages=SimpleNamespace(create=truena))
+    try:
+        assert asyncio.run(agent.revisar_tarjeta("busco placa aislante", st.catalog_by_sku["EL-6009"])) is False
+    finally:
+        agent.client = real
 
 
 def test_elegir_producto():
