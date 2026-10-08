@@ -22,7 +22,8 @@
   font-size:64px; color:#FFFFFF; text-decoration:none;
 }
 .av-lockup.av-light {
-  --av-brim:#0D1148; --av-eye:#0D1148; --av-pupil:#FFFFFF; --av-shine:transparent;
+  /* fondo claro (handoff 10b): ojos gris claro, pupilas navy con brillo */
+  --av-brim:#0D1148; --av-eye:#E6E9F2; --av-pupil:#0D1148; --av-shine:#FFFFFF;
   color:#0D1148;
 }
 .av-mark { width:1.5em; height:1.3125em; overflow:visible; flex-shrink:0; }

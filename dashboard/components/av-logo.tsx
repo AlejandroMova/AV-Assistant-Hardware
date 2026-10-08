@@ -55,7 +55,6 @@ export function AvLogo({
   }, [follow]);
 
   const motionClass = motion ? { entry: "is-animated", idle: "is-idle", loading: "is-loading" }[motion] : "";
-  const pupil = light ? 5 : 5.5;
   return (
     <span
       ref={ref}
@@ -71,8 +70,8 @@ export function AvLogo({
           <rect className="av-ridge" x="29" y="6" width="6" height="16" rx="2" />
           <rect className="av-brim" x="6" y="21" width="52" height="6" rx="3" />
         </g></g></g>
-        <Eye side="l" cx={21} cy={41} pupil={pupil} />
-        <Eye side="r" cx={43} cy={39} pupil={pupil} />
+        <Eye side="l" cx={21} cy={41} />
+        <Eye side="r" cx={43} cy={39} />
       </svg>
       {word && <span className="av-word" aria-hidden="true">alta vision</span>}
     </span>
@@ -80,12 +79,12 @@ export function AvLogo({
 }
 
 // Pupila desplazada (+4, −3.5): en el logo estático siempre mira arriba-derecha.
-function Eye({ side, cx, cy, pupil }: { side: "l" | "r"; cx: number; cy: number; pupil: number }) {
+function Eye({ side, cx, cy }: { side: "l" | "r"; cx: number; cy: number }) {
   return (
     <g className={`av-eye av-eye-${side}`}><g className="av-blink">
       <circle className="av-white" cx={cx} cy={cy} r="10" />
       <g className="av-look"><g className="av-follow">
-        <circle className="av-pupil-dot" cx={cx + 4} cy={cy - 3.5} r={pupil} />
+        <circle className="av-pupil-dot" cx={cx + 4} cy={cy - 3.5} r="5.5" />
         <circle className="av-shine" cx={cx + 5.8} cy={cy - 5.3} r="1.8" />
       </g></g>
     </g></g>
