@@ -769,7 +769,7 @@ Estas reglas salieron de la sesión de rediseño post-M10 y **mandan sobre cualq
 
 4. **Sidebar = copia de `SuperAdminSidebar.jsx` / `Sidebar.jsx`.** Estructura y spacing exactos:
    - `<aside>` con `bg-background` (mismo casi-negro que el canvas; los separa el `border-r border-border`), `w-64`
-   - Bloque de marca: `px-4 py-5`, `border-b`, con `logo-horizontal-white.svg` a **`h-8 w-auto`**. **Sin subtítulo** bajo el logo (nada de "Panel de tienda" ni repetir "altavision").
+   - Bloque de marca: `px-4 py-5`, `border-b`, con el logo nuevo (casco y ojos, 2026-10-07) como `<AvLogo />` de `components/av-logo.tsx` a `fontSize: 24`, estático. Estilos y paleta en `app/av-logo.css`, copia del mismo archivo de av-landing (`src/av-logo.css`, `src/components/AvLogo.jsx`): un cambio va en los dos. El login lo anima (`motion="entry"`, ojos que siguen el cursor) y `app/{admin,superadmin,ordenes,quotes}/loading.tsx` usan `AvLoader`. Los archivos del logo para subir a otros servicios (Auth0: `logo-casco-auth0.png`) están en `public/brand/`. **Sin subtítulo** bajo el logo (nada de "Panel de tienda" ni repetir "altavision").
    - Nav: `<nav>` `px-2 py-3`; label de grupo `px-3 mt-4 mb-1.5 text-[10px] font-semibold uppercase tracking-wider` en `text-muted-foreground`; items `px-3 py-2 rounded-lg gap-3`, ícono `h-[17px] w-[17px]`.
    - Item activo: `bg-gradient-to-br from-[#2edaa6] to-accent-600 text-white`. Inactivo: `text-muted-foreground hover:bg-accent hover:text-foreground`.
    - Footer de usuario: `px-3 py-3`, `border-t`, avatar `h-9 w-9` con el mismo gradiente teal→azul, email + rol en dos líneas.

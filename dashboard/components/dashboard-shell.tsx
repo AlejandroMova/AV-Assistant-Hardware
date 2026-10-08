@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { CollapsibleSidebar, SidebarNav, type NavItem } from "./nav-link";
+import { AvLogo } from "@/components/av-logo";
 
 // Copia 1:1 de la estructura del sidebar de AV-Platform (app.altavision.ai),
 // solo restilada al rediseño (handoff/CLAUDE.md "app"): mismo bloque de marca
@@ -44,7 +45,7 @@ export function DashboardShell({
           AV-Platform). En celular el aside es barra de arriba con ☰ (ver
           CollapsibleSidebar). */}
       <CollapsibleSidebar
-        brand={<img src="/brand/logo-horizontal-white.svg" alt="altavision" className="h-8 w-auto" />}
+        brand={<AvLogo style={{ fontSize: 24 }} />}
       >
 
         {/* Nav */}

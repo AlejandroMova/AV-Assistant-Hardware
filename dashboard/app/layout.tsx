@@ -1,5 +1,6 @@
 import { Space_Grotesk, IBM_Plex_Sans, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
+import "./av-logo.css";
 
 // Rediseño Alta Vision — Space Grotesk (títulos), IBM Plex Sans (texto/UI) e
 // IBM Plex Mono (etiquetas), los valores reales de handoff/tokens.css.

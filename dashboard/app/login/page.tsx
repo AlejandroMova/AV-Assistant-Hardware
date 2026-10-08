@@ -4,6 +4,7 @@ import { getSession } from "@auth0/nextjs-auth0";
 import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { landingPath } from "@/lib/api";
+import { AvLogo } from "@/components/av-logo";
 
 // Pantalla de bienvenida pre-login: split screen, logo real, copy corto,
 // botón primario navy sólido (el gradiente verde-azul de marca es gráfico,
@@ -30,7 +31,7 @@ export default async function LoginPage() {
       {/* Panel izquierdo: marca + copy + botón */}
       <div className="flex flex-col px-6 py-10 lg:px-16">
         <div className="mb-10 lg:mb-0">
-          <img src="/brand/logo-horizontal-white.svg" alt="altavision" className="h-9 w-auto" />
+          <AvLogo light motion="entry" follow style={{ fontSize: 28 }} />
         </div>
 
         <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center lg:mx-0">
@@ -63,6 +64,7 @@ export default async function LoginPage() {
       {/* Panel derecho: navy sólido + mensaje del producto */}
       <div className="hidden flex-col justify-between bg-navy-900 p-16 lg:flex">
         <div className="max-w-md">
+          <AvLogo motion="idle" follow word={false} className="mb-10" style={{ fontSize: 80 }} />
           <h2 className="mb-4 font-display text-4xl font-bold leading-tight tracking-tight text-white xl:text-6xl">
             Tu ferretería, atendida las 24 horas.
           </h2>

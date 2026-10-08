@@ -1,0 +1,80 @@
+/* Alta Vision · paleta y logo animado — copiados del handoff del logo
+   (handoff_logo/paleta.css y el bloque COMPONENTE de logo-animado.html).
+   El mismo archivo vive en av-landing/src/av-logo.css: si cambias uno, cambia el otro. */
+:root {
+  --av-navy:       #0D1148;
+  --av-mint:       #2EDAA6;
+  --av-sky:        #2BBFFE;
+  --av-gradient:   linear-gradient(90deg, #2EDAA6, #2BBFFE);
+  --av-mint-dark:  #0F9C7E;
+  --av-white:      #FFFFFF;
+  --av-surface:    #F7F9FC;
+  --av-border:     #E6E9F2;
+  --av-navy-line:  #2A3070;
+  --av-text-2:     #5A6378;
+  --av-muted:      #B7BFD4;
+}
+
+.av-lockup {
+  --av-hat:#2EDAA6; --av-brim:#2EDAA6; --av-ridge:#2BBFFE;
+  --av-eye:#FFFFFF; --av-pupil:#0D1148; --av-shine:#FFFFFF;
+  display:inline-flex; align-items:center; gap:.3em;
+  font-size:64px; color:#FFFFFF; text-decoration:none;
+}
+.av-lockup.av-light {
+  --av-brim:#0D1148; --av-eye:#0D1148; --av-pupil:#FFFFFF; --av-shine:transparent;
+  color:#0D1148;
+}
+.av-mark { width:1.5em; height:1.3125em; overflow:visible; flex-shrink:0; }
+.av-word { font-family:var(--font-space-grotesk,'Space Grotesk'),sans-serif; font-weight:700; letter-spacing:-.04em; line-height:1; white-space:nowrap; }
+.av-dome { fill:var(--av-hat); } .av-brim { fill:var(--av-brim); } .av-ridge { fill:var(--av-ridge); }
+.av-white { fill:var(--av-eye); } .av-pupil-dot { fill:var(--av-pupil); } .av-shine { fill:var(--av-shine); }
+
+.av-eye, .av-blink { transform-box:fill-box; transform-origin:center; }
+.av-hat-drop, .av-hat-tip { transform-box:view-box; transform-origin:32px 27px; }
+
+/* 1 · Entrada (una vez) */
+.av-lockup.is-animated .av-eye   { animation:av-pop .5s cubic-bezier(.3,1.5,.5,1) both; }
+.av-lockup.is-animated .av-eye-r { animation-delay:.12s; }
+.av-lockup.is-animated .av-hat-drop { animation:av-hat-drop .8s cubic-bezier(.2,.9,.3,1) .35s both; }
+.av-lockup.is-animated .av-word  { animation:av-word-in .5s ease-out .85s both; }
+/* 2 · Reposo (en bucle) */
+.av-lockup.is-animated .av-blink { animation:av-blink 5s ease-in-out 2.2s infinite; }
+.av-lockup.is-animated .av-look  { animation:av-look 10s ease-in-out 3s infinite; }
+.av-lockup.is-animated .av-hat-tip { animation:av-tip 10s ease-in-out 4s infinite; }
+/* 2b · Solo reposo, sin entrada (avatar del chat). El loader va más rápido para que se note en 1-2 s. */
+.av-lockup.is-idle .av-blink { animation:av-blink 5s ease-in-out .8s infinite; }
+.av-lockup.is-idle .av-look  { animation:av-look 10s ease-in-out 1.5s infinite; }
+.av-lockup.is-loading .av-blink { animation:av-blink 2.4s ease-in-out infinite; }
+.av-lockup.is-loading .av-look  { animation:av-look 4s ease-in-out infinite; }
+.av-lockup.is-loading .av-hat-tip { animation:av-tip 4s ease-in-out 1s infinite; }
+/* 3 · Hover: se acomoda el casco */
+.av-lockup.is-animated:hover .av-hat-tip { animation:av-tip-once .6s ease-in-out; }
+/* 4 · Sigue el cursor (data-av-follow) */
+.av-lockup.is-following .av-look { animation:none; }
+
+@keyframes av-pop { 0% { transform:scale(0); } 60% { transform:scale(1.12); } 100% { transform:scale(1); } }
+@keyframes av-hat-drop {
+  0%   { transform:translateY(-40px) rotate(-18deg); opacity:0; }
+  55%  { transform:translateY(2px) rotate(3deg); opacity:1; }
+  78%  { transform:translateY(-1px) rotate(-1.5deg); }
+  100% { transform:none; opacity:1; }
+}
+@keyframes av-word-in { from { opacity:0; transform:translateX(-.2em); } to { opacity:1; transform:none; } }
+@keyframes av-blink { 0%, 90%, 96%, 100% { transform:scaleY(1); } 93% { transform:scaleY(.08); } }
+@keyframes av-look {
+  0%, 30%, 82%, 100% { transform:translate(0,0); }
+  36%, 52% { transform:translate(-7.5px,3.5px); }
+  58%, 76% { transform:translate(.5px,4px); }
+}
+@keyframes av-tip {
+  0%, 86%, 100% { transform:none; }
+  90% { transform:translateY(-3px) rotate(-9deg); }
+  94% { transform:rotate(1.5deg); }
+  97% { transform:none; }
+}
+@keyframes av-tip-once { 0%, 100% { transform:none; } 40% { transform:translateY(-3px) rotate(-9deg); } 75% { transform:rotate(1.5deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .av-lockup * { animation:none !important; }
+}
