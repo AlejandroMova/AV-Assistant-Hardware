@@ -2408,6 +2408,52 @@ def test_saludo_despues_de_buscar():
                 assert "search_catalog" in str(e)
     # Lo demás de `responder` no cambia después de buscar.
     assert asyncio.run(agent.responder(st, "gracias", turno=buscado))["messages"] == agent.RESPUESTAS["es"]["gracias"][0]
+    # `fuera_de_tema` después de buscar también es error (prueba A/B: veneno para ratas, ácido muriático);
+    # sin buscar, pasa.
+    fuera = agent.RESPUESTAS["es"]["fuera_de_tema"][0]
+    assert asyncio.run(agent.responder(st, "fuera_de_tema", turno=agent.nuevo_turno()))["messages"] == fuera
+    assert NB["responder"]("fuera_de_tema", NB["nuevo_turno"]())["messages"] == fuera
+    for responde in (lambda: asyncio.run(agent.responder(st, "fuera_de_tema", turno=buscado)),
+                     lambda: NB["responder"]("fuera_de_tema", buscado)):
+        try:
+            responde()
+            raise AssertionError("aceptó fuera_de_tema después de buscar")
+        except ValueError as e:
+            assert "no_lo_tenemos" in str(e)
+
+
+def test_aviso_de_tarjeta():
+    """Prueba A/B (2026-10-07): "busco placa aislante" → «Cinta aislante negra». Una tarjeta que no trae una
+    palabra que el cliente pidió y el modelo buscó se rechaza con aviso, una vez por sku; la segunda pasa.
+    Lo que sí es (singular/plural, conectores fuera) pasa a la primera. Espejo en el notebook."""
+    st = _fake_store()
+
+    def turno_de(mensaje, queries):
+        t = agent.nuevo_turno([{"role": "user", "content": mensaje}])
+        agent.tool_funcs(st, turno=t)["search_catalog"](queries)
+        return t
+
+    for funcs_de, catalogo in ((lambda t: agent.tool_funcs(st, turno=t), st.catalog), (None, None)):
+        def tarjeta(t, sku):
+            if funcs_de:
+                return asyncio.run(funcs_de(t)["show_product_card"](sku=sku, texto="x"))
+            NB["_aviso_de_tarjeta"](t, NB["CATALOG_BY_SKU"][sku], NB["CATALOG"])
+
+        t = turno_de("busco placa aislante", ["placa aislante", "unicel"])
+        try:
+            tarjeta(t, "EL-6009")
+            raise AssertionError("aceptó cinta aislante para placa aislante")
+        except ValueError as e:
+            assert "placa" in str(e) and "no_lo_tenemos" in str(e)
+        tarjeta(t, "EL-6009")  # la vuelve a mandar: pasa
+        # Lo que sí es: plural, conectores ("para") fuera, palabras en otro orden.
+        tarjeta(turno_de("¿tienen brochas?", ["brochas", "brocha pintar"]), "PT-2007")
+        tarjeta(turno_de("necesito pintura blanca para exterior", ["pintura blanca para exterior", "vinilica"]),
+                "PT-2001")
+        tarjeta(turno_de("tornillos para madera", ["tornillos para madera", "pija"]), "HW-3301")
+        # Sin búsqueda en el turno (repite una tarjeta ya vista) o con «Calcular este»: no se revisa.
+        tarjeta(agent.nuevo_turno([{"role": "user", "content": "¿cuánto costaba la placa aislante?"}]), "EL-6009")
+        tarjeta(turno_de("Calcular: Cinta aislante negra", ["placa aislante", "unicel"]), "EL-6009")
 
 
 def test_elegir_producto():
@@ -2768,6 +2814,7 @@ if __name__ == "__main__":
     test_fichas_con_sonnet()
     test_rechazo_repite_con_haiku_4_5()
     test_saludo_despues_de_buscar()
+    test_aviso_de_tarjeta()
     test_elegir_producto()
     test_cuantos()
     test_rendimiento()

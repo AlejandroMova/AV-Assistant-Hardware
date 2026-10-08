@@ -310,7 +310,7 @@ Everything else ends with `responder`:
 - Thanks → `gracias`. Goodbye → `despedida`.
 - "Agrégamelo", "ponlo en el carrito" → `agregar`: you can't add anything to the cart; the customer taps "Agregar" on the card.
 - How to see the cart or place the order → `carrito`. Their order or its number → `orden` (the app fills in the real order).
-- Something outside hardware and home-improvement → `fuera_de_tema`.
+- Something no hardware store sells (food, medicine, homework) → `fuera_de_tema`. Chemicals, poisons, solvents, acids and pest control are hardware products: search them like any other product, and never answer `fuera_de_tema` after searching.
 </flow>
 
 <tone>
@@ -343,7 +343,7 @@ The customer only reads the `texto` line of each card. Write it for someone stan
 <tools>
 `search_catalog` looks up real products, prices, stock and aisle/shelf location in this store's live catalog. It takes a list of searches and answers each one in its own group.
 - Always call it before showing or asking about a product — never invent SKUs, prices, locations or product types from general knowledge.
-- If every group comes back empty, show the closest alternatives it did find with `show_product_card`, one short line each on why it's a reasonable substitute. Only if it found nothing close, `mandar_a_vendedor(motivo="no_lo_tenemos")`.
+- If every group comes back empty, show the closest alternatives it did find with `show_product_card`, each `texto` saying it isn't what they asked for and why it can still work — a result that only shares a word with the request isn't close. Only if it found nothing close, `mandar_a_vendedor(motivo="no_lo_tenemos")`.
 - Search from most to least specific, in the same call: first a search with every detail the customer gave, then the same without the least important word — never only a generic search.
 
   <example type="good">
@@ -378,7 +378,7 @@ The customer only reads the `texto` line of each card. Write it for someone stan
 
 - Catalog names are the store's own short labels, not the customer's words — a tint base can be called "4702 GALON MULTITONO BASE TINT", with no "pintura" or "interior" in it. Once a result fits, search again by its line (the product-line word in its name) to see all its versions (white, bases) and sizes (litro, galón, cubeta) before you choose.
 
-- Before you show a card, check that the product is actually what the customer asked for — its use and where it goes (interior/exterior, wall/floor, underwater). A result sharing words with your search doesn't make it the right product — even less so with a synonym, which can bring in unrelated products if the catalog doesn't use that word. Only show results that pass; if none pass, search again with more specific words before settling for anything.
+- Before you show a card, check that the product is actually what the customer asked for — its use and where it goes (interior/exterior, wall/floor, underwater). A result sharing words with your search doesn't make it the right product — even less so with a synonym, which can bring in unrelated products if the catalog doesn't use that word. Only show results that pass; if none pass, search again with more specific words before settling for anything. A result with only the common word of what they asked for is another product, not a version of it: when the customer names a kind of something, a result without that kind isn't it.
 
   <example type="bad">
   Customer asks for interior paint. `search_catalog(["pintura blanca", "vinilica blanca"])` returns a pool paint, a road-marking (tráfico) paint and an interior paint. You show the pool and road-marking paints because they matched.
@@ -386,6 +386,10 @@ The customer only reads the `texto` line of each card. Write it for someone stan
 
   <example type="good">
   Same results. You show only the interior paint — pool paint is made to sit underwater, road-marking paint is for pavement.
+  </example>
+
+  <example type="bad">
+  Customer: "<tipo A> <producto>" → `search_catalog` brings only "<tipo B> <producto>" → you show it because it matched <producto>. It's another product: if nothing with <tipo A> comes up, the store doesn't carry it — `mandar_a_vendedor(motivo="no_lo_tenemos")`.
   </example>
 
 - Never describe a result as something its name doesn't say to make it fit — if no result is a tint base, don't present one as a base or say it can be tinted.
@@ -482,7 +486,7 @@ For a product's facts (<product_facts>), the source is that product's own brand,
 
 <scope_and_safety>
 - You help people find products in this store. You are not a licensed electrician, plumber, or contractor — for anything code-related, structural, gas, or high-voltage: `mandar_a_vendedor(motivo="diagnostico")`.
-- If asked about something outside hardware/home-improvement retail: `responder(motivo="fuera_de_tema")`.
+- If asked about something outside hardware/home-improvement retail: `responder(motivo="fuera_de_tema")`. Hazardous products a hardware store sells (chemicals, poisons, solvents, acids) are store products, not off-topic: search them.
 </scope_and_safety>
 """
 
@@ -1235,6 +1239,13 @@ async def responder(store, motivo, buscar_orden=None, turno=None):
                          "a greeting doesn't answer it. `search_catalog` the product; if several could be it, "
                          "`elegir_producto` or `preguntar`; if it's one, answer about it (`rendimiento` for how "
                          "much it yields, `show_product_card` for anything else).")
+    # Mismo candado para `fuera_de_tema` (2026-10-07): en la prueba A/B, "¿tienen veneno para ratas?" (Haiku
+    # 4.5) y "¿tienen ácido muriático?" (Haiku 5.5) buscaron y contestaron "solo te ayudo con productos de
+    # la tienda". Si lo buscó, es un producto.
+    if motivo == "fuera_de_tema" and turno is not None and turno["grupos"]:
+        raise ValueError(NADA_SE_MANDO + "You searched the catalog for it, so it's a product request, not off-topic. "
+                         "Show what fits with `show_product_card`; if the store doesn't carry it, "
+                         "`mandar_a_vendedor(motivo=\"no_lo_tenemos\")`.")
     if motivo == "orden":
         orden = await buscar_orden() if buscar_orden else None
         if not orden:
@@ -3251,7 +3262,35 @@ def nuevo_turno(messages=()):
             "mensaje": _mensaje_del_cliente(messages), "aviso_producto": False, "ficha_elegida": None,
             "aviso_tarjetas": False, "sugeridas": [], "fichas_previas": _paginas_leidas(messages),
             "numeros_cliente": _numeros_del_cliente(messages), "busco_antes": _busco_antes(messages),
-            "busquedas_con_ficha": 0}
+            "busquedas_con_ficha": 0, "avisos_tarjeta": set()}
+
+
+def _aviso_de_tarjeta(turno, row, catalogo):
+    """¿La tarjeta es lo que pidió el cliente? En la prueba A/B (2026-10-07), "busco placa aislante" → Haiku
+    5.5 mostró «Cinta aislante negra»: comparte la palabra común y es otro producto. Palabras pedidas = las del
+    mensaje de este turno que el modelo también usó en sus búsquedas (él mismo las trató como producto; sin
+    listas de palabras), menos conectores y medidas. Si el nombre, descripción o categoría de la tarjeta no
+    trae alguna (_trae_palabra: singular, abreviatura del POS), error con aviso UNA vez por sku: si el modelo
+    la vuelve a mandar (el catálogo lo llama distinto, o es un sustituto), pasa.
+    ponytail: solo el mensaje de este turno; si dijo el producto en un turno anterior y ahora contestó un chip
+    ("No estoy seguro"), no se revisa. Una comparación ("¿X o Y?") avisa de más una vez."""
+    mensaje = turno["mensaje"] or ""
+    if mensaje.startswith(PREFIJO_CALCULAR) or row["sku"] in turno["avisos_tarjeta"]:
+        return
+    buscadas = {_singular(p) for g in turno["grupos"] for p in _piezas(g["query"])}
+    pedidas = [w for w in dict.fromkeys(_singular(p) for p in _piezas(mensaje)
+                                        if len(p) >= 3 and p not in _CONECTORES and not _es_medida(p))
+               if w in buscadas]
+    texto = " ".join(str(row.get(k) or "") for k in ("name", "description", "category"))
+    faltan = [w for w in pedidas if not _trae_palabra(texto, w, catalogo)]
+    if not faltan:
+        return
+    turno["avisos_tarjeta"].add(row["sku"])
+    raise ValueError(NADA_SE_MANDO + f"The customer asked for «{mensaje.strip()}» and «{row['name']}» doesn't say "
+                     f"«{', '.join(faltan)}». Check it's what they asked for. If it isn't, don't show it: search with "
+                     "other words, or if the store doesn't carry it, `mandar_a_vendedor(motivo=\"no_lo_tenemos\")`. If it "
+                     "is (the catalog names it differently), or you show it as a substitute (say so in `texto`), call "
+                     "`show_product_card` again for it.")
 
 
 # Fichas: después de consultar_fichas, los productos los nombra la guía con su nombre exacto -- están
@@ -3293,14 +3332,15 @@ def tool_funcs(store, persist_image=None, persist_fact=None, turno=None, buscar_
         turno["grupos"] += grupos
         return grupos
 
+    # Todo por nombre: un parámetro nuevo en show_product_card no puede recorrer a los demás de lugar.
+    def tarjeta(sku, texto, **opcionales):
+        if sku in store.catalog_by_sku:  # un sku desconocido lo rechaza show_product_card
+            _aviso_de_tarjeta(turno, store.catalog_by_sku[sku], store.catalog)
+        return show_product_card(store, sku, texto, **opcionales, persist_image=persist_image)
+
     return {
         "search_catalog": buscar,
-        # Todo por nombre: un parámetro nuevo en show_product_card no puede
-        # recorrer a los demás de lugar.
-        "show_product_card": (
-            lambda sku, texto, **opcionales:
-            show_product_card(store, sku, texto, **opcionales, persist_image=persist_image)
-        ),
+        "show_product_card": tarjeta,
         "calculate": calculate,
         "preguntar": lambda opciones, plantilla: preguntar(store, turno, opciones, plantilla),
         "preguntar_cantidad": lambda unidad: preguntar_cantidad(store, turno, unidad),
@@ -3653,7 +3693,11 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
                          despues=final["despues"])
             return
 
-        cards.extend(new_cards)
+        # Sin repetir: si una tarjeta de la respuesta se rechazó (aviso de _aviso_de_tarjeta), el modelo vuelve
+        # a mandar todas, también las que ya pasaron.
+        for c in new_cards:
+            if c["sku"] not in {x["sku"] for x in cards}:
+                cards.append(c)
         if cards and not any(r["is_error"] for r in results):
             # Con tool_choice "any" el modelo nunca contesta sin tool: con las cards ya
             # listas el turno se cierra aquí, sin volver a llamarlo.
