@@ -1386,6 +1386,14 @@ def _id_de_guia(documentos, guia):
     return None
 
 
+CONSULTAS_DE_FICHAS = 3
+NADA_SIN_FICHAS = ("Nothing was searched. This store has no guides: don't call `consultar_fichas`. Search the "
+                   "catalog, or hand off with `mandar_a_vendedor`.")
+NADA_TOPE_FICHAS = (f"Nothing was searched. You already looked in the guides {CONSULTAS_DE_FICHAS} times this turn: "
+                    "finish with what you found — `mandar_a_vendedor_con_ficha` with a page you got, or "
+                    "`mandar_a_vendedor` if none applies.")
+
+
 async def consultar_fichas(store, turno, query, guia=None, buscar=None):
     """El tool `consultar_fichas`: páginas de las fichas técnicas (PDF) asignadas a esta
     tienda. `buscar` (server.py -> db.buscar_fichas, búsqueda híbrida) hace la búsqueda; sin
@@ -1396,7 +1404,13 @@ async def consultar_fichas(store, turno, query, guia=None, buscar=None):
     49 fichas, escoger por título ("manchas blancas" -> Humedades y Salitre) sí aporta.
     Antes de buscar, el aviso de producto (una vez por turno): si el cliente nombró un producto y
     la búsqueda lo deja fuera, o la guía es de otro que se escribe parecido, error y el modelo
-    corrige. La búsqueda recibe también la frase del cliente tal cual y sus productos."""
+    corrige. La búsqueda recibe también la frase del cliente tal cual y sus productos.
+    Sin fichas asignadas, error y no marca nada; con fichas, hasta CONSULTAS_DE_FICHAS por turno (2026-10-07:
+    en una tienda sin fichas el modelo la llamaba igual, regresaba vacío y el turno se iba con Sonnet)."""
+    if not store.documentos:
+        raise ValueError(NADA_SIN_FICHAS)
+    if turno["consultas_fichas"] >= CONSULTAS_DE_FICHAS:
+        raise ValueError(NADA_TOPE_FICHAS)
     documento_id = _id_de_guia(store.documentos, guia)
     titulo = next((d["titulo"] for d in store.documentos if d["id"] == documento_id), None)
     vocab = _vocabulario_de_productos(store.documentos, store.catalog)
@@ -1408,6 +1422,7 @@ async def consultar_fichas(store, turno, query, guia=None, buscar=None):
     paginas = (await buscar(query, documento_id, frase=turno["mensaje"], productos=productos)
                if buscar else [])
     turno["consulto_fichas"] = True
+    turno["consultas_fichas"] += 1
     turno["fichas"] += paginas
     return [{k: p[k] for k in ("documento_id", "marca", "titulo", "pagina", "texto")} for p in paginas]
 
@@ -3262,7 +3277,7 @@ def nuevo_turno(messages=()):
             "mensaje": _mensaje_del_cliente(messages), "aviso_producto": False, "ficha_elegida": None,
             "aviso_tarjetas": False, "sugeridas": [], "fichas_previas": _paginas_leidas(messages),
             "numeros_cliente": _numeros_del_cliente(messages), "busco_antes": _busco_antes(messages),
-            "busquedas_con_ficha": 0, "avisos_tarjeta": set()}
+            "busquedas_con_ficha": 0, "avisos_tarjeta": set(), "consultas_fichas": 0}
 
 
 def _aviso_de_tarjeta(turno, row, catalogo):
@@ -3620,7 +3635,9 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
         # Después de consultar_fichas, lo que queda del turno es leer la guía: MODELO_FICHAS. Si esa
         # llamada falla en la API, se repite con el modelo de siempre: un modelo nuevo no debe
         # reiniciarle la conversación al cliente.
-        este = MODELO_FICHAS if turno["consulto_fichas"] and MODELO_FICHAS else modelo
+        # Solo si alguna consulta trajo páginas: sin páginas no hay guía que leer, y Sonnet cuesta 20x Haiku 5.5
+        # (en la prueba en vivo, un turno así se fue a $0.22 leyendo búsquedas web con Sonnet).
+        este = MODELO_FICHAS if turno["fichas"] and MODELO_FICHAS else modelo
         # Si el filtro de seguridad de Haiku 5.5 rechaza la llamada (stop_reason "refusal"; no tiene
         # respaldo del lado del servidor), se repite con RESPALDO_RECHAZO, que no tiene ese filtro.
         respaldo = [RESPALDO_RECHAZO] if model != RESPALDO_RECHAZO else []

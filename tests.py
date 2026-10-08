@@ -1622,7 +1622,25 @@ def test_consultar_fichas():
     assert [p["pagina"] for p in paginas] == [2] and "pdf_url" not in paginas[0]
     assert turno["fichas"] == [_PAGINA_FICHA]
     assert asyncio.run(agent.consultar_fichas(st, agent.nuevo_turno(), "salitre")) == []
-    assert NB["consultar_fichas"](NB["nuevo_turno"](), "salitre") == []
+    # Hasta CONSULTAS_DE_FICHAS por turno; la siguiente es error y no busca.
+    for _ in range(agent.CONSULTAS_DE_FICHAS - 1):
+        asyncio.run(agent.consultar_fichas(st, turno, "salitre", buscar=buscar))
+    try:
+        asyncio.run(agent.consultar_fichas(st, turno, "salitre", buscar=buscar))
+        raise AssertionError("pasó del tope de consultas")
+    except ValueError as e:
+        assert str(e) == agent.NADA_TOPE_FICHAS
+    # Tienda sin fichas (prueba en vivo 2026-10-07: el modelo la llamaba igual y el turno se iba con Sonnet):
+    # error, sin marcar el turno. Igual en el notebook, que no tiene fichas.
+    sin = agent.nuevo_turno()
+    for consulta in (lambda: asyncio.run(agent.consultar_fichas(_fake_store(), sin, "salitre", buscar=buscar)),
+                     lambda: NB["consultar_fichas"](sin, "salitre")):
+        try:
+            consulta()
+            raise AssertionError("consultó fichas en una tienda sin fichas")
+        except ValueError as e:
+            assert "no guides" in str(e)
+    assert not sin["consulto_fichas"] and not sin["fichas"]
 
 
 def _revisor_falso():
@@ -2267,11 +2285,13 @@ def test_fichas_con_sonnet():
     st = _fake_store()
     st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre"}]
 
-    def correr(falla_sonnet=False):
+    def correr(falla_sonnet=False, paginas=(_PAGINA_FICHA,)):
+        final_tool = (_uso("f2", "mandar_a_vendedor_con_ficha", documento_id="doc-1", pagina=2,
+                           citas=["Aplicar como capa base una mano de SELLOTEX GRIS"]) if paginas
+                      else _uso("f2", "mandar_a_vendedor", motivo="diagnostico"))
         pasos, modelos = [
             ("tool_use", [_uso("f1", "consultar_fichas", query="salitre humedad muro")]),
-            ("tool_use", [_uso("f2", "mandar_a_vendedor_con_ficha", documento_id="doc-1", pagina=2,
-                               citas=["Aplicar como capa base una mano de SELLOTEX GRIS"])]),
+            ("tool_use", [final_tool]),
         ], []
 
         async def fake(messages, store, modelo=None):
@@ -2285,7 +2305,7 @@ def test_fichas_con_sonnet():
         async def run():
             final = None
             async for paso in agent.responder_stream([], "tengo salitre en la pared", st,
-                                                     buscar_fichas=_buscar_fichas_falso(_PAGINA_FICHA)):
+                                                     buscar_fichas=_buscar_fichas_falso(*paginas)):
                 if not isinstance(paso, str):
                     final = paso
             return final
@@ -2304,6 +2324,9 @@ def test_fichas_con_sonnet():
         assert modelos == [None, "claude-sonnet-5"] and final["guia"]["citas"]
         final, modelos = correr(falla_sonnet=True)
         assert modelos == [None, "claude-sonnet-5", None] and final["guia"]["citas"]
+        # Consultó y no hubo páginas: no hay guía que leer, sigue con el de siempre (Sonnet cuesta 20x).
+        final, modelos = correr(paginas=())
+        assert modelos == [None, None] and final["messages"], modelos
         agent.MODELO_FICHAS = ""
         assert correr()[1] == [None, None]
     finally:
