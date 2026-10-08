@@ -1773,13 +1773,20 @@ def test_diagnostico_revisa_fichas_primero():
     st = _fake_store()
     turno = agent.nuevo_turno()
     assert agent.mandar_a_vendedor(st, "diagnostico", turno)["handoff"]  # sin fichas: directo
+    # `trabajo` (2026-10-07, "quiero pintar mi sala"): mismo camino que diagnóstico, con su propio texto.
+    trabajo = agent.mandar_a_vendedor(st, "trabajo", turno)
+    assert trabajo["handoff"] and trabajo["messages"] == agent.VENDEDOR["es"]["trabajo"]
+    assert NB["mandar_a_vendedor"]("trabajo", NB["nuevo_turno"]())["messages"] == agent.VENDEDOR["es"]["trabajo"]
+    assert "trabajo" in agent.mandar_a_vendedor_schema["input_schema"]["properties"]["motivo"]["enum"]
+    assert all("trabajo" in agent.VENDEDOR[k] for k in ("es", "en", "es_online", "en_online"))
     st.documentos = [{"id": "doc-1", "marca": "Retex", "titulo": "Humedades y Salitre"}]
-    try:
-        agent.mandar_a_vendedor(st, "diagnostico", turno)
-        raise AssertionError("mandó al vendedor sin revisar las fichas")
-    except ValueError as e:
-        assert str(e).startswith(agent.NADA_SE_MANDO) and "consultar_fichas" in str(e)
-    assert agent.mandar_a_vendedor(st, "trabajo_manual", turno)["handoff"]  # solo diagnóstico
+    for motivo in ("diagnostico", "trabajo"):
+        try:
+            agent.mandar_a_vendedor(st, motivo, turno)
+            raise AssertionError(f"mandó al vendedor ({motivo}) sin revisar las fichas")
+        except ValueError as e:
+            assert str(e).startswith(agent.NADA_SE_MANDO) and "consultar_fichas" in str(e)
+    assert agent.mandar_a_vendedor(st, "trabajo_manual", turno)["handoff"]  # solo diagnóstico y trabajo
     asyncio.run(agent.consultar_fichas(st, turno, "gotea llave", buscar=_buscar_fichas_falso()))
     assert agent.mandar_a_vendedor(st, "diagnostico", turno)["handoff"]
     # Si ya eligió una página de guía en el turno, no puede rendirse con el vendedor sin ficha.

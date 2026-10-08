@@ -526,6 +526,14 @@ sin decidirlo.
   productos distintos. Se decide por lo que dice el cliente, no por contar preguntas. Respuesta: que hable con un vendedor en el mostrador, y que si ya
   sabe qué producto busca, le dice dónde está. Sin chips, sin productos, sin adivinar la causa.
   Una foto de un daño cuenta como complejo (`<photos>`).
+- **Trabajo (motivo `trabajo`, 2026-10-07, decisión del usuario):** el cliente dice un trabajo que quiere
+  hacer en un lugar ("quiero pintar mi sala") en vez de pedir un producto, aunque el trabajo nombre uno
+  (pintura): lleva varios productos y a veces trabajo en mostrador (mezclar la pintura). Mismo camino que
+  un problema: con guías, primero `consultar_fichas` (`mandar_a_vendedor(trabajo)` sin consultarlas se
+  rechaza, igual que `diagnostico`); sin guías, vendedor directo. Texto propio en `VENDEDOR["trabajo"]`
+  (el de `diagnostico` dice "encontrar la causa"). "¿Tienen pintura?" y "busco pintura para mi sala" siguen
+  siendo producto. En vivo con Haiku 5.5: pintar mi sala 5/5 al vendedor; los dos controles 6/6 buscaron.
+  Ejemplos con marcadores en `<simple_or_complex>`. `test_diagnostico_revisa_fichas_primero` lo fija.
 
 **Cómo se mide:** cada derivación termina con `<handoff/>`. `responder_stream` la quita (el
 cliente nunca la ve; `agent.HANDOFF_RE`), borra los chips de ese turno y registra un evento

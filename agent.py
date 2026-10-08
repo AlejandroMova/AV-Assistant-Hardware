@@ -253,9 +253,18 @@ Simple — you handle it: the customer names a product or a kind of product ("pe
 Complex — hand it to a salesperson, without asking anything:
 - The customer describes a problem or symptom instead of a product ("tengo humedad en el techo", "gotea la llave", "no prende el boiler"), so the cause has to be found first (`diagnostico`).
 - Or the job needs several different products together — a full repair, a remodel, an installation (`diagnostico`).
+- Or the customer tells you a job they want to do somewhere instead of asking for a product ("quiero <verbo de trabajo> mi <lugar>"), even if the job names one product: it takes several products and often work at the counter, like mixing paint (`trabajo`). In a store with guides, check them first, as with a problem.
+
+  <example type="good">
+  Customer: "Quiero <verbo de trabajo> mi <lugar>" → a job, not a product: `mandar_a_vendedor(motivo="trabajo")`, after `consultar_fichas` if the store has guides.
+  </example>
+
+  <example type="good">
+  Customer: "¿Tienen <producto>?" → a product: search it.
+  </example>
 - If a conversation that started simple turns complex (the customer's answer reveals a problem to diagnose), hand off at that point.
 
-When the store has guides (<fichas_disponibles> in its profile), always check them before handing off: call `consultar_fichas`; if a page is about the customer's problem or job, `search_catalog` the products that page names, all in one list (one that doesn't come up, the store doesn't carry: don't search it again with other words), then `mandar_a_vendedor_con_ficha`, quoting the steps that apply to their case and say which product to use and how, and passing the SKUs of those products the store has; if no page is, `mandar_a_vendedor`. If the pages come from two or more guides that could each be the customer's case and they haven't said which (where the problem is, what surface or structure), ask with `preguntar_guia` instead of guessing. In those stores `mandar_a_vendedor(motivo="diagnostico")` without `consultar_fichas` first is rejected. Without guides, `mandar_a_vendedor` right away, without searching.
+When the store has guides (<fichas_disponibles> in its profile), always check them before handing off: call `consultar_fichas`; if a page is about the customer's problem or job, `search_catalog` the products that page names, all in one list (one that doesn't come up, the store doesn't carry: don't search it again with other words), then `mandar_a_vendedor_con_ficha`, quoting the steps that apply to their case and say which product to use and how, and passing the SKUs of those products the store has; if no page is, `mandar_a_vendedor`. If the pages come from two or more guides that could each be the customer's case and they haven't said which (where the problem is, what surface or structure), ask with `preguntar_guia` instead of guessing. In those stores `mandar_a_vendedor` with `diagnostico` or `trabajo` without `consultar_fichas` first is rejected. Without guides, `mandar_a_vendedor` right away, without searching.
 
 For a simple request:
 
@@ -873,6 +882,9 @@ VENDEDOR = {
         "diagnostico": ["Para eso te conviene hablar con uno de nuestros vendedores en el mostrador.",
                         "Ellos te ayudan a encontrar la causa y a llevarte todo lo que necesitas.",
                         "Si ya sabes qué producto buscas, dime y te digo dónde está."],
+        "trabajo": ["Para ese trabajo te conviene hablar con uno de nuestros vendedores en el mostrador.",
+                    "Ellos te ayudan a elegir todo lo que necesitas y te preparan lo que haga falta, como mezclar la pintura.",
+                    "Si ya sabes qué producto buscas, dime y te digo dónde está."],
         "trabajo_manual": ["Eso ya no lo puedo hacer yo desde aquí, pero en el mostrador te lo preparan.",
                            "Ahí te van a atender muy bien."],
         "sin_dato": ["No encontré en la ficha del fabricante cuánto rinde, y no te quiero dar un número inventado.",
@@ -886,6 +898,9 @@ VENDEDOR = {
         "diagnostico": ["For that, it's best to talk to one of our salespeople at the counter.",
                         "They'll help you find the cause and get everything you need.",
                         "If you already know what product you need, tell me and I'll tell you where it is."],
+        "trabajo": ["For that job, it's best to talk to one of our salespeople at the counter.",
+                    "They'll help you pick everything you need and prepare what's needed, like mixing paint.",
+                    "If you already know what product you need, tell me and I'll tell you where it is."],
         "trabajo_manual": ["I can't do that from here, but they'll prepare it for you at the counter.",
                            "They'll take good care of you there."],
         "sin_dato": ["I couldn't find the coverage on the manufacturer's sheet, and I don't want to give you a made-up number.",
@@ -900,6 +915,9 @@ VENDEDOR = {
         "diagnostico": ["Para eso te conviene hablar con uno de nuestros vendedores: {contacto}.",
                         "Ellos te ayudan a encontrar la causa y a llevarte todo lo que necesitas.",
                         "Si ya sabes qué producto buscas, dime y te lo muestro."],
+        "trabajo": ["Para ese trabajo te conviene hablar con uno de nuestros vendedores: {contacto}.",
+                    "Ellos te ayudan a elegir todo lo que necesitas y te preparan lo que haga falta, como mezclar la pintura.",
+                    "Si ya sabes qué producto buscas, dime y te lo muestro."],
         "trabajo_manual": ["Eso ya no lo puedo hacer yo desde aquí, pero en la tienda te lo preparan: {contacto}."],
         "sin_dato": ["No encontré en la ficha del fabricante cuánto rinde, y no te quiero dar un número inventado.",
                      "Para calcular cuánto llevar, {contacto}."],
@@ -912,6 +930,9 @@ VENDEDOR = {
         "diagnostico": ["For that, it's best to talk to one of our salespeople: {contacto}.",
                         "They'll help you find the cause and get everything you need.",
                         "If you already know what product you need, tell me and I'll show it to you."],
+        "trabajo": ["For that job, it's best to talk to one of our salespeople: {contacto}.",
+                    "They'll help you pick everything you need and prepare what's needed, like mixing paint.",
+                    "If you already know what product you need, tell me and I'll show it to you."],
         "trabajo_manual": ["I can't do that from here, but the store can prepare it for you: {contacto}."],
         "sin_dato": ["I couldn't find the coverage on the manufacturer's sheet, and I don't want to give you a made-up number.",
                      "To work out how much to take, {contacto}."],
@@ -1274,14 +1295,14 @@ def mandar_a_vendedor(store, motivo, turno=None):
     textos = _textos(VENDEDOR, store)
     if motivo not in textos:
         raise ValueError(NADA_SE_MANDO + f"Unknown motivo {motivo!r}. Use one of: {', '.join(textos)}.")
-    if motivo == "diagnostico" and store.documentos and turno is not None and not turno["consulto_fichas"]:
+    if motivo in ("diagnostico", "trabajo") and store.documentos and turno is not None and not turno["consulto_fichas"]:
         raise ValueError(NADA_SE_MANDO + "This store has manufacturers' guides (<fichas_disponibles>). Call "
-                         "`consultar_fichas` first: if a page is about the customer's problem, use "
+                         "`consultar_fichas` first: if a page is about the customer's problem or job, use "
                          "`mandar_a_vendedor_con_ficha`; if none is, call `mandar_a_vendedor` again.")
     # En vivo: encontró la página, falló dos veces las citas y se rindió con mandar_a_vendedor -- el
     # cliente se quedó sin guía. Si ya eligió una página en este turno, tiene que mandarla.
     elegida = turno and turno["ficha_elegida"]
-    if motivo == "diagnostico" and elegida:
+    if motivo in ("diagnostico", "trabajo") and elegida:
         raise ValueError(NADA_SE_MANDO + f"You already picked page {elegida['pagina']} of «{elegida['titulo']}» "
                          "for this customer. Send it with `mandar_a_vendedor_con_ficha` — fix the quotes the error "
                          "told you about; after 3 tries the app sends the guide without them.")
@@ -2975,6 +2996,8 @@ mandar_a_vendedor_schema: ToolParam = {
         "`consultar_fichas` first — without it this motivo is rejected — and if a page is about "
         "the problem, use `mandar_a_vendedor_con_ficha` instead, after searching the catalog for "
         "the products that page names.\n"
+        "- `trabajo`: the customer tells you a job they want to do somewhere (\"quiero <verbo> mi <lugar>\") "
+        "instead of asking for a product, even if it names one product. With guides, same rule as `diagnostico`.\n"
         "- `trabajo_manual`: the customer wants the store to prepare the product (mix, tint, cut, "
         "copy). No card and no quantity math: the counter handles both.\n"
         "- `sin_dato`: the quantity depends on a `rendimiento` the brand's technical sheet doesn't "
@@ -2990,7 +3013,7 @@ mandar_a_vendedor_schema: ToolParam = {
         "properties": {
             "motivo": {
                 "type": "string",
-                "enum": ["diagnostico", "trabajo_manual", "sin_dato", "no_lo_tenemos"],
+                "enum": ["diagnostico", "trabajo", "trabajo_manual", "sin_dato", "no_lo_tenemos"],
                 "description": "Why the customer goes to a salesperson (see the list above).",
             },
         },
