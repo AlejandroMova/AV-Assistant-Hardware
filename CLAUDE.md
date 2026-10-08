@@ -473,9 +473,24 @@ una llamada a Claude, `server.py` lo mete directo como turno `assistant` al prin
 `historial` (`_historial_inicial`) la primera vez que se ve un `session_id` nuevo. Eso es un
 prefill: Claude ve ese turno como si ya lo hubiera dicho.
 
-`dashboard/public/chat.html` pinta ese mismo texto al cargar, con el nombre que le llega de
-`GET /public/config`. Los dos (`make_greeting` y `chat.html`) tienen que decir lo mismo — si
-cambia el saludo, cambia en los dos.
+`dashboard/public/chat.html` no pinta ese texto: muestra su propia bienvenida (Polito, abajo).
+Decisión del usuario (2026-10-08): el saludo del backend y el system prompt se quedan con "el
+asistente de {tienda}"; Polito es solo de la interfaz.
+
+### Polito (handoff 7, 2026-10-08)
+
+El personaje del chat: un casco con ojos dentro de un círculo. Solo vive en `chat.html`
+(`politoColors`/`politoSVG`, copiados del `polito.js` del handoff): header (40 px, "Polito" +
+"Asistente de {tienda}"), bienvenida y banner de campaña sin imagen (88 px), etiqueta de cada
+turno e indicador de escritura (24 px), `<title>` y favicon. El logo de la tienda ya no sale en el
+chat. **Colores por tenant, sin campos nuevos** (decisión del usuario): casco = acento, círculo =
+fondo de la barra; la cresta, el ala, los ojos y las pupilas se calculan por contraste (cresta
+blanca en header oscuro, casi negra en claro). `politoColors` acepta `secondary`/`ink` opcionales
+que `/public/config` no manda; agregarlos sería una columna en `tenants`. Se arma una vez en
+`applyBrand()`. El acento de una campaña también pinta el casco. Los estados del backend
+("Buscando en catálogo…") se muestran como "Polito está buscando en catálogo…" (`politoStatus`,
+solo si empiezan con gerundio); el backend no cambió. Sin `aria-label` en el mensaje (en un div
+sin rol puede tapar el texto): el SVG es `aria-hidden` y "Polito" se lee una vez por turno.
 
 ## Preguntas simples, lo complejo al vendedor
 

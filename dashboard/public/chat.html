@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Asistente de ferretería</title>
+<title>Polito</title>
+<link rel="icon" id="favicon" href="data:,">
 <style>
   :root {
     /* Neutros: fijos para todos los clientes (ver handoff de diseño). */
@@ -68,8 +69,8 @@
     height: 60px;
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 0 8px 0 16px;
+    gap: 10px;
+    padding: 0 8px 0 12px;
     background: var(--navbar-bg);
     color: var(--navbar-text);
   }
@@ -98,6 +99,16 @@
     align-items: center;
     gap: 5px;
   }
+
+  #brand-status-text {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Polito (handoff 7): el SVG lo arma politoSVG() con los colores de la marca. */
+  .polito { display: block; flex-shrink: 0; }
 
   #brand-status::before {
     content: "";
@@ -190,44 +201,22 @@
     display: flex;
     flex-direction: column;
     padding: 8px 20px 16px;
-    gap: 28px;
+    gap: 24px;
   }
 
   .welcome-hero {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    align-items: flex-start;
+    gap: 12px;
   }
-
-  .welcome-logo {
-    width: 48px;
-    height: 48px;
-    border-radius: 14px;
-    background: var(--surface-2);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-  }
-
-  .welcome-logo:has(img) {
-    width: auto;
-    height: 56px;
-    padding: 0;
-    background: transparent;
-    border-radius: 0;
-    margin-bottom: 10px;
-    align-self: flex-start;
-  }
-
-  .welcome-logo img { height: 100%; width: auto; max-width: 220px; object-fit: contain; }
-  .welcome-logo span { font-size: 16px; font-weight: 700; color: var(--muted); }
 
   .welcome-title {
-    font-size: 26px;
+    margin-top: 6px;
+    font-size: 28px;
     font-weight: 700;
     letter-spacing: -0.02em;
-    line-height: 1.15;
+    line-height: 1.12;
     text-wrap: pretty;
   }
 
@@ -237,6 +226,8 @@
     color: var(--muted);
     text-wrap: pretty;
   }
+
+  .welcome-subtitle strong { font-weight: 600; color: var(--ink-2); }
 
   /* M15: banner de una campaña del en línea. A diferencia de .welcome, se queda arriba de la
      conversación: el mensaje de la campaña se manda solo al abrir el link. */
@@ -311,10 +302,13 @@
 
   .assistant-label {
     flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin: 0 20px -6px;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
-    color: var(--muted);
+    color: var(--ink-2);
   }
 
   .dots {
@@ -336,7 +330,7 @@
   .dots span:nth-child(3) { animation-delay: 0.4s; }
 
   .status-text {
-    font-size: 13px;
+    font-size: 14px;
     color: var(--muted);
     vertical-align: middle;
   }
@@ -1417,9 +1411,10 @@
 <body>
   <div id="app">
     <div id="navbar">
+      <span id="polito-header"></span>
       <div id="brand-text">
-        <span id="brand-name"></span>
-        <span id="brand-status">Asistente en línea</span>
+        <span id="brand-name">Polito</span>
+        <span id="brand-status"><span id="brand-status-text">Asistente en línea</span></span>
       </div>
       <button id="coupon-btn" type="button">CUPÓN</button>
       <button id="cart-btn" type="button" aria-label="Carrito">
@@ -1649,19 +1644,41 @@
     return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
   }
 
-  function renderLogoBox(container, logoUrl, name) {
-    container.innerHTML = "";
-    if (logoUrl) {
-      const img = document.createElement("img");
-      img.src = logoUrl;
-      img.alt = name || "";
-      container.appendChild(img);
-    } else {
-      const span = document.createElement("span");
-      span.textContent = (name || "?").charAt(0).toUpperCase();
-      container.appendChild(span);
-    }
+  // Polito (handoff 7): misma forma para todas las tiendas, colores de la marca del tenant.
+  // Casco = acento, círculo = fondo de la barra; ojos y cresta se calculan para que contrasten.
+  function contrast(a, b) {
+    const x = relativeLuminance(a), y = relativeLuminance(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
   }
+
+  function politoColors(brand) {
+    const primary = brand.accent || "#2EDAA6";
+    const background = brand.navbarBg || "#0D1148";
+    const ink = brand.ink || "#0D1148";
+    const darkBg = relativeLuminance(background) <= 0.6;
+    const secondary = brand.secondary && contrast(brand.secondary, primary) >= 1.5
+      ? brand.secondary
+      : (darkBg ? "#FFFFFF" : "#111114");
+    const eye = darkBg ? "#FFFFFF" : "#E6E9F2";
+    const brim = contrast(primary, background) >= 1.8 ? primary : ink;
+    const pupil = contrast(ink, eye) >= 4.5 ? ink : "#0D1148";
+    return { primary, secondary, background, brim, eye, pupil };
+  }
+
+  function politoSVG(brand, size) {
+    const c = politoColors(brand);
+    return `<svg class="polito" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true">
+<rect width="100" height="100" rx="50" fill="${c.background}"/>
+<svg x="15" y="18.75" width="70" height="61.25" viewBox="0 0 64 56">
+<g transform="rotate(-4 32 24)"><path d="M12 24a20 17 0 0 1 40 0z" fill="${c.primary}"/><rect x="29" y="6" width="6" height="16" rx="2" fill="${c.secondary}"/><rect x="6" y="21" width="52" height="6" rx="3" fill="${c.brim}"/></g>
+<circle cx="21" cy="41" r="10" fill="${c.eye}"/><circle cx="43" cy="39" r="10" fill="${c.eye}"/>
+<circle cx="25" cy="37.5" r="5.5" fill="${c.pupil}"/><circle cx="47" cy="35.5" r="5.5" fill="${c.pupil}"/>
+<circle cx="26.8" cy="35.7" r="1.8" fill="#FFFFFF"/><circle cx="48.8" cy="33.7" r="1.8" fill="#FFFFFF"/>
+</svg></svg>`;
+  }
+
+  // Se arma una vez por marca en applyBrand(), no en cada mensaje.
+  let POLITO = {};
 
   function applyBrand(brand) {
     const root = document.documentElement.style;
@@ -1674,7 +1691,13 @@
     root.setProperty("--on-accent", lum <= 0.5 ? "#FFFFFF" : "#111114");
     root.setProperty("--accent-outline", lum > 0.7 ? "var(--ink)" : "var(--accent)");
 
-    document.getElementById("brand-name").textContent = brand.name;
+    POLITO = { 24: politoSVG(brand, 24), 40: politoSVG(brand, 40), 88: politoSVG(brand, 88) };
+    document.getElementById("polito-header").innerHTML = POLITO[40];
+    document.getElementById("favicon").href = "data:image/svg+xml," + encodeURIComponent(politoSVG(brand, 64));
+    if (brand.name) {
+      document.getElementById("brand-status-text").textContent = `Asistente de ${brand.name}`;
+      document.title = `Polito · ${brand.name}`;
+    }
 
     // M12: el botón de foto solo existe para planes con `chat_photos`. El atajo
     // "Te mando una foto" de la bienvenida se marca al construirse (renderWelcome),
@@ -2572,17 +2595,22 @@
 
     const hero = document.createElement("div");
     hero.className = "welcome-hero";
-    const logo = document.createElement("div");
-    logo.className = "welcome-logo";
-    renderLogoBox(logo, BRAND.logo, BRAND.name);
+    hero.innerHTML = POLITO[88];
     const title = document.createElement("div");
     title.className = "welcome-title";
-    title.textContent = `¡Hola! Soy el asistente de ${BRAND.name}`;
+    title.textContent = "¡Hola! Soy Polito";
     const subtitle = document.createElement("div");
     subtitle.className = "welcome-subtitle";
     // welcome_subtitle de la tienda (lo pone el superadmin); vacío -> este default.
-    subtitle.textContent = BRAND.subtitle || "Cuéntame qué problema tienes o qué quieres hacer, y te digo cómo resolverlo y qué necesitas.";
-    hero.append(logo, title, subtitle);
+    // En línea, sin "en qué pasillo está": el cliente no está en la tienda.
+    if (BRAND.subtitle) {
+      subtitle.textContent = BRAND.subtitle;
+    } else {
+      subtitle.innerHTML = `El asistente de <strong>${escapeHtml(BRAND.name)}</strong>. ` +
+        "Cuéntame qué problema tienes o qué quieres hacer, y te digo cómo resolverlo" +
+        (ONLINE() ? " y qué comprar." : ", qué comprar y en qué pasillo está.");
+    }
+    hero.append(title, subtitle);
 
     const shortcuts = document.createElement("div");
     shortcuts.className = "welcome-shortcuts";
@@ -2619,14 +2647,11 @@
       img.alt = c.title || c.name;
       wrap.appendChild(img);
     } else {
-      const logo = document.createElement("div");
-      logo.className = "welcome-logo";
-      renderLogoBox(logo, BRAND.logo, BRAND.name);
-      wrap.appendChild(logo);
+      wrap.insertAdjacentHTML("beforeend", POLITO[88]);
     }
     const title = document.createElement("div");
     title.className = "welcome-title";
-    title.textContent = c.title || `¡Hola! Soy el asistente de ${BRAND.name}`;
+    title.textContent = c.title || "¡Hola! Soy Polito";
     wrap.appendChild(title);
     if (c.subtitle) {
       const subtitle = document.createElement("div");
@@ -2655,18 +2680,22 @@
 
   // M12: `photoDataUrl` (opcional) es la miniatura que el cliente adjuntó a SU
   // propio mensaje — nunca se manda al servidor de vuelta, solo se pinta local.
+  // Etiqueta de turno: Polito de 24px + "Polito". El SVG es aria-hidden; el nombre sí se lee
+  // (una vez por turno). ponytail: sin aria-label en el mensaje — en un div sin rol puede tapar el texto.
+  function politoLabel() {
+    const label = document.createElement("span");
+    label.className = "assistant-label";
+    label.innerHTML = POLITO[24] + "<span>Polito</span>";
+    return label;
+  }
+
   function addMessage(role, text, photoDataUrl) {
-    // Etiqueta "Asistente": solo si el hijo anterior de #messages no es ya del
+    // Etiqueta "Polito": solo si el hijo anterior de #messages no es ya del
     // asistente — así los mensajes consecutivos de un mismo turno no la repiten.
     if (role === "assistant") {
       const last = messagesEl.lastElementChild;
       const lastIsAssistant = last && last.classList.contains("msg") && last.classList.contains("assistant");
-      if (!lastIsAssistant) {
-        const label = document.createElement("span");
-        label.className = "assistant-label";
-        label.textContent = "Asistente";
-        messagesEl.appendChild(label);
-      }
+      if (!lastIsAssistant) messagesEl.appendChild(politoLabel());
     }
 
     const el = document.createElement("div");
@@ -2690,19 +2719,22 @@
     return el;
   }
 
-  function addLoadingBubble() {
-    const label = document.createElement("span");
-    label.className = "assistant-label";
-    label.textContent = "Asistente";
+  function addLoadingBubble(text) {
+    const label = politoLabel();
     messagesEl.appendChild(label);
 
     const el = document.createElement("div");
     el.className = "msg assistant";
-    el.innerHTML = '<span class="dots"><span></span><span></span><span></span></span>';
     messagesEl.appendChild(el);
     el._label = label; // se quitan juntos al llegar la respuesta
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    setLoadingStatus(el, text);
     return el;
+  }
+
+  // El backend manda estados sin sujeto ("Buscando en catálogo…"): con gerundio se les
+  // antepone "Polito está"; los demás ("Espera, sigo con lo anterior…") van tal cual.
+  function politoStatus(text) {
+    return /^\S+(ando|endo)\b/i.test(text) ? "Polito está " + text.charAt(0).toLowerCase() + text.slice(1) : text;
   }
 
   // Todas las cards de un mismo turno van en un solo contenedor (lista vertical
@@ -2963,7 +2995,7 @@
     messagesEl.querySelector(".welcome")?.remove();
     messagesEl.querySelectorAll(".suggestions").forEach((el) => el.remove());
     addMessage("user", text, image && image.previewUrl);
-    const loadingEl = addLoadingBubble();
+    const loadingEl = addLoadingBubble(image ? "Polito está viendo tu foto…" : "Polito está pensando…");
     sendEl.disabled = true;
     let suspended = false;
 
@@ -2984,7 +3016,7 @@
         suspended = true;
         loadingEl._label.remove();
         loadingEl.remove();
-        addMessage("assistant", "Este negocio tiene el servicio suspendido temporalmente.");
+        addMessage("assistant", "Polito no está disponible en esta tienda por ahora.");
         return;
       }
       if (!res.ok) throw new Error("http " + res.status);
@@ -3010,7 +3042,7 @@
           const data = JSON.parse(linea.slice(5));
 
           if (data.status) {
-            setLoadingStatus(loadingEl, data.status);
+            setLoadingStatus(loadingEl, politoStatus(data.status));
           } else {
             loadingEl._label.remove();
             loadingEl.remove();
@@ -3027,7 +3059,7 @@
     } catch (err) {
       loadingEl._label.remove();
       loadingEl.remove();
-      addMessage("assistant", "No pude conectarme al servidor. Intenta de nuevo.");
+      addMessage("assistant", "Polito no pudo responder. Intenta de nuevo.");
     } finally {
       inputEl.disabled = suspended;
       updateSendState();
@@ -3036,12 +3068,7 @@
 
   loadBrand().then((result) => {
     if (!result.ok) {
-      addMessage(
-        "assistant",
-        result.suspended
-          ? "Este negocio tiene el servicio suspendido temporalmente."
-          : "Este enlace no es válido o la tienda ya no está disponible.",
-      );
+      addMessage("assistant", "Polito no está disponible en esta tienda por ahora.");
       inputEl.disabled = sendEl.disabled = true;
       return;
     }
