@@ -35,7 +35,11 @@ client = anthropic.AsyncAnthropic(
     max_retries=4,
     timeout=60.0,
 )
-model = "claude-haiku-4-5"
+# Env MODELO_AGENTE=claude-haiku-4-5 regresa al modelo anterior sin desplegar código.
+model = os.getenv("MODELO_AGENTE") or "claude-haiku-5-5"
+# Haiku 5.5 trae un filtro de seguridad que puede rechazar (veneno, ácidos...) y no tiene respaldo
+# del lado del servidor: la llamada rechazada se repite con este, que no tiene ese filtro.
+RESPALDO_RECHAZO = "claude-haiku-4-5"
 # Las llamadas que leen fichas (las que siguen a consultar_fichas en el turno) van con este modelo:
 # los errores con fichas eran de lectura fina (página equivocada, variante, la frase del agua de la
 # mezcla tomada como rendimiento). Sonnet 5 y no 5.5: el 5.5 rechaza tool_choice "any", que es la base
@@ -1491,13 +1495,15 @@ async def revisar_cita(cita):
     SEGURA cuenta como riesgosa: ante la duda, no se muestra."""
     r = await client.messages.create(
         # Sin temperature: el SDK 1.x (el de Railway) la rechaza y el revisor tronaba en cada cita.
-        model="claude-haiku-4-5", max_tokens=5, system=REVISOR_CITAS,
+        # Sin pensar: Haiku 5.5 piensa por default y con max_tokens=5 se gastaría los 5 pensando,
+        # sin escribir SEGURA (toda cita saldría riesgosa).
+        model=model, max_tokens=5, system=REVISOR_CITAS, thinking={"type": "disabled"},
         messages=[{"role": "user", "content": f"<sentence>{cita}</sentence>"}],
     )
     u = r.usage
     log.info("usage input=%s cache_read=%s cache_write=%s output=%s (revisor de citas)", u.input_tokens,
              u.cache_read_input_tokens, u.cache_creation_input_tokens, u.output_tokens)
-    costos.claude("claude-haiku-4-5", u)
+    costos.claude(model, u)
     texto = "".join(b.text for b in r.content if b.type == "text").split()
     return bool(texto) and texto[0].strip(".").upper() == "SEGURA"  # a veces sigue con una explicación
 
@@ -3183,7 +3189,7 @@ rendimiento_schema: ToolParam = {
     },
 }
 
-# el type va atado al modelo: esta es la variante de Haiku 4.5.
+# el type va atado al modelo: esta es la variante básica (Haiku 4.5 / 5.5, ver _WEB_TOOL_TYPES).
 # De Sonnet 4.6 / Opus 4.6 en adelante es "web_search_20260209".
 # Sin allowed_domains a propósito: abierto, con <web_search_sources> en el
 # system prompt guiando por tema en vez de una lista fija por tienda/marca.
@@ -3220,9 +3226,10 @@ TOOLS_FINALES = {"preguntar", "preguntar_cantidad", "responder", "mandar_a_vende
 # El `type` de los server tools va atado al modelo: Haiku 4.5 solo acepta las
 # versiones básicas; Sonnet 5 / Opus usan las _20260209 (filtrado dinámico). Sonnet 5 lee fichas a
 # media conversación (MODELO_FICHAS), así que va con las básicas también: el historial trae los
-# bloques de búsqueda de Haiku.
-_WEB_TOOL_TYPES = {"claude-haiku-4-5": ("web_search_20250305", "web_fetch_20250910"),
-                   "claude-sonnet-5": ("web_search_20250305", "web_fetch_20250910")}
+# bloques de búsqueda de Haiku. Haiku 5.5 acepta las _20260209, pero suman ~2,900 tokens de
+# herramientas de código por llamada y no combinan con ese historial: básicas también.
+_BASICAS = ("web_search_20250305", "web_fetch_20250910")
+_WEB_TOOL_TYPES = {"claude-haiku-4-5": _BASICAS, "claude-haiku-5-5": _BASICAS, "claude-sonnet-5": _BASICAS}
 
 
 def tools_for(modelo: str) -> list:
@@ -3411,8 +3418,7 @@ def _stream_kwargs(messages, store, modelo=None):
     modelo = modelo or model
     return dict(
         model=modelo,
-        # Sonnet 5 / Opus piensan por default (adaptive) y ese pensamiento sale de
-        # max_tokens — con 4000 se cortaría a media respuesta.
+        # Solo es un tope (no se cobra lo que no se usa). 4000 era el de Haiku 4.5; los demás, 16000.
         max_tokens=4000 if modelo == "claude-haiku-4-5" else 16000,
         system=[
             # 1 hora: tools + SYSTEM_GENERIC (~14.6k tokens) son iguales para TODAS las tiendas, así
@@ -3435,8 +3441,10 @@ def _stream_kwargs(messages, store, modelo=None):
         # Flujo cerrado: toda respuesta es un tool, nunca texto libre -- lo que ve el
         # cliente sale de las plantillas de TOOLS_FINALES y de las cards.
         tool_choice={"type": "any"},
-        # Sonnet 5 piensa por default y la API no acepta "any" con thinking (MODELO_FICHAS).
-        **({} if modelo == "claude-haiku-4-5" else {"thinking": {"type": "disabled"}}),
+        # Sin pensar, a todos: Sonnet 5 (MODELO_FICHAS) y Haiku 5.5 piensan por default, la API no
+        # acepta "any" con thinking en Sonnet 5, y en Haiku 5.5 sería costo sin uso. Haiku 4.5
+        # también lo acepta (verificado con count_tokens, 2026-10-07).
+        thinking={"type": "disabled"},
         messages=messages,
         # Caché del historial: lo ya mandado (resultados de búsqueda incluidos) se cobra a
         # 10% en la siguiente llamada. Con special_request son 4 marcas = el máximo.
@@ -3573,19 +3581,26 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
         # llamada falla en la API, se repite con el modelo de siempre: un modelo nuevo no debe
         # reiniciarle la conversación al cliente.
         este = MODELO_FICHAS if turno["consulto_fichas"] and MODELO_FICHAS else modelo
+        # Si el filtro de seguridad de Haiku 5.5 rechaza la llamada (stop_reason "refusal"; no tiene
+        # respaldo del lado del servidor), se repite con RESPALDO_RECHAZO, que no tiene ese filtro.
+        respaldo = [RESPALDO_RECHAZO] if model != RESPALDO_RECHAZO else []
         try:
-            for intento in dict.fromkeys([este, modelo]):
+            for intento in dict.fromkeys([este, modelo, *respaldo]):
                 try:
                     async for paso in _una_llamada(messages, store, intento):
                         if isinstance(paso, str):
                             yield paso
                         else:
                             message = paso
-                    break
                 except (anthropic.APIStatusError, anthropic.APIConnectionError):
                     if intento == modelo:
                         raise
-                    log.exception("falló %s leyendo fichas; se repite la llamada con %s", intento, modelo or model)
+                    log.exception("falló %s; se repite la llamada con el siguiente modelo", intento)
+                    continue
+                if message.stop_reason != "refusal":
+                    break
+                log.warning("rechazo de %s (%s); se repite la llamada con el siguiente modelo", intento or model,
+                            getattr(getattr(message, "stop_details", None), "category", None))
         # MC.3 — cadena tipada. El orden importa: RateLimitError y BadRequestError
         # son subclases de APIStatusError, van antes.
         except anthropic.RateLimitError:
@@ -3604,6 +3619,11 @@ async def responder_stream(historial, texto_usuario, store, log_event=None, pers
             log.exception("APIStatusError en un turno")
             yield _fallo("Algo falló de mi lado. Intenta de nuevo en un momento.", historial)
             return
+
+        if message.stop_reason == "refusal":
+            # Ni el respaldo contestó. No se guarda: puede venir vacío, y un mensaje vacío del
+            # asistente es un 400 en cada turno siguiente de la conversación.
+            break
 
         messages.append({"role": "assistant",
                          "content": message.model_dump(mode="json", exclude_none=True)["content"]})

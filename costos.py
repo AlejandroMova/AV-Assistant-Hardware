@@ -14,7 +14,9 @@ from contextvars import ContextVar
 log = logging.getLogger("altavision.costos")
 
 # $ por millón de tokens: (entrada, salida). Caché: escribir 1.25x (5 min) o 2x (1 h), leer 0.1x.
-CLAUDE = {"claude-haiku-4-5": (1.00, 5.00), "claude-sonnet-5": (2.00, 10.00)}
+# ponytail: Haiku 5.5 cobra 5x arriba de 100k tokens de prompt ($0.50/$2.50); no se modela porque las
+# llamadas del chat andan en ~22-40k. Haiku 4.5 sigue: respaldo de rechazos y MODELO_AGENTE.
+CLAUDE = {"claude-haiku-5-5": (0.10, 0.50), "claude-haiku-4-5": (1.00, 5.00), "claude-sonnet-5": (2.00, 10.00)}
 WEB_SEARCH = 0.01    # por búsqueda ($10 / 1000)
 SERPAPI = 0.015      # ponytail: plan Developer ($75 / 5000 búsquedas); cambiar si el plan es otro
 VOYAGE = 0.06 / 1e6  # voyage-4, por token (precio de lista, aunque caiga en lo gratis)

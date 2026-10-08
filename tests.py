@@ -2311,7 +2311,7 @@ def test_fichas_con_sonnet():
         restaurar()
 
     sonnet, haiku = agent._stream_kwargs([], st, "claude-sonnet-5"), agent._stream_kwargs([], st)
-    assert sonnet["thinking"] == {"type": "disabled"} and "thinking" not in haiku
+    assert sonnet["thinking"] == haiku["thinking"] == {"type": "disabled"}
     assert sonnet["tool_choice"] == {"type": "any"}
     assert [t.get("type") for t in sonnet["tools"][:2]] == [t.get("type") for t in haiku["tools"][:2]]
 
@@ -2336,6 +2336,55 @@ def _con_catalogo_nb(catalogo):
     def restaurar():
         NB["CATALOG"], NB["CATALOG_BY_SKU"] = originales
     return restaurar
+
+
+def test_rechazo_repite_con_haiku_4_5():
+    """Haiku 5.5 trae un filtro de seguridad (stop_reason "refusal", sin respaldo del servidor): la
+    misma llamada se repite con RESPALDO_RECHAZO. Si también la rechaza, el turno cierra como uno sin
+    terminar, y el rechazo (puede venir vacío) no queda en el historial: un mensaje vacío del
+    asistente sería un 400 en cada turno siguiente de la conversación."""
+    if agent.model == agent.RESPALDO_RECHAZO:
+        return  # MODELO_AGENTE=claude-haiku-4-5: no hay a quién pasarle el rechazo
+    st = _fake_store()
+
+    def correr(rechazan):
+        modelos = []
+
+        async def fake(messages, store, modelo=None):
+            modelos.append(modelo)
+            if (modelo or agent.model) in rechazan:
+                stop, bloques = "refusal", []
+            else:
+                stop, bloques = "tool_use", [_uso("v1", "mandar_a_vendedor", motivo="diagnostico")]
+            yield SimpleNamespace(stop_reason=stop, stop_details=None, content=[SimpleNamespace(**b) for b in bloques],
+                                  model_dump=lambda **k: {"content": bloques})
+
+        async def run():
+            final = None
+            async for paso in agent.responder_stream([], "¿qué veneno sirve para ratas?", st):
+                if not isinstance(paso, str):
+                    final = paso
+            return final
+
+        real, agent._una_llamada = agent._una_llamada, fake
+        try:
+            return asyncio.run(run()), modelos
+        finally:
+            agent._una_llamada = real
+
+    def sin_vacios(historial):
+        return all(m["content"] for m in historial if m["role"] == "assistant")
+
+    final, modelos = correr({agent.model})
+    assert modelos == [None, agent.RESPALDO_RECHAZO], modelos
+    assert final["messages"] and "No pude completar" not in final["messages"][0], final["messages"]
+    assert sin_vacios(final["historial"])
+
+    final, modelos = correr({agent.model, agent.RESPALDO_RECHAZO})
+    assert modelos == [None, agent.RESPALDO_RECHAZO], modelos
+    assert final["messages"] == ["No pude completar la búsqueda. Pregúntale a alguien del piso."], final
+    assert sin_vacios(final["historial"])
+    assert [m["role"] for m in final["historial"]] == ["user", "assistant"], final["historial"]
 
 
 def test_saludo_despues_de_buscar():
@@ -2626,6 +2675,8 @@ def test_costos():
     assert abs(filas[3]["usd"] - (0.0075 * 2 + 0.02)) < 1e-9, filas[3]
     assert filas[3]["detalle"]["modelo"] == "claude-sonnet-5"
     assert [f["proveedor"] for f in filas] == ["claude", "claude", "serpapi", "claude"]
+    # Un modelo sin precio se cobraría como Haiku 4.5 (10x de más con Haiku 5.5) sin tronar.
+    assert {agent.model, agent.RESPALDO_RECHAZO, agent.MODELO_FICHAS} <= set(costos.CLAUDE)
 
 
 def test_estadisticas():
@@ -2715,6 +2766,7 @@ if __name__ == "__main__":
     test_aviso_de_productos_en_la_pagina()
     test_tope_de_busquedas_con_fichas()
     test_fichas_con_sonnet()
+    test_rechazo_repite_con_haiku_4_5()
     test_saludo_despues_de_buscar()
     test_elegir_producto()
     test_cuantos()
