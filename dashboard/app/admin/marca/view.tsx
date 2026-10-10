@@ -5,6 +5,7 @@ import { StoreProfileForm } from "@/components/store-profile-form";
 import { AssistantSettingsForm } from "@/components/assistant-settings-form";
 import type { StoreProfile } from "@/components/store-profile-actions";
 import { BrandingForm } from "./branding-form";
+import { InvoiceToggle } from "./invoice-toggle";
 import { NetPayForm, StorePaymentRow, type PaymentStore } from "./netpay-form";
 import type { Branding } from "./actions";
 
@@ -20,6 +21,7 @@ type BrandingResponse = Branding & {
   stores: (PaymentStore & { qr_token: string })[];
   netpay_key_hint: string | null;
   payment_providers: { id: string; name: string }[]; // pagos.NOMBRES
+  invoice_enabled: boolean; // factura en el carrito, para todas las sucursales y el en línea
 };
 
 export async function MarcaView({
@@ -85,6 +87,14 @@ export async function MarcaView({
             </CardContent>
           </Card>
           <NetPayForm initialHint={branding.netpay_key_hint} tenantId={tenantId} />
+        </div>
+      )}
+
+      {/* Factura en el carrito: un solo interruptor para tiendas y en línea. */}
+      {branding && (
+        <div className="mt-8 flex flex-col gap-5">
+          <h2 className="font-display text-lg font-semibold text-foreground">Facturas</h2>
+          <InvoiceToggle initial={branding.invoice_enabled} tenantId={tenantId} />
         </div>
       )}
 

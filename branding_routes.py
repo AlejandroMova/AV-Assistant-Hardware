@@ -117,7 +117,7 @@ async def get_branding(
     tid = _resolve_tenant(user, tenant_id)
     # netpay_key_hint: últimos 4 de la llave de NetPay (NULL = sin pago con tarjeta).
     row = await db.query_one(
-        f"SELECT {', '.join(BRAND_FIELDS)}, netpay_key_hint FROM tenants WHERE id = %s", (tid,)
+        f"SELECT {', '.join(BRAND_FIELDS)}, netpay_key_hint, invoice_enabled FROM tenants WHERE id = %s", (tid,)
     )
     if row is None:
         raise HTTPException(404, "tenant no encontrado")
@@ -155,6 +155,23 @@ async def set_store_payment(
     )
     if row is None:
         raise HTTPException(404, "tienda no encontrada")
+    return row
+
+
+class InvoiceIn(BaseModel):
+    enabled: bool
+
+
+@router.put("/invoice")
+async def set_invoice(body: InvoiceIn, tenant_id: str | None = Query(None), user: dict = Depends(auth.current_user)):
+    """Factura en el carrito, prendida o apagada para todas las sucursales y el en línea del
+    tenant (027_factura.sql). Llega al chat hasta 60 s después (caché de load_store_by_token)."""
+    tid = _resolve_tenant(user, tenant_id)
+    row = await db.query_one(
+        "UPDATE tenants SET invoice_enabled = %s WHERE id = %s RETURNING invoice_enabled", (body.enabled, tid)
+    )
+    if row is None:
+        raise HTTPException(404, "tenant no encontrado")
     return row
 
 

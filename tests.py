@@ -1454,6 +1454,150 @@ def test_pago_con_tarjeta_por_tienda():
         db.query_one, pagos.PROVEEDORES["netpay"] = viejo_q, viejo_p
 
 
+def test_factura():
+    """Factura en el carrito (027_factura.sql), sucursal y en línea: /public/orders guarda la
+    constancia junto con la orden (una sola llamada a db.create_order, que lo hace en una
+    transacción); sin constancia, sin consentimiento o con el interruptor del admin apagado,
+    422 y no hay orden. La constancia solo se descarga desde el tenant de la orden."""
+    import base64
+    import uuid
+    from fastapi import HTTPException
+    import db, orders_routes
+
+    catalogo = {"PT-1": {"sku": "PT-1", "name": "Pintura", "price": 250.0}}
+    tienda = SimpleNamespace(id="tienda-1", catalog_by_sku=catalogo, timezone="America/Mexico_City",
+                             channel="tienda", online={}, invoice=True)
+    creadas = []
+
+    async def load_store_by_token(token):
+        return tienda, False
+
+    async def create_order(*args, **kw):
+        creadas.append(kw)
+        return {"id": "o-1", "number": 3, "total": 500.0, "discount": 0.0}
+
+    pdf = {"name": "csf.pdf", "data": base64.b64encode(b"%PDF-1.4 constancia").decode()}
+    completo = {"token": "tok", "items": [{"sku": "PT-1", "qty": 2}], "needs_invoice": True,
+                "customer": {"nombre": "Ana Pérez", "telefono": "614 123 4567", "correo": "ana@x.mx"},
+                "cfdi_use": "G03 - Gastos en general", "invoice_consent": True, "invoice_files": [pdf]}
+    ordenar = lambda **cambios: asyncio.run(orders_routes.create_order(
+        orders_routes.OrderIn(**{**completo, **cambios}), None))
+
+    viejo_l, viejo_c = db.load_store_by_token, db.create_order
+    db.load_store_by_token, db.create_order = load_store_by_token, create_order
+    try:
+        for canal, online in (("tienda", {}), ("online", {
+                "pickup_mode": "fija", "pickup_stores": [{"id": "A"}], "pickup_days": [0, 1]})):
+            tienda.channel, tienda.online, tienda.invoice = canal, online, True
+            creadas.clear()
+            ordenar()
+            (kw,) = creadas
+            assert kw["extra"]["needs_invoice"] and kw["extra"]["cfdi_use"] == "G03 - Gastos en general", canal
+            assert kw["extra"]["customer"]["nombre"] == "Ana Pérez" and kw["extra"]["invoice_consent_at"]
+            assert kw["files"] == [{"name": "csf.pdf", "content_type": "application/pdf",
+                                    "content": b"%PDF-1.4 constancia"}], canal
+            creadas.clear()
+            for cambios in ({"invoice_files": []}, {"invoice_consent": False}, {"cfdi_use": None},
+                            {"invoice_files": [{"name": "x.zip", "data": base64.b64encode(b"PK\x03\x04").decode()}]}):
+                try:
+                    ordenar(**cambios)
+                    raise AssertionError(f"{canal}: ordenó con {cambios}")
+                except HTTPException as e:
+                    assert e.status_code == 422, (canal, cambios, e.status_code)
+            tienda.invoice = False  # el admin apagó las facturas: ni sucursal ni en línea
+            try:
+                ordenar()
+                raise AssertionError(f"{canal}: ordenó con las facturas apagadas")
+            except HTTPException as e:
+                assert e.status_code == 422 and "factura" in e.detail, e.detail
+            assert not creadas, "una factura rechazada no crea orden"
+        # Sin factura, la sucursal sigue sin aceptar datos de contacto.
+        tienda.channel, tienda.online = "tienda", {}
+        try:
+            ordenar(needs_invoice=False, cfdi_use=None, invoice_consent=False, invoice_files=[])
+            raise AssertionError("una sucursal guardó contacto sin factura")
+        except HTTPException as e:
+            assert e.status_code == 422
+    finally:
+        db.load_store_by_token, db.create_order = viejo_l, viejo_c
+
+    # Descarga: el tenant va en el WHERE, así que otro tenant no la encuentra (404).
+    consultas = []
+
+    async def query_one(sql, params):
+        consultas.append((sql, params))
+        return {"name": "csf ñ 😀.pdf", "content_type": "application/pdf", "content": b"%PDF-1.4"} \
+            if params[2] == "t-1" else None
+
+    usuario = lambda tid: {"email": "caja@x.mx", "role": "user", "tenant_id": tid}
+    oid, fid = uuid.uuid4(), uuid.uuid4()
+    viejo = db.query_one
+    db.query_one = query_one
+    try:
+        r = asyncio.run(orders_routes.invoice_file(oid, fid, usuario("t-1"), None))
+        assert r.body == b"%PDF-1.4" and r.media_type == "application/pdf"
+        assert r.headers["content-disposition"] == 'attachment; filename="csf _ _.pdf"', r.headers
+        try:
+            asyncio.run(orders_routes.invoice_file(oid, fid, usuario("t-2"), None))
+            raise AssertionError("otro tenant descargó la constancia")
+        except HTTPException as e:
+            assert e.status_code == 404
+    finally:
+        db.query_one = viejo
+    assert all("s.tenant_id = %s" in sql for sql, _ in consultas)
+
+
+def test_factura_no_llega_a_claude():
+    """El aviso de privacidad dice que los datos del formulario (contacto y factura) no llegan a
+    Claude. Lo único de una orden que lee el asistente es `responder(orden)`: aunque la orden
+    trajera esos datos, ni el mensaje ni lo que el modelo ve en el siguiente turno los incluye.
+    Y la consulta de server.py ni siquiera los pide."""
+    st = _fake_store()
+    secretos = ("Ana Pérez", "ana@x.mx", "6141234567", "G03", "XAXX010101000", "csf.pdf")
+
+    async def orden_con_datos():
+        return {"number": 12, "total": 500.0, "payment": "mostrador", "fulfillment": "recoger",
+                "customer": {"nombre": "Ana Pérez", "telefono": "6141234567", "correo": "ana@x.mx"},
+                "needs_invoice": True, "cfdi_use": "G03 - Gastos en general",
+                "invoice_files": [{"name": "csf.pdf"}], "rfc": "XAXX010101000"}
+
+    vistos = []
+
+    def correr(historial, texto, bloques):
+        pasos = [("tool_use", bloques)]
+
+        async def fake(messages, store, modelo=None):
+            vistos.append(json.dumps(messages, ensure_ascii=False, default=str))
+            stop, b = pasos.pop(0)
+            yield SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(**x) for x in b],
+                                  model_dump=lambda **k: {"content": b})
+
+        async def run():
+            final = None
+            async for paso in agent.responder_stream(historial, texto, st, buscar_orden=orden_con_datos):
+                if not isinstance(paso, str):
+                    final = paso
+            return final
+
+        real = agent._una_llamada
+        agent._una_llamada = fake
+        try:
+            return asyncio.run(run())
+        finally:
+            agent._una_llamada = real
+
+    final = correr([], "¿ya quedó mi orden?", [_uso("r1", "responder", motivo="orden")])
+    assert final["messages"][0].startswith("Tu orden #12")
+    correr(final["historial"], "gracias", [_uso("r2", "responder", motivo="gracias")])
+    assert len(vistos) == 2 and "Tu orden #12" in vistos[1], "el 2º turno ve el historial con la orden"
+    vistos_todo = "\n".join([*vistos, json.dumps(final, ensure_ascii=False, default=str)])
+    for s in secretos:
+        assert s not in vistos_todo, f"{s!r} llegó al modelo o al mensaje"
+    fuente = inspect.getsource(db.last_order_for_session)
+    for col in ("customer", "cfdi_use", "invoice", "shipping"):
+        assert col not in fuente, f"last_order_for_session lee {col}"
+
+
 def test_tomar_con_operador():
     """Correo compartido (schema/026_operadores.sql): si el correo tiene nombres, tomar sin uno
     de la lista es 409 (el admin pudo renombrarlo o borrarlo); sin nombres guardados, se toma
@@ -2923,5 +3067,7 @@ if __name__ == "__main__":
     test_costos()
     test_estadisticas()
     test_pago_con_tarjeta_por_tienda()
+    test_factura()
+    test_factura_no_llega_a_claude()
     test_tomar_con_operador()
     print("todo OK")

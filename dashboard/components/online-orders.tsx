@@ -14,6 +14,7 @@ import {
   completeOrder,
   type OnlineOrder,
 } from "./orders-actions";
+import { FacturaInfo } from "./factura-info";
 
 // M14 — Pedidos del asistente en línea. Lo usan /admin/en-linea y /ordenes/en-linea
 // (empleados). Lo que tiene que quedar clarísimo de un vistazo: si se ENVÍA o se RECOGE,
@@ -127,9 +128,12 @@ function Detalle({ o, me, isAdmin, sinOperador, onChanged }: {
           </>
         )}
         {o.needs_invoice && (
-          <p className="flex items-center gap-1.5 font-semibold text-warning-800">
-            <FileText className="h-4 w-4" /> Requiere factura: contáctalo para sus datos fiscales.
-          </p>
+          <div className="space-y-1.5 pt-1">
+            <p className="flex items-center gap-1.5 font-semibold text-warning-800">
+              <FileText className="h-4 w-4" /> Requiere factura
+            </p>
+            <FacturaInfo order={o} contacto={false} />
+          </div>
         )}
       </div>
 

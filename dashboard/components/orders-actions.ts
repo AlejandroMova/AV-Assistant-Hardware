@@ -35,6 +35,10 @@ export type Order = {
   fulfillment: "recoger" | "envio";
   customer: { nombre: string; telefono: string; correo: string } | null;
   needs_invoice: boolean;
+  // Factura (027_factura.sql): uso de CFDI y los archivos de la constancia (sin contenido;
+  // se bajan con descargarConstancia). Vacíos en pedidos de antes de esto.
+  cfdi_use: string | null;
+  invoice_files: { id: string; name: string; content_type: string }[];
   eta_from: string | null;
   eta_to: string | null;
 };
@@ -64,6 +68,11 @@ export async function listOnlineOrders(from: string, to: string): Promise<{ time
 // serializables (mismo patrón que la descarga de cotizaciones).
 export async function exportOnlineOrders(from: string, to: string) {
   return apiGetBytes(`/api/orders/online.xlsx?from=${from}&to=${to}`);
+}
+
+// Un archivo de la constancia de situación fiscal de una orden. Base64, igual que el Excel.
+export async function descargarConstancia(orderId: string, fileId: string) {
+  return apiGetBytes(`/api/orders/${orderId}/invoice-files/${fileId}`);
 }
 
 export async function orderStats(): Promise<OrderStat[]> {

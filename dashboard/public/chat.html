@@ -1206,7 +1206,7 @@
     color: var(--muted);
   }
   .checkout-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
-  .checkout-form input:not([type="checkbox"]), .checkout-form select {
+  .checkout-form input:not([type="checkbox"]):not([type="file"]), .checkout-form select {
     height: 46px;
     padding: 0 12px;
     border: 1px solid var(--border);
@@ -1224,6 +1224,16 @@
   .checkout-check input { width: 20px; height: 20px; accent-color: var(--accent); }
   .checkout-note { margin: 0; font-size: 12px; line-height: 1.4; color: var(--muted); }
   .checkout-note a { color: inherit; }
+  /* Factura (027_factura.sql): la casilla del carrito y la constancia en la hoja de datos. */
+  .cart-invoice { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; color: var(--ink); cursor: pointer; }
+  .cart-invoice[hidden] { display: none; }
+  .checkout-form input[type="file"] { font-family: inherit; font-size: 14px; font-weight: 400; color: var(--ink); }
+  .csf-list { display: flex; flex-direction: column; gap: 8px; }
+  .csf-list:empty { display: none; }
+  .csf-item { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--ink); }
+  .csf-item img, .csf-pdf { width: 44px; height: 44px; flex-shrink: 0; border: 1px solid var(--border); border-radius: 8px; object-fit: cover; }
+  .csf-pdf { display: flex; align-items: center; justify-content: center; background: var(--surface); font-size: 11px; font-weight: 700; color: var(--muted); }
+  .csf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .btn-primary, .btn-outline {
     height: 48px;
@@ -1473,6 +1483,7 @@
       <div id="cart-delivery" hidden></div>
       <div id="cart-coupon"></div>
       <div id="cart-shipping" hidden></div>
+      <label class="cart-invoice checkout-check" id="cart-invoice" hidden><input type="checkbox" id="cart-invoice-check">¿Necesitas factura?</label>
       <div class="cart-total"><span>Total</span><span id="cart-total-amount">$0.00</span></div>
       <p class="cart-note">Si eres cliente frecuente, pregunta por tu precio especial en tienda.</p>
       <p id="cart-error" class="cart-error" hidden></p>
@@ -1483,7 +1494,8 @@
     </div>
   </dialog>
 
-  <!-- M14: solo el asistente en línea. Datos de contacto, sucursal o dirección, factura. -->
+  <!-- M14: datos de contacto, sucursal o dirección del en línea. También la usa la sucursal,
+       solo con datos y factura, cuando el cliente pide factura (027_factura.sql). -->
   <dialog id="checkout-dialog">
     <div class="sheet-handle"><span></span></div>
     <div class="sheet-header">
@@ -1519,8 +1531,29 @@
         <label>Entre calles o referencias<input name="referencias" maxlength="300" placeholder="Opcional"></label>
         <p class="checkout-note" id="co-shipping-note"></p>
       </fieldset>
-      <label class="checkout-check"><input type="checkbox" name="factura" id="co-factura">Necesito factura</label>
-      <p class="checkout-note" id="co-factura-note" hidden>Te contactaremos por correo o teléfono para tu factura.</p>
+      <fieldset id="checkout-invoice" hidden disabled>
+        <legend>Datos para tu factura</legend>
+        <label>Constancia de situación fiscal (PDF o fotos)
+          <input id="co-csf" type="file" accept="application/pdf,image/*" multiple>
+        </label>
+        <div id="co-csf-list" class="csf-list"></div>
+        <p class="checkout-note">Si subes fotos, procura que solo salga la hoja.</p>
+        <label>Uso de CFDI
+          <select id="co-cfdi" required>
+            <option value="">Elige una opción</option>
+            <option>G01 - Adquisición de mercancías</option>
+            <option>G03 - Gastos en general</option>
+            <option>I01 - Construcciones</option>
+            <option>I02 - Mobiliario y equipo de oficina por inversiones</option>
+            <option>I04 - Equipo de cómputo y accesorios</option>
+            <option>I08 - Otra maquinaria y equipo</option>
+            <option>S01 - Sin efectos fiscales</option>
+            <option value="otro">Otro</option>
+          </select>
+        </label>
+        <label id="co-cfdi-otro-wrap" hidden>¿Cuál uso de CFDI?<input id="co-cfdi-otro" maxlength="100" placeholder="Ej. D01 - Honorarios médicos"></label>
+        <label class="checkout-check"><input type="checkbox" id="co-consent" required>Acepto que se use mi constancia para emitir mi factura, según el aviso de privacidad.</label>
+      </fieldset>
       <p class="checkout-note">Usamos estos datos solo para tu pedido. <a id="co-privacy" href="/privacidad.html" target="_blank" rel="noopener">Aviso de privacidad</a></p>
     </form>
     <div class="sheet-footer">
@@ -1772,7 +1805,15 @@
   const checkoutStoreBtn = document.getElementById("checkout-store-btn");
   const checkoutCardBtn = document.getElementById("checkout-card-btn");
   const coSucursalEl = document.getElementById("co-sucursal");
-  const coFacturaEl = document.getElementById("co-factura");
+  const cartInvoiceEl = document.getElementById("cart-invoice");
+  const cartInvoiceCheck = document.getElementById("cart-invoice-check");
+  const checkoutInvoiceEl = document.getElementById("checkout-invoice");
+  const coCsfInput = document.getElementById("co-csf");
+  const coCsfList = document.getElementById("co-csf-list");
+  const coCfdiEl = document.getElementById("co-cfdi");
+  const coCfdiOtroWrap = document.getElementById("co-cfdi-otro-wrap");
+  const coCfdiOtroEl = document.getElementById("co-cfdi-otro");
+  const coConsentEl = document.getElementById("co-consent");
   const cartBarEl = document.getElementById("cart-bar");
   const cartBarCountEl = document.getElementById("cart-bar-count");
   const cartBarTotalEl = document.getElementById("cart-bar-total");
@@ -2081,6 +2122,8 @@
     cartPayBtn.disabled = CART.size === 0;
     cartNextBtn.hidden = !ONLINE();
     cartNextBtn.disabled = CART.size === 0;
+    // Factura: solo si el admin la prendió (Marca → «Facturas»), en sucursal y en línea.
+    cartInvoiceEl.hidden = !BRAND.invoice;
   }
 
   // ---------- M14: asistente en línea (recoger o envío) ----------
@@ -2154,29 +2197,40 @@
 
   const DIRECCION_OPCIONAL = new Set(["num_int", "referencias"]);
 
+  // ¿Pidió factura? Solo cuenta si el admin la tiene prendida.
+  function wantsInvoice() { return !!BRAND.invoice && cartInvoiceCheck.checked; }
+
+  // En línea: datos, sucursal o dirección (y factura si la pidió). Sucursal: solo se abre
+  // cuando pide factura, con sus datos y la constancia (nada de recoger ni dirección).
   function openCheckout() {
     if (CART.size === 0) return;
-    const o = BRAND.online;
-    const envio = DELIVERY === "envio";
-    checkoutTitleEl.textContent = envio ? "Datos de envío" : "Datos para recoger";
-    checkoutPickupEl.hidden = envio;
+    const online = ONLINE();
+    const o = BRAND.online || {};
+    const envio = online && DELIVERY === "envio";
+    checkoutTitleEl.textContent = !online ? "Datos para tu factura" : envio ? "Datos de envío" : "Datos para recoger";
+    checkoutPickupEl.hidden = !online || envio;
     checkoutAddressEl.hidden = !envio;
     checkoutAddressEl.querySelectorAll("input").forEach((i) => { i.required = envio && !DIRECCION_OPCIONAL.has(i.name); });
-    if (!coSucursalEl.options.length) {
-      o.pickup_stores.forEach((st) => {
-        coSucursalEl.add(new Option(st.location ? `${st.name} — ${st.location}` : st.name, st.id));
-      });
+    // disabled: lo escondido no se valida ni se manda.
+    checkoutInvoiceEl.hidden = checkoutInvoiceEl.disabled = !wantsInvoice();
+    if (online) {
+      if (!coSucursalEl.options.length) {
+        o.pickup_stores.forEach((st) => {
+          coSucursalEl.add(new Option(st.location ? `${st.name} — ${st.location}` : st.name, st.id));
+        });
+      }
+      // Sucursal fija o una sola: se muestra pero no se elige.
+      coSucursalEl.disabled = o.pickup_mode === "fija" || o.pickup_stores.length < 2;
+      document.getElementById("co-pickup-note").textContent =
+        `Listo para recoger ${rangoDias(o.pickup_days)}.` + (o.hours ? ` Horario: ${o.hours}.` : "");
+      document.getElementById("co-shipping-note").textContent =
+        `Llega ${rangoDias(o.shipping_days)}.` + (o.shipping_coverage ? ` Enviamos a: ${o.shipping_coverage}.` : "");
     }
-    // Sucursal fija o una sola: se muestra pero no se elige.
-    coSucursalEl.disabled = o.pickup_mode === "fija" || o.pickup_stores.length < 2;
-    document.getElementById("co-pickup-note").textContent =
-      `Listo para recoger ${rangoDias(o.pickup_days)}.` + (o.hours ? ` Horario: ${o.hours}.` : "");
-    document.getElementById("co-shipping-note").textContent =
-      `Llega ${rangoDias(o.shipping_days)}.` + (o.shipping_coverage ? ` Enviamos a: ${o.shipping_coverage}.` : "");
     document.getElementById("co-privacy").href = o.privacy_url || "/privacidad.html";
     const total = cartFinal() + shippingCost();
     checkoutTotalEl.textContent = money(total);
     checkoutStoreBtn.hidden = envio;
+    checkoutStoreBtn.textContent = online ? "Pagar en tienda al recoger" : "Ordenar y pagar en mostrador";
     checkoutCardBtn.hidden = !BRAND.payLink;
     checkoutCardBtn.textContent = envio ? `Pagar ${money(total)} con tarjeta` : "Pagar ahora con tarjeta";
     checkoutCardBtn.className = envio ? "btn-primary" : "btn-outline"; // en envío es la única forma de pagar
@@ -2193,26 +2247,106 @@
     if (!recibe.dataset.editado) recibe.value = e.target.value;
   });
   checkoutForm.elements.recibe.addEventListener("input", (e) => { e.target.dataset.editado = "1"; });
-  coFacturaEl.addEventListener("change", () => {
-    document.getElementById("co-factura-note").hidden = !coFacturaEl.checked;
+  // Constancia de situación fiscal: [{name, data (base64), previewUrl}]. Las fotos se reducen
+  // (más grandes que las del chat, para que se lea el RFC); los PDF van tal cual. El servidor
+  // vuelve a revisar tipo y tamaño (orders_routes.factura).
+  let CSF = [];
+  const CSF_MAX = 5;
+  const CSF_MAX_BYTES = 5 * 1024 * 1024;
+
+  function fileBase64(file) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result).split(",")[1]);
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(file);
+    });
+  }
+
+  function checkoutError(texto) {
+    checkoutErrorEl.textContent = texto;
+    checkoutErrorEl.hidden = !texto;
+  }
+
+  function renderCsf() {
+    coCsfList.innerHTML = "";
+    CSF.forEach((f, i) => {
+      const row = document.createElement("div");
+      row.className = "csf-item";
+      let thumb;
+      if (f.previewUrl) {
+        thumb = document.createElement("img");
+        thumb.src = f.previewUrl;
+        thumb.alt = "";
+      } else {
+        thumb = document.createElement("span");
+        thumb.className = "csf-pdf";
+        thumb.textContent = "PDF";
+      }
+      const name = document.createElement("span");
+      name.className = "csf-name";
+      name.textContent = f.name;
+      const quitar = document.createElement("button");
+      quitar.type = "button";
+      quitar.className = "cart-coupon-remove";
+      quitar.textContent = "Quitar";
+      quitar.addEventListener("click", () => { CSF.splice(i, 1); renderCsf(); });
+      row.append(thumb, name, quitar);
+      coCsfList.appendChild(row);
+    });
+  }
+
+  coCsfInput.addEventListener("change", async () => {
+    const files = Array.from(coCsfInput.files);
+    coCsfInput.value = ""; // permite volver a elegir el mismo archivo
+    checkoutError("");
+    for (const file of files) {
+      if (CSF.length >= CSF_MAX) { checkoutError(`Puedes subir máximo ${CSF_MAX} archivos.`); break; }
+      try {
+        if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+          if (file.size > CSF_MAX_BYTES) { checkoutError("El PDF pesa más de 5 MB."); continue; }
+          CSF.push({ name: file.name, data: await fileBase64(file), previewUrl: null });
+        } else if (file.type.startsWith("image/")) {
+          const img = await resizeImage(file, 2000, 0.85);
+          CSF.push({ name: file.name.replace(/\.[^.]*$/, "") + ".jpg", data: img.data, previewUrl: img.previewUrl });
+        } else {
+          checkoutError("La constancia debe ser PDF o foto.");
+        }
+      } catch (err) {
+        checkoutError(`No se pudo leer ${file.name}. Intenta con otro archivo.`);
+      }
+    }
+    renderCsf();
+  });
+
+  coCfdiEl.addEventListener("change", () => {
+    const otro = coCfdiEl.value === "otro";
+    coCfdiOtroWrap.hidden = !otro;
+    coCfdiOtroEl.required = otro;
   });
 
   checkoutForm.addEventListener("submit", (e) => {
     e.preventDefault();
     const pago = (e.submitter && e.submitter.value) || "mostrador";
     const f = Object.fromEntries(new FormData(checkoutForm));
-    const extra = {
-      fulfillment: DELIVERY,
-      customer: { nombre: f.nombre, telefono: f.telefono, correo: f.correo },
-      needs_invoice: coFacturaEl.checked,
-    };
-    if (DELIVERY === "envio") {
-      extra.shipping = Object.fromEntries(
-        ["recibe", "calle", "num_ext", "num_int", "colonia", "cp", "municipio", "estado", "referencias"]
-          .map((k) => [k, (f[k] || "").trim() || null]),
-      );
-    } else {
-      extra.pickup_store_id = coSucursalEl.value;
+    const extra = { customer: { nombre: f.nombre, telefono: f.telefono, correo: f.correo } };
+    if (ONLINE()) {
+      extra.fulfillment = DELIVERY;
+      if (DELIVERY === "envio") {
+        extra.shipping = Object.fromEntries(
+          ["recibe", "calle", "num_ext", "num_int", "colonia", "cp", "municipio", "estado", "referencias"]
+            .map((k) => [k, (f[k] || "").trim() || null]),
+        );
+      } else {
+        extra.pickup_store_id = coSucursalEl.value;
+      }
+    }
+    if (wantsInvoice()) {
+      if (!CSF.length) { checkoutError("Sube tu constancia de situación fiscal."); return; }
+      extra.needs_invoice = true;
+      extra.cfdi_use = coCfdiEl.value === "otro" ? coCfdiOtroEl.value.trim() : coCfdiEl.value;
+      extra.invoice_consent = coConsentEl.checked;
+      extra.invoice_files = CSF.map(({ name, data }) => ({ name, data }));
     }
     placeOrder(pago, extra);
   });
@@ -2360,12 +2494,14 @@
   cartDialog.addEventListener("close", () => cartDialog.classList.remove("open"));
   cartContinueBtn.addEventListener("click", () => cartDialog.close());
 
-  cartOrderBtn.addEventListener("click", () => placeOrder("mostrador"));
-  cartPayBtn.addEventListener("click", () => placeOrder("link"));
+  // Sucursal: con factura, primero la hoja de datos (ahí elige cómo paga).
+  cartOrderBtn.addEventListener("click", () => (wantsInvoice() ? openCheckout() : placeOrder("mostrador")));
+  cartPayBtn.addEventListener("click", () => (wantsInvoice() ? openCheckout() : placeOrder("link")));
 
   // pago: "mostrador" (se cobra al recoger) o "link" (NetPay: la orden se crea con su link
   // de pago y el tablero la ve hasta que el pago se confirma).
-  // extra (M14, solo en línea): fulfillment, customer, shipping o pickup_store_id, needs_invoice.
+  // extra (hoja de datos): customer y, en línea, fulfillment y shipping o pickup_store_id; con
+  // factura (sucursal o en línea), needs_invoice, cfdi_use, invoice_consent e invoice_files.
   async function placeOrder(pago, extra = null) {
     if (CART.size === 0) return;
     const errorEl = extra ? checkoutErrorEl : cartErrorEl;
@@ -2396,7 +2532,7 @@
       }
       if (res.status === 502 || res.status === 503) {
         // NetPay no respondió: no se creó la orden ni se gastó el cupón; el carrito sigue.
-        errorEl.textContent = extra
+        errorEl.textContent = ONLINE()
           ? "No pudimos abrir el pago con tarjeta. Intenta de nuevo en unos minutos."
           : "No pudimos abrir el pago con tarjeta. Intenta de nuevo o paga en mostrador.";
         errorEl.hidden = false;
@@ -2420,9 +2556,15 @@
       updateCartBar();
       cartDialog.close();
       checkoutDialog.close();
-      const info = extra && { ...data, pickup_store: sucursalDe(extra.pickup_store_id) };
+      const info = ONLINE() && extra && { ...data, pickup_store: sucursalDe(extra.pickup_store_id) };
       if (extra && extra.needs_invoice) {
-        addMessage("assistant", "Anotamos que necesitas factura: te contactaremos por correo o teléfono.");
+        addMessage("assistant", "Recibimos tus datos de facturación.");
+        // Factura de un pedido: la siguiente compra empieza sin ella.
+        cartInvoiceCheck.checked = coConsentEl.checked = false;
+        coCfdiEl.value = coCfdiOtroEl.value = "";
+        coCfdiEl.dispatchEvent(new Event("change"));
+        CSF = [];
+        renderCsf();
       }
       if (pago === "link") {
         addPayMessage(data);
@@ -3122,12 +3264,11 @@
   // el servidor). Solo visible cuando applyBrand() le agregó la clase `enabled`.
   let currentPhoto = null; // {mediaType, data, previewUrl} o null
 
-  function resizeImage(file) {
+  function resizeImage(file, maxSide = 1024, quality = 0.8) {
     return new Promise((resolve, reject) => {
       const img = new Image();
       const url = URL.createObjectURL(file);
       img.onload = () => {
-        const maxSide = 1024;
         let { width, height } = img;
         if (width > maxSide || height > maxSide) {
           const scale = maxSide / Math.max(width, height);
@@ -3139,7 +3280,7 @@
         canvas.height = height;
         canvas.getContext("2d").drawImage(img, 0, 0, width, height);
         URL.revokeObjectURL(url);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
+        const dataUrl = canvas.toDataURL("image/jpeg", quality);
         resolve({ mediaType: "image/jpeg", data: dataUrl.split(",")[1], previewUrl: dataUrl });
       };
       img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("no se pudo leer la imagen")); };

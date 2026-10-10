@@ -77,6 +77,8 @@ class Store:
     welcome_subtitle: str = ""
     # La tienda guardó su llave de NetPay: el carrito ofrece «Pagar ahora con tarjeta».
     pay_link: bool = False
+    # El admin prendió las facturas (tenants.invoice_enabled): el carrito pregunta por factura.
+    invoice: bool = False
     # Zona IANA de la tienda (stores.timezone): el vencimiento de cupones es en su hora.
     timezone: str = "America/Mexico_City"
     # Fichas técnicas en PDF asignadas a esta tienda (M13): [{id, marca, titulo}]. Solo los

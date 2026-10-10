@@ -32,12 +32,19 @@ solo desde el en línea: el chat de sucursal no hace envíos. Los datos personal
 (`customer`, `shipping`) nunca salen por /public/*.
 El pago con link se prende/apaga y elige proveedor por sucursal y por en línea
 (`stores.payment_link`/`payment_provider`, pagos.py); la llave es del tenant. Hoy solo NetPay.
+
+Factura (027_factura.sql): sucursal y en línea, si el admin la prendió (`tenants.invoice_enabled`).
+El cliente manda contacto, uso de CFDI, consentimiento y su constancia (PDF o fotos, base64 en
+el mismo JSON); `factura()` lo valida y `db.create_order` guarda la orden y los archivos en una
+sola transacción. La constancia nunca sale por /public/* ni llega al modelo.
 """
+import base64
+import binascii
 import io
 import logging
 import re
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -56,6 +63,13 @@ import pagos
 log = logging.getLogger("altavision.orders")
 
 MAX_ITEMS = 50
+# Constancia de situación fiscal: un PDF o fotos de sus hojas (chat.html las reduce antes).
+MAX_ARCHIVOS_FACTURA = 5
+MAX_BYTES_ARCHIVO = 5 * 1024 * 1024
+MAX_BYTES_FACTURA = 10 * 1024 * 1024
+# El tipo sale de los primeros bytes, no de lo que diga el navegador.
+TIPOS_FACTURA = ((b"%PDF-", "application/pdf"), (b"\xff\xd8\xff", "image/jpeg"),
+                 (b"\x89PNG\r\n\x1a\n", "image/png"))
 
 public_router = APIRouter()
 router = APIRouter(prefix="/api/orders")
@@ -120,6 +134,11 @@ class ShippingIn(BaseModel):
         return v.strip()
 
 
+class InvoiceFileIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    data: str = Field(max_length=MAX_BYTES_ARCHIVO * 4 // 3 + 4)  # base64
+
+
 class OrderIn(BaseModel):
     token: str
     session_id: str | None = None
@@ -131,7 +150,11 @@ class OrderIn(BaseModel):
     pickup_store_id: str | None = None
     customer: CustomerIn | None = None
     shipping: ShippingIn | None = None
+    # Factura, sucursal y en línea (027_factura.sql). En la sucursal, `customer` solo va con ella.
     needs_invoice: bool = False
+    cfdi_use: str | None = Field(None, max_length=100)
+    invoice_consent: bool = False
+    invoice_files: list[InvoiceFileIn] = Field(default_factory=list, max_length=MAX_ARCHIVOS_FACTURA)
 
 
 class CartAddIn(BaseModel):
@@ -182,14 +205,14 @@ def en_linea(store, body: OrderIn, productos: float, hoy: date) -> dict:
     ignorarse, para que un chat.html viejo o un curl no cree un pedido que nadie va a enviar.
     ponytail: la fecha estimada cuenta días naturales, sin fines de semana ni festivos."""
     if store.channel != "online":
-        if body.fulfillment != "recoger" or body.shipping or body.customer or body.needs_invoice:
+        # Los datos de contacto solo con factura (factura() los guarda).
+        if body.fulfillment != "recoger" or body.shipping or (body.customer and not body.needs_invoice):
             raise ValueError("Los envíos y datos de entrega son solo del asistente en línea")
         return {}
     cfg = store.online
     if body.customer is None:
         raise ValueError("Faltan tus datos de contacto")
-    extra = {"fulfillment": body.fulfillment, "customer": body.customer.model_dump(),
-             "needs_invoice": body.needs_invoice}
+    extra = {"fulfillment": body.fulfillment, "customer": body.customer.model_dump()}
     if body.fulfillment == "envio":
         if not cfg["shipping"]:
             raise ValueError("Esta tienda no hace envíos")
@@ -213,6 +236,43 @@ def en_linea(store, body: OrderIn, productos: float, hoy: date) -> dict:
         dias = cfg["pickup_days"]
     extra.update(eta_from=hoy + timedelta(days=dias[0]), eta_to=hoy + timedelta(days=dias[1]))
     return extra
+
+
+def factura(store, body: OrderIn) -> tuple[dict, list[dict]]:
+    """Columnas de factura de la orden + los archivos de la constancia, ya decodificados.
+    Sin factura no acepta nada de esto. Con factura, todo es obligatorio. ValueError -> 422."""
+    if not body.needs_invoice:
+        if body.cfdi_use or body.invoice_consent or body.invoice_files:
+            raise ValueError("Los datos de factura solo van si pides factura")
+        return {}, []
+    # El chat esconde la casilla si está apagado, pero cachea 60 s: se revisa aquí también.
+    if not store.invoice:
+        raise ValueError("Esta tienda no está recibiendo solicitudes de factura")
+    if body.customer is None:
+        raise ValueError("Faltan tus datos de contacto")
+    uso = (body.cfdi_use or "").strip()
+    if not uso:
+        raise ValueError("Elige el uso de CFDI")
+    if not body.invoice_consent:
+        raise ValueError("Acepta que usemos tu constancia para emitir tu factura")
+    if not body.invoice_files:
+        raise ValueError("Sube tu constancia de situación fiscal")
+    archivos = []
+    for f in body.invoice_files:
+        try:
+            raw = base64.b64decode(f.data, validate=True)
+        except (binascii.Error, ValueError):
+            raise ValueError("No se pudo leer tu constancia. Vuelve a subirla.")
+        tipo = next((t for magia, t in TIPOS_FACTURA if raw.startswith(magia)), None)
+        if tipo is None:
+            raise ValueError("La constancia debe ser PDF o foto (JPG o PNG)")
+        if len(raw) > MAX_BYTES_ARCHIVO:
+            raise ValueError("Cada archivo de la constancia debe pesar menos de 5 MB")
+        archivos.append({"name": f.name.strip(), "content_type": tipo, "content": raw})
+    if sum(len(a["content"]) for a in archivos) > MAX_BYTES_FACTURA:
+        raise ValueError("Tu constancia pesa más de 10 MB en total")
+    return {"needs_invoice": True, "customer": body.customer.model_dump(), "cfdi_use": uso,
+            "invoice_consent_at": datetime.now(timezone.utc)}, archivos
 
 
 @public_router.post("/public/orders", status_code=201)
@@ -239,8 +299,10 @@ async def create_order(body: OrderIn, request: Request):
             raise HTTPException(409, str(e))
     try:
         extra = en_linea(store, body, round(subtotal - discount, 2), hoy)
+        datos_factura, archivos = factura(store, body)
     except ValueError as e:
         raise HTTPException(422, str(e))
+    extra.update(datos_factura)
     # El cupón descuenta productos; el envío se suma después.
     total = round(subtotal - discount + extra.get("shipping_cost", 0.0), 2)
     order_id, session, pay_url = None, None, None
@@ -253,6 +315,7 @@ async def create_order(body: OrderIn, request: Request):
         row = await db.create_order(
             store.id, body.session_id, lines, total, coupon, discount,
             order_id=order_id, payment=body.pago, netpay_session_id=session, extra=extra,
+            files=archivos,
         )
     except LookupError as e:
         raise HTTPException(409, str(e))
@@ -428,7 +491,11 @@ async def stats(user: dict = Depends(auth.require_admin), tenant_id: str | None 
 _ORDER_COLS = (
     "o.id, o.number, o.lines, o.total, o.coupon_code, o.discount, o.status, o.taken_by, o.taken_by_name,"
     " o.taken_at, o.completed_at, o.created_at, o.payment, o.paid_at, coalesce(ps.name, s.name) AS store_name,"
-    " s.kind = 'online' AS en_linea, o.fulfillment, o.customer, o.needs_invoice, o.eta_from, o.eta_to"
+    " s.kind = 'online' AS en_linea, o.fulfillment, o.customer, o.needs_invoice, o.eta_from, o.eta_to,"
+    # Factura: el uso de CFDI y la lista de archivos de la constancia, sin su contenido.
+    " o.cfdi_use, (SELECT coalesce(json_agg(json_build_object('id', f.id, 'name', f.name,"
+    "   'content_type', f.content_type) ORDER BY f.created_at), '[]')"
+    "   FROM order_invoice_files f WHERE f.order_id = o.id) AS invoice_files"
 )
 _ORDER_FROM = (
     "  FROM orders o JOIN stores s ON s.id = o.store_id"
@@ -513,6 +580,7 @@ def _filas_excel(pedidos: list, zona: str) -> list[list]:
             "Pagado" if o["paid_at"] else "Paga en tienda",
             ESTADOS[o["fulfillment"]][o["status"]],
             "Sí" if o["needs_invoice"] else "No",
+            o.get("cfdi_use") or "",
             c.get("nombre", ""), c.get("telefono", ""), c.get("correo", ""),
             e.get("recibe", ""), direccion, e.get("referencias") or "",
             ", ".join(f"{l['qty']} x {l['name']} ({l['sku']})" for l in o["lines"]),
@@ -526,7 +594,7 @@ def _filas_excel(pedidos: list, zona: str) -> list[list]:
 
 
 COLUMNAS_EXCEL = [
-    "Folio", "Fecha", "Entrega", "Sucursal de recogida", "Pago", "Estado", "Requiere factura",
+    "Folio", "Fecha", "Entrega", "Sucursal de recogida", "Pago", "Estado", "Requiere factura", "Uso de CFDI",
     "Cliente", "Teléfono", "Correo", "Recibe", "Dirección", "Referencias", "Productos",
     "Subtotal", "Descuento", "Envío", "Total", "Entrega desde", "Entrega hasta", "Paquetería", "Guía",
 ]
@@ -559,6 +627,28 @@ async def export_online_orders(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="pedidos-en-linea.xlsx"'},
     )
+
+
+@router.get("/{order_id}/invoice-files/{file_id}")
+async def invoice_file(
+    order_id: uuid.UUID, file_id: uuid.UUID, user: dict = Depends(auth.current_user),
+    tenant_id: str | None = Query(None),
+):
+    """Un archivo de la constancia de situación fiscal. Cualquier usuario del tenant de la orden
+    (admin o empleado, decisión del usuario); de otro tenant, 404."""
+    tid = await _tenant_id(user, tenant_id)
+    row = await db.query_one(
+        "SELECT f.name, f.content_type, f.content FROM order_invoice_files f"
+        " JOIN orders o ON o.id = f.order_id JOIN stores s ON s.id = o.store_id"
+        " WHERE f.id = %s AND f.order_id = %s AND s.tenant_id = %s",
+        (file_id, order_id, tid),
+    )
+    if row is None:
+        raise HTTPException(404, "archivo no encontrado")
+    # Solo ASCII: el header va en latin-1 y un nombre con emoji tumbaría la respuesta.
+    nombre = re.sub(r"[^\w.\- ]", "_", row["name"], flags=re.ASCII) or "constancia"
+    return Response(bytes(row["content"]), media_type=row["content_type"],
+                    headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 
 
 class TakeIn(BaseModel):
@@ -721,6 +811,8 @@ if __name__ == "__main__":
         return OrderIn(token="t", items=items, **kw)
 
     assert en_linea(tienda, pedido(), 500, hoy) == {}
+    # Sucursal con factura: el contacto sí pasa (lo guarda factura()).
+    assert en_linea(tienda, pedido(customer=cliente, needs_invoice=True), 500, hoy) == {}
     for malo in (pedido(fulfillment="envio", pago="link", shipping=casa), pedido(customer=cliente)):
         try:
             en_linea(tienda, malo, 500, hoy)
@@ -728,8 +820,8 @@ if __name__ == "__main__":
         except ValueError:
             pass
 
-    x = en_linea(online, pedido(customer=cliente, pickup_store_id="B", needs_invoice=True), 500, hoy)
-    assert x["pickup_store_id"] == "B" and x["shipping_cost"] == 0 and x["needs_invoice"]
+    x = en_linea(online, pedido(customer=cliente, pickup_store_id="B"), 500, hoy)
+    assert x["pickup_store_id"] == "B" and x["shipping_cost"] == 0
     assert x["customer"]["telefono"] == "6141234567"
     assert (x["eta_from"], x["eta_to"]) == (date(2026, 10, 5), date(2026, 10, 6))
     # Fija: la sucursal de la configuración aunque el cliente mande otra.
@@ -765,12 +857,51 @@ if __name__ == "__main__":
     except pydantic.ValidationError:
         pass
 
+    # Factura: todo obligatorio, el tipo sale de los bytes, y solo con el interruptor prendido.
+    b64 = lambda raw: base64.b64encode(raw).decode()
+    pdf = {"name": "csf.pdf", "data": b64(b"%PDF-1.4 hola")}
+    foto = {"name": "hoja1.jpg", "data": b64(b"\xff\xd8\xff\xe0 foto")}
+    con_factura = SimpleNamespace(channel="tienda", invoice=True)
+    sin_factura = SimpleNamespace(channel="tienda", invoice=False)
+    completo = dict(customer=cliente, needs_invoice=True, cfdi_use=" G03 - Gastos en general ",
+                    invoice_consent=True, invoice_files=[pdf, foto])
+    assert factura(con_factura, pedido()) == ({}, [])
+    datos, archivos = factura(con_factura, pedido(**completo))
+    assert datos["needs_invoice"] and datos["cfdi_use"] == "G03 - Gastos en general"
+    assert datos["customer"]["telefono"] == "6141234567" and datos["invoice_consent_at"]
+    assert [a["content_type"] for a in archivos] == ["application/pdf", "image/jpeg"]
+    assert archivos[0]["content"] == b"%PDF-1.4 hola"
+    for tienda_, malo in (
+        (sin_factura, completo),                                        # apagado por el admin
+        (con_factura, {**completo, "customer": None}),
+        (con_factura, {**completo, "cfdi_use": "  "}),
+        (con_factura, {**completo, "invoice_consent": False}),
+        (con_factura, {**completo, "invoice_files": []}),
+        (con_factura, {**completo, "invoice_files": [{"name": "x.exe", "data": b64(b"MZ\x90")}]}),
+        (con_factura, {**completo, "invoice_files": [{"name": "x.pdf", "data": "no es base64!"}]}),
+        (con_factura, {**completo, "invoice_files": [{"name": "x.pdf", "data": b64(b"%PDF-" + b"0" * MAX_BYTES_ARCHIVO)}]}),
+        (con_factura, {**completo, "invoice_files": [{"name": f"{i}.pdf", "data": b64(b"%PDF-" + b"0" * (4 * 1024 * 1024))} for i in range(3)]}),
+        (con_factura, {"cfdi_use": "G03"}),                             # datos sin pedir factura
+        (con_factura, {"invoice_files": [pdf]}),
+    ):
+        try:
+            factura(tienda_, pedido(**malo))
+            raise SystemExit(f"factura aceptó {str(malo)[:200]}")
+        except ValueError:
+            pass
+    try:
+        pedido(**{**completo, "invoice_files": [pdf] * (MAX_ARCHIVOS_FACTURA + 1)})
+        raise SystemExit("OrderIn aceptó más de 5 archivos")
+    except pydantic.ValidationError:
+        pass
+
     # Excel: una fila por pedido, alineada con las columnas.
     from datetime import timezone as tz
     fila = _filas_excel([{
         "number": 7, "created_at": datetime(2026, 10, 5, 18, 0, tzinfo=tz.utc), "fulfillment": "envio",
         "store_name": "En línea", "paid_at": datetime(2026, 10, 5, tzinfo=tz.utc), "status": "completed",
-        "needs_invoice": True, "customer": x["customer"], "shipping": {**casa, "num_int": "B"},
+        "needs_invoice": True, "cfdi_use": "G01 - Adquisición de mercancías",
+        "customer": x["customer"], "shipping": {**casa, "num_int": "B"},
         "lines": [{"sku": "PT-1", "name": "Pintura", "qty": 2, "price": 250.0}],
         "total": 549.0, "shipping_cost": 99.0, "discount": 50.0,
         "eta_from": date(2026, 10, 7), "eta_to": date(2026, 10, 10), "carrier": "DHL", "tracking": "123",
@@ -779,6 +910,7 @@ if __name__ == "__main__":
     d = dict(zip(COLUMNAS_EXCEL, fila))
     assert d["Fecha"] == "2026-10-05 12:00" and d["Entrega"] == "Envío" and d["Estado"] == "Enviado"
     assert d["Requiere factura"] == "Sí" and d["Subtotal"] == 500.0 and d["Envío"] == 99.0
+    assert d["Uso de CFDI"] == "G01 - Adquisición de mercancías"
     assert d["Dirección"] == "Juárez 10 int. B, Centro, CP 31000, Chihuahua, Chihuahua", d["Dirección"]
 
     print("orders_routes offline OK")

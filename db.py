@@ -170,7 +170,9 @@ _STORE_COLS = (
     " s.kind, s.tenant_id, s.qr_token, t.online_enabled, t.online_conv_limit, s.catalog_mode, s.catalog_store_id,"
     " s.pickup_mode, s.pickup_store_id, s.pickup_days_min, s.pickup_days_max, s.shipping_enabled,"
     " s.shipping_cost, s.free_shipping_from, s.shipping_days_min, s.shipping_days_max,"
-    " s.shipping_coverage, s.contact_phone, s.hours, s.privacy_url"
+    " s.shipping_coverage, s.contact_phone, s.hours, s.privacy_url,"
+    # Factura en el carrito (027_factura.sql): un interruptor para todo el tenant.
+    " t.invoice_enabled"
 )
 
 
@@ -286,6 +288,7 @@ async def _build_store(row) -> Store:
         special_request=row["special_request"] or "",
         welcome_subtitle=row["welcome_subtitle"] or "",
         pay_link=row["pay_link"],
+        invoice=row["invoice_enabled"],
         timezone=row["timezone"],
         documentos=documentos,
         channel=row["kind"],
@@ -748,11 +751,12 @@ async def charge_quote(tenant_id, quote_id) -> int:
 # Columnas de la orden del asistente en línea (M14) que llegan en `extra`
 # (orders_routes.en_linea). Lista cerrada: el nombre de columna va al SQL tal cual.
 ORDER_EXTRA = ("fulfillment", "pickup_store_id", "customer", "shipping", "shipping_cost",
-               "needs_invoice", "eta_from", "eta_to")
+               "needs_invoice", "eta_from", "eta_to", "cfdi_use", "invoice_consent_at")
 
 
 async def create_order(store_id, session_id, lines, total, coupon=None, discount=0.0,
-                       order_id=None, payment="mostrador", netpay_session_id=None, extra=None) -> dict:
+                       order_id=None, payment="mostrador", netpay_session_id=None, extra=None,
+                       files=()) -> dict:
     """Saca folio (order_seq) e inserta la orden, TODO en una transacción — mismo
     patrón que create_quote, sin la parte de créditos: una orden no cobra nada.
 
@@ -767,7 +771,10 @@ async def create_order(store_id, session_id, lines, total, coupon=None, discount
     `payment='link'`: el link de NetPay ya se creó con `order_id` como referencia
     (orders_routes.create_order), por eso el id viene de fuera.
 
-    `extra`: lo del asistente en línea (ORDER_EXTRA); vacío en una sucursal."""
+    `extra`: lo del asistente en línea y la factura (ORDER_EXTRA).
+
+    `files`: la constancia de situación fiscal ({name, content_type, content}, de
+    orders_routes.factura), en la misma transacción: o queda la orden con sus archivos o nada."""
     from psycopg.types.json import Jsonb
 
     async with pool.connection() as conn:
@@ -803,7 +810,14 @@ async def create_order(store_id, session_id, lines, total, coupon=None, discount
                  coupon["code"] if coupon else None, discount, payment, netpay_session_id,
                  *extra.values()),
             )
-            return await cur.fetchone()
+            orden = await cur.fetchone()
+            for f in files:
+                await conn.execute(
+                    "INSERT INTO order_invoice_files (order_id, name, content_type, content)"
+                    " VALUES (%s, %s, %s, %s)",
+                    (orden["id"], f["name"], f["content_type"], f["content"]),
+                )
+            return orden
 
 
 async def last_order_for_session(store_id, session_id) -> dict | None:

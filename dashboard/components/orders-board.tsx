@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FacturaInfo } from "./factura-info";
 import { completeOrder, listOrders, takeOrder, type Order } from "./orders-actions";
 
 function money(n: number) {
@@ -37,6 +38,7 @@ function OrderCard({
 }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState("");
+  const [verFactura, setVerFactura] = useState(false);
 
   function run(action: (id: string) => Promise<{ ok: boolean; message?: string }>) {
     setError("");
@@ -71,8 +73,14 @@ function OrderCard({
           </p>
         )}
         {order.needs_invoice && (
-          <Badge variant="warning" className="w-full justify-center py-1 font-bold uppercase">Requiere factura</Badge>
+          // Al picarle se abren los datos de factura y la constancia.
+          <button type="button" className="w-full" aria-expanded={verFactura} onClick={() => setVerFactura((v) => !v)}>
+            <Badge variant="warning" className="w-full cursor-pointer justify-center py-1 font-bold uppercase">
+              Requiere factura · {verFactura ? "ocultar" : "ver datos"}
+            </Badge>
+          </button>
         )}
+        {order.needs_invoice && verFactura && <FacturaInfo order={order} />}
         <ul className="space-y-1.5 text-sm">
           {order.lines.map((l) => (
             <li key={l.sku} className="flex justify-between gap-3">

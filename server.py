@@ -178,6 +178,7 @@ async def public_config(t: str | None = None, slug: str | None = None, c: str | 
         "photos": store.photos,  # M12: el plan trae `chat_photos` -> chat.html muestra el botón
         "subtitle": store.welcome_subtitle,  # "" -> chat.html usa su subtítulo por default
         "payLink": store.pay_link,  # tienda con llave de NetPay -> «Pagar ahora con tarjeta»
+        "invoice": store.invoice,  # el admin prendió las facturas -> el carrito pregunta por factura
         # M14: el token con el que sigue el chat (el en línea llega por slug) y su configuración.
         "token": t or store.online["token"],
         "channel": store.channel,

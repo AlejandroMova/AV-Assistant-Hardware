@@ -69,6 +69,18 @@ export async function saveNetPayKey(secretKey: string, tenantId?: string): Promi
 }
 
 // Pago con tarjeta de una sucursal o del en línea: prendido/apagado y proveedor (pagos.py).
+// Factura en el carrito del chat, prendida o apagada para todas las sucursales y el en línea.
+export async function saveInvoice(enabled: boolean, tenantId?: string): Promise<NetPayResult> {
+  const qs = tenantId ? `?tenant_id=${tenantId}` : "";
+  try {
+    await apiPut(`/api/branding/invoice${qs}`, { enabled });
+    revalidatePath(tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca");
+    return { ok: true, hint: null };
+  } catch (e) {
+    return { ok: false, message: detail(e) };
+  }
+}
+
 export async function saveStorePayment(
   storeId: string,
   enabled: boolean,
