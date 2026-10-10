@@ -867,12 +867,6 @@
 
   #coupon-dialog .sheet-header { align-items: center; }
 
-  #cart-coupon {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
   .cart-coupon-row {
     display: flex;
     justify-content: space-between;
@@ -884,7 +878,7 @@
 
   .cart-coupon-row.discount { color: var(--ok); font-weight: 600; }
 
-  .cart-coupon-link, .cart-coupon-remove {
+  .cart-coupon-remove {
     border: none;
     background: none;
     padding: 0;
@@ -896,13 +890,6 @@
     cursor: pointer;
   }
 
-  .cart-coupon-link {
-    align-self: flex-start;
-    font-size: 16px;
-    font-weight: 700;
-    color: var(--accent-outline);
-    text-underline-offset: 3px;
-  }
   .cart-coupon-remove { margin-left: 8px; font-size: 13px; color: var(--muted); }
 
   .cart-coupon-note {
@@ -1150,25 +1137,28 @@
     cursor: pointer;
   }
 
-  /* M14 — asistente en línea: recoger o envío en el carrito, y la hoja de datos. */
-  /* Alto fijo, no solo max-height: con max-height la hoja toma el alto de su contenido, y
-     Safari de iPhone calculaba el del formulario casi en 0 (solo se veía «TUS DATOS» entre el
-     título y el total). ponytail: en una pantalla alta (tablet) queda espacio en blanco arriba
-     de los botones; en celular el formulario siempre llena la hoja. dvh = lo visible con la
-     barra de Safari; vh de respaldo. */
+  /* M14 — asistente en línea: recoger o envío en el carrito, y la hoja de datos.
+     Hoja de datos (handoff 9): casi a pantalla completa, 72 px abajo del borde de arriba. Alto
+     fijo y no max-height: con max-height Safari de iPhone calculaba casi en 0 el alto del
+     formulario. Con el teclado abierto, fitSheet() la ancla al visualViewport para que el pie
+     con el botón quede arriba del teclado. */
   #checkout-dialog {
-    margin: auto 0 0;
+    --sheet-top: 72px;
+    top: var(--sheet-top);
+    bottom: auto;
+    margin: 0 auto;
     width: 100%;
     max-width: 720px;
-    height: 92vh;
-    height: 92dvh;
+    height: calc(100vh - var(--sheet-top));
+    height: calc(100dvh - var(--sheet-top));
+    max-height: none;
     border-radius: 24px 24px 0 0;
     transform: translateY(100%);
     transition: transform 280ms cubic-bezier(.2, .8, .2, 1);
   }
   #checkout-dialog[open] { display: flex; flex-direction: column; }
   #checkout-dialog.open { transform: translateY(0); }
-  #checkout-dialog .sheet-header { align-items: center; }
+  #checkout-dialog .sheet-handle { padding: 10px 0 2px; }
 
   .delivery-options { display: flex; gap: 8px; }
   .delivery-option {
@@ -1190,31 +1180,66 @@
   .delivery-option span { font-size: 12px; line-height: 1.3; color: var(--muted); }
   .delivery-option[aria-pressed="true"] { border-color: var(--accent-outline); box-shadow: inset 0 0 0 1px var(--accent-outline); }
 
+  /* Barra de arriba: ‹ título ✕ */
+  .sheet-bar {
+    flex-shrink: 0;
+    display: grid;
+    grid-template-columns: 44px 1fr 44px;
+    align-items: center;
+    padding: 0 8px;
+  }
+  /* autofocus: al abrir, el foco va al título y no al botón ‹ (que se veía con recuadro). */
+  .sheet-bar-title { text-align: center; font-size: 16px; font-weight: 600; outline: none; }
+  .sheet-bar button {
+    width: 44px;
+    height: 44px;
+    border: none;
+    background: none;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+  .sheet-bar button:last-child { color: var(--muted); }
+  .sheet-bar svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  .steps {
+    flex-shrink: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding: 6px 20px 0;
+  }
+  .steps[hidden] { display: none; }
+  .steps span { height: 4px; border-radius: 2px; background: var(--border); transition: background-color 200ms; }
+  .steps span.on { background: var(--accent); }
+
   .checkout-form {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 0 20px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
+    padding: 24px 20px 20px;
   }
-  .checkout-form [hidden] { display: none; }
-  .checkout-form fieldset { border: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-  .checkout-form legend {
-    margin-bottom: 8px;
-    padding: 0;
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
-  .checkout-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+  .checkout-form [hidden] { display: none !important; }
+  .checkout-step { display: flex; flex-direction: column; gap: 24px; }
+
+  .step-head { display: flex; flex-direction: column; gap: 6px; }
+  .step-n { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .step-title { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; text-wrap: pretty; }
+  .step-sub { margin: 0; font-size: 15px; line-height: 1.45; color: var(--muted); text-wrap: pretty; }
+
+  .checkout-form fieldset { border: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+  .checkout-form legend { margin-bottom: 14px; padding: 0; font-size: 17px; font-weight: 700; color: var(--ink); }
+
+  /* Campo: label 14/600 arriba, input de 50, ayuda o error abajo. */
+  .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
   .checkout-form input:not([type="checkbox"]):not([type="file"]), .checkout-form select {
-    height: 46px;
-    padding: 0 12px;
+    width: 100%;
+    height: 50px;
+    padding: 0 14px;
     border: 1px solid var(--border);
     border-radius: 12px;
     background: #fff;
@@ -1222,24 +1247,148 @@
     font-family: inherit;
     font-size: 16px; /* 16px: iOS no hace zoom al enfocar */
     font-weight: 400;
+    outline: none;
   }
-  .checkout-form select:disabled { opacity: 1; background: var(--surface); }
+  .checkout-form input::placeholder { color: var(--placeholder); }
+  /* El borde de 1.5 px se completa con una sombra interna: así no brinca el texto. */
+  .checkout-form input:focus, .checkout-form select:focus { border-color: var(--accent); box-shadow: inset 0 0 0 0.5px var(--accent); }
+  .field.is-error input, .field.is-error select { border-color: #DC2626; box-shadow: inset 0 0 0 0.5px #DC2626; }
+  .field-help, .field-error { font-size: 13px; font-weight: 400; line-height: 1.35; color: var(--muted); }
+  .field-error { color: #DC2626; }
+  .field.is-error .field-help { display: none; }
   .checkout-row { display: flex; gap: 10px; }
-  .checkout-row label { flex: 1; min-width: 0; }
-  .checkout-form .checkout-check { flex-direction: row; align-items: center; gap: 10px; font-size: 15px; color: var(--ink); }
-  .checkout-check input { width: 20px; height: 20px; accent-color: var(--accent); }
+  .checkout-row .field { flex: 1; }
+
+  .select-wrap { position: relative; }
+  .checkout-form select { appearance: none; -webkit-appearance: none; padding-right: 40px; }
+  .checkout-form select:invalid { color: var(--placeholder); }
+  .checkout-form select:disabled { opacity: 1; background: var(--surface); }
+  .select-wrap svg {
+    position: absolute; right: 14px; top: 16px; pointer-events: none;
+    fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  }
+
+  /* Constancia: zona propia; el <input type=file> sigue ahí, escondido (no display:none:
+     así .click() abre el selector también en Safari). */
+  .visually-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .upload-zone {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px;
+    border: 1.5px dashed #D4D4D8;
+    border-radius: 14px;
+    background: #fff;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .upload-zone.has-file { border: 1px solid var(--border); padding: 14.5px; }
+  .field.is-error .upload-zone { border-color: #DC2626; }
+  .upload-icon {
+    width: 40px; height: 40px; flex-shrink: 0; border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--surface-2); color: var(--ink-2);
+  }
+  .upload-icon svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .upload-zone.has-file .upload-icon { background: var(--ok-bg); color: var(--ok); }
+  .upload-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .upload-title { font-size: 15px; font-weight: 600; color: var(--accent-outline); }
+  .upload-zone.has-file .upload-title { font-size: 14px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .upload-meta { font-size: 12px; font-weight: 400; color: var(--muted); }
+  .upload-action { flex-shrink: 0; font-size: 14px; font-weight: 600; color: var(--ink-2); }
+  .upload-add {
+    align-self: flex-start; border: none; background: none; padding: 2px 0;
+    font-family: inherit; font-size: 14px; font-weight: 600; color: var(--accent-outline); cursor: pointer;
+  }
+  .spinner {
+    width: 20px; height: 20px; border-radius: 50%;
+    border: 2px solid var(--border); border-top-color: var(--ink-2);
+    animation: spin 700ms linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Consentimiento: todo el bloque es tappable; el checkbox real va escondido. */
+  .consent {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    padding: 14px;
+    border: 1.5px solid transparent;
+    border-radius: 14px;
+    background: var(--surface);
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.4;
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+  .field.is-error .consent { border-color: #DC2626; }
+  .consent a { color: var(--ink); font-weight: 600; }
+  .check-box {
+    width: 22px; height: 22px; flex-shrink: 0; margin-top: 1px; border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    background: #fff; border: 1.5px solid var(--chevron); color: transparent;
+  }
+  .check-box svg { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+  input:checked + .check-box { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  input:focus-visible + .check-box, input:focus-visible + .switch { outline: 2px solid var(--accent); outline-offset: 2px; }
+
   .checkout-note { margin: 0; font-size: 12px; line-height: 1.4; color: var(--muted); }
   .checkout-note a { color: inherit; }
-  /* Factura (027_factura.sql): la casilla del carrito y la constancia en la hoja de datos. */
-  .cart-invoice { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; color: var(--ink); cursor: pointer; }
-  .cart-invoice[hidden] { display: none; }
-  .checkout-form input[type="file"] { font-family: inherit; font-size: 14px; font-weight: 400; color: var(--ink); }
-  .csf-list { display: flex; flex-direction: column; gap: 8px; }
-  .csf-list:empty { display: none; }
-  .csf-item { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--ink); }
-  .csf-item img, .csf-pdf { width: 44px; height: 44px; flex-shrink: 0; border: 1px solid var(--border); border-radius: 8px; object-fit: cover; }
-  .csf-pdf { display: flex; align-items: center; justify-content: center; background: var(--surface); font-size: 11px; font-weight: 700; color: var(--muted); }
-  .csf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #checkout-dialog .sheet-footer { padding: 14px 20px calc(16px + env(safe-area-inset-bottom)); gap: 12px; }
+  #checkout-dialog .cart-total span:last-child { font-size: 24px; }
+  .btn-primary svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #checkout-next-btn { display: flex; align-items: center; justify-content: center; gap: 8px; }
+  #checkout-next-btn[hidden] { display: none; }
+  #checkout-total-row[hidden] { display: none; }
+
+  /* Carrito (handoff 9a): factura y cupón en una tarjeta de opciones. */
+  #cart-extras { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 16px; }
+  .cart-options { border: 1px solid var(--border); border-radius: 14px; }
+  .cart-option {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 14px 14px 16px;
+    min-height: 56px;
+    border: none;
+    background: none;
+    font-family: inherit;
+    color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+  }
+  .cart-option[hidden] { display: none; }
+  .cart-option > svg { width: 20px; height: 20px; flex-shrink: 0; fill: none; stroke: var(--ink-2); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .cart-option-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .cart-option-title { font-size: 15px; font-weight: 600; }
+  .cart-option-sub { font-size: 13px; line-height: 1.35; color: var(--muted); }
+  .cart-option-chevron { color: var(--chevron); font-size: 18px; }
+  .cart-option-amount { font-size: 15px; font-weight: 600; color: var(--ok); }
+  #cart-coupon { position: relative; }
+  #cart-coupon .cart-option { min-height: 52px; padding: 0 16px; }
+  /* Separador entre factura y cupón, solo si se ven los dos. */
+  #cart-invoice:not([hidden]) + #cart-coupon::before {
+    content: ""; position: absolute; top: 0; left: 48px; right: 0; height: 1px; background: var(--divider);
+  }
+  .switch {
+    width: 51px; height: 31px; flex-shrink: 0; border-radius: 16px; position: relative;
+    background: var(--send-disabled); transition: background-color 200ms;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%;
+    background: #fff; box-shadow: 0 2px 4px rgba(0, 0, 0, .18); transition: transform 200ms;
+  }
+  input:checked + .switch { background: var(--accent); }
+  input:checked + .switch::after { transform: translateX(20px); }
+  #cart-extras .cart-note { padding: 0 4px; font-size: 13px; line-height: 1.4; }
+  #cart-extras[hidden] { display: none; }
+  #cart-coupon-notes { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 0 4px; }
+  #cart-coupon-notes:empty { display: none; }
+  #cart-coupon-notes .cart-coupon-remove { margin: 0; }
+  .upload-zone.busy .upload-icon { background: var(--surface-2); }
 
   .btn-primary, .btn-outline {
     height: 48px;
@@ -1484,14 +1633,30 @@
       <span class="sheet-title">Tu carrito</span>
       <span id="cart-count-label" class="sheet-count"></span>
     </div>
-    <div id="cart-items" class="sheet-list"></div>
+    <div class="sheet-list">
+      <div id="cart-items"></div>
+      <!-- Handoff 9a: factura y cupón en una tarjeta de opciones. -->
+      <div id="cart-extras">
+        <div class="cart-options">
+          <label class="cart-option" id="cart-invoice" hidden>
+            <svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6M8 13h8M8 17h5"></path></svg>
+            <span class="cart-option-text">
+              <span class="cart-option-title">Necesito factura</span>
+              <span class="cart-option-sub">Te pedimos tus datos en el siguiente paso</span>
+            </span>
+            <input type="checkbox" id="cart-invoice-check" class="visually-hidden">
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+          <div id="cart-coupon"></div>
+        </div>
+        <div id="cart-coupon-notes"></div>
+        <p class="cart-note" id="cart-note">¿Eres cliente frecuente? Pregunta en mostrador por tu precio especial.</p>
+      </div>
+    </div>
     <div class="sheet-footer">
       <div id="cart-delivery" hidden></div>
-      <div id="cart-coupon"></div>
       <div id="cart-shipping" hidden></div>
-      <label class="cart-invoice checkout-check" id="cart-invoice" hidden><input type="checkbox" id="cart-invoice-check">¿Necesitas factura?</label>
       <div class="cart-total"><span>Total</span><span id="cart-total-amount">$0.00</span></div>
-      <p class="cart-note">Si eres cliente frecuente, pregunta por tu precio especial en tienda.</p>
       <p id="cart-error" class="cart-error" hidden></p>
       <button id="cart-order-btn" type="button" disabled>Ordenar y pagar en mostrador</button>
       <button id="cart-pay-btn" type="button" disabled hidden>Pagar ahora con tarjeta</button>
@@ -1501,70 +1666,97 @@
   </dialog>
 
   <!-- M14: datos de contacto, sucursal o dirección del en línea. También la usa la sucursal,
-       solo con datos y factura, cuando el cliente pide factura (027_factura.sql). -->
+       solo con datos y factura, cuando el cliente pide factura (027_factura.sql).
+       Handoff 9: con factura son dos pasos en la misma hoja (contacto → datos fiscales). -->
   <dialog id="checkout-dialog">
     <div class="sheet-handle"><span></span></div>
-    <div class="sheet-header">
-      <span class="sheet-title" id="checkout-title">Tus datos</span>
-      <button id="checkout-close-btn" type="button" aria-label="Cerrar">✕</button>
+    <div class="sheet-bar">
+      <button id="checkout-back-btn" type="button" aria-label="Regresar"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M15 18l-6-6 6-6"></path></svg></button>
+      <span class="sheet-bar-title" id="checkout-title" tabindex="-1" autofocus>Tus datos</span>
+      <button id="checkout-close-btn" type="button" aria-label="Cerrar"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M18 6L6 18M6 6l12 12"></path></svg></button>
     </div>
-    <form id="checkout-form" class="checkout-form">
-      <fieldset id="checkout-pickup">
-        <legend>Dónde recoges</legend>
-        <label>Sucursal<select id="co-sucursal"></select></label>
-        <p class="checkout-note" id="co-pickup-note"></p>
-      </fieldset>
-      <fieldset>
-        <legend>Tus datos</legend>
-        <label>Nombre completo<input name="nombre" autocomplete="name" required minlength="2" maxlength="120"></label>
-        <label>Teléfono (10 dígitos)<input name="telefono" type="tel" inputmode="tel" autocomplete="tel-national" required minlength="10" maxlength="20"></label>
-        <label>Correo<input name="correo" type="email" autocomplete="email" required maxlength="200"></label>
-      </fieldset>
-      <fieldset id="checkout-address">
-        <legend>Dirección de envío</legend>
-        <label>Quién recibe<input name="recibe" autocomplete="name" minlength="2" maxlength="120"></label>
-        <label>Calle<input name="calle" autocomplete="address-line1" maxlength="200"></label>
-        <div class="checkout-row">
-          <label>Número exterior<input name="num_ext" maxlength="20"></label>
-          <label>Número interior<input name="num_int" maxlength="20" placeholder="Opcional"></label>
+    <div class="steps" id="checkout-steps" hidden><span class="on"></span><span></span></div>
+    <form id="checkout-form" class="checkout-form" novalidate>
+      <div class="checkout-step" id="checkout-step-1">
+        <div class="step-head">
+          <span class="step-n" id="co-step1-n">Paso 1 de 2</span>
+          <h2 class="step-title" id="co-step1-title">¿A quién le mandamos la factura?</h2>
+          <p class="step-sub" id="co-step1-sub">Te la enviamos por correo cuando esté lista.</p>
         </div>
-        <label>Colonia<input name="colonia" maxlength="120"></label>
-        <div class="checkout-row">
-          <label>Código postal<input name="cp" inputmode="numeric" autocomplete="postal-code" pattern="[0-9]{5}" maxlength="5"></label>
-          <label>Municipio o alcaldía<input name="municipio" autocomplete="address-level2" maxlength="120"></label>
+        <fieldset id="checkout-pickup">
+          <legend>Dónde recoges</legend>
+          <label class="field">Sucursal<span class="select-wrap"><select id="co-sucursal"></select><svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 9l6 6 6-6"></path></svg></span></label>
+          <p class="checkout-note" id="co-pickup-note"></p>
+        </fieldset>
+        <fieldset>
+          <label class="field">Nombre completo<input name="nombre" autocomplete="name" enterkeyhint="next" required minlength="2" maxlength="120"></label>
+          <label class="field">Teléfono<input name="telefono" type="tel" inputmode="tel" autocomplete="tel" enterkeyhint="next" placeholder="10 dígitos" required maxlength="20"></label>
+          <label class="field">Correo<input name="correo" type="email" inputmode="email" autocomplete="email" enterkeyhint="done" placeholder="tu@correo.com" required maxlength="200"><span class="field-help" id="co-correo-help">Aquí te llega la factura.</span></label>
+        </fieldset>
+        <fieldset id="checkout-address">
+          <legend>Dirección de envío</legend>
+          <label class="field">Quién recibe<input name="recibe" autocomplete="name" minlength="2" maxlength="120"></label>
+          <label class="field">Calle<input name="calle" autocomplete="address-line1" maxlength="200"></label>
+          <div class="checkout-row">
+            <label class="field">Número exterior<input name="num_ext" maxlength="20"></label>
+            <label class="field">Número interior<input name="num_int" maxlength="20" placeholder="Opcional"></label>
+          </div>
+          <label class="field">Colonia<input name="colonia" maxlength="120"></label>
+          <div class="checkout-row">
+            <label class="field">Código postal<input name="cp" inputmode="numeric" autocomplete="postal-code" pattern="[0-9]{5}" maxlength="5"></label>
+            <label class="field">Municipio o alcaldía<input name="municipio" autocomplete="address-level2" maxlength="120"></label>
+          </div>
+          <label class="field">Estado<input name="estado" autocomplete="address-level1" maxlength="60"></label>
+          <label class="field">Entre calles o referencias<input name="referencias" maxlength="300" placeholder="Opcional"></label>
+          <p class="checkout-note" id="co-shipping-note"></p>
+        </fieldset>
+        <!-- Sin factura es el único aviso de privacidad de la hoja; con factura va en el consentimiento. -->
+        <p class="checkout-note" id="co-privacy-note">Usamos estos datos solo para tu pedido. <a id="co-privacy" href="/privacidad.html" target="_blank" rel="noopener">Aviso de privacidad</a></p>
+      </div>
+      <div class="checkout-step" id="checkout-step-2" hidden>
+        <div class="step-head">
+          <span class="step-n">Paso 2 de 2</span>
+          <h2 class="step-title">Tus datos fiscales</h2>
+          <p class="step-sub">Los tomamos de tu constancia del SAT.</p>
         </div>
-        <label>Estado<input name="estado" autocomplete="address-level1" maxlength="60"></label>
-        <label>Entre calles o referencias<input name="referencias" maxlength="300" placeholder="Opcional"></label>
-        <p class="checkout-note" id="co-shipping-note"></p>
-      </fieldset>
-      <fieldset id="checkout-invoice" hidden disabled>
-        <legend>Datos para tu factura</legend>
-        <label>Constancia de situación fiscal (PDF o fotos)
-          <input id="co-csf" type="file" accept="application/pdf,image/*" multiple>
-        </label>
-        <div id="co-csf-list" class="csf-list"></div>
-        <p class="checkout-note">Si subes fotos, procura que solo salga la hoja.</p>
-        <label>Uso de CFDI
-          <select id="co-cfdi" required>
-            <option value="">Elige una opción</option>
-            <option>G01 - Adquisición de mercancías</option>
-            <option>G03 - Gastos en general</option>
-            <option>I01 - Construcciones</option>
-            <option>I02 - Mobiliario y equipo de oficina por inversiones</option>
-            <option>I04 - Equipo de cómputo y accesorios</option>
-            <option>I08 - Otra maquinaria y equipo</option>
-            <option>S01 - Sin efectos fiscales</option>
-            <option value="otro">Otro</option>
-          </select>
-        </label>
-        <label id="co-cfdi-otro-wrap" hidden>¿Cuál uso de CFDI?<input id="co-cfdi-otro" maxlength="100" placeholder="Ej. D01 - Honorarios médicos"></label>
-        <label class="checkout-check"><input type="checkbox" id="co-consent" required>Acepto que se use mi constancia para emitir mi factura, según el aviso de privacidad.</label>
-      </fieldset>
-      <p class="checkout-note">Usamos estos datos solo para tu pedido. <a id="co-privacy" href="/privacidad.html" target="_blank" rel="noopener">Aviso de privacidad</a></p>
+        <fieldset id="checkout-invoice" disabled>
+          <div class="field" id="co-csf-field">
+            <span>Constancia de situación fiscal</span>
+            <input id="co-csf" class="visually-hidden" type="file" accept="application/pdf,image/*" multiple tabindex="-1" aria-hidden="true">
+            <button type="button" id="co-csf-zone" class="upload-zone"></button>
+            <button type="button" id="co-csf-add" class="upload-add" hidden>+ Agregar otra foto</button>
+          </div>
+          <label class="field">Uso de CFDI
+            <span class="select-wrap">
+              <select id="co-cfdi" required>
+                <option value="">Elige una opción</option>
+                <option>G01 - Adquisición de mercancías</option>
+                <option>G03 - Gastos en general</option>
+                <option>I01 - Construcciones</option>
+                <option>I02 - Mobiliario y equipo de oficina por inversiones</option>
+                <option>I04 - Equipo de cómputo y accesorios</option>
+                <option>I08 - Otra maquinaria y equipo</option>
+                <option>S01 - Sin efectos fiscales</option>
+                <option value="otro">Otro</option>
+              </select>
+              <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 9l6 6 6-6"></path></svg>
+            </span>
+          </label>
+          <label class="field" id="co-cfdi-otro-wrap" hidden>¿Cuál uso de CFDI?<input id="co-cfdi-otro" maxlength="100" placeholder="Ej. D01 - Honorarios médicos"></label>
+          <div class="field">
+            <label class="consent">
+              <input type="checkbox" id="co-consent" class="visually-hidden" required>
+              <span class="check-box" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M5 12l5 5L20 7"></path></svg></span>
+              <span>Acepto que se use mi constancia para emitir mi factura. <a id="co-consent-privacy" href="/privacidad.html" target="_blank" rel="noopener">Aviso de privacidad</a></span>
+            </label>
+          </div>
+        </fieldset>
+      </div>
     </form>
     <div class="sheet-footer">
-      <div class="cart-total"><span>Total</span><span id="checkout-total">$0.00</span></div>
+      <div class="cart-total" id="checkout-total-row"><span>Total</span><span id="checkout-total">$0.00</span></div>
       <p id="checkout-error" class="cart-error" hidden></p>
+      <button id="checkout-next-btn" class="btn-primary" type="button" hidden>Continuar<svg viewBox="0 0 24 24" width="18" height="18"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></button>
       <button id="checkout-store-btn" class="btn-primary" type="submit" form="checkout-form" value="mostrador">Pagar en tienda al recoger</button>
       <button id="checkout-card-btn" class="btn-outline" type="submit" form="checkout-form" value="link">Pagar ahora con tarjeta</button>
     </div>
@@ -1815,7 +2007,19 @@
   const cartInvoiceCheck = document.getElementById("cart-invoice-check");
   const checkoutInvoiceEl = document.getElementById("checkout-invoice");
   const coCsfInput = document.getElementById("co-csf");
-  const coCsfList = document.getElementById("co-csf-list");
+  const coCsfZone = document.getElementById("co-csf-zone");
+  const coCsfAdd = document.getElementById("co-csf-add");
+  const coCsfField = document.getElementById("co-csf-field");
+  const checkoutStep1El = document.getElementById("checkout-step-1");
+  const checkoutStep2El = document.getElementById("checkout-step-2");
+  const checkoutStepsEl = document.getElementById("checkout-steps");
+  const checkoutNextBtn = document.getElementById("checkout-next-btn");
+  const checkoutTotalRowEl = document.getElementById("checkout-total-row");
+  const coStep1N = document.getElementById("co-step1-n");
+  const coStep1Title = document.getElementById("co-step1-title");
+  const coStep1Sub = document.getElementById("co-step1-sub");
+  const coCorreoHelp = document.getElementById("co-correo-help");
+  const coPrivacyNote = document.getElementById("co-privacy-note");
   const coCfdiEl = document.getElementById("co-cfdi");
   const coCfdiOtroWrap = document.getElementById("co-cfdi-otro-wrap");
   const coCfdiOtroEl = document.getElementById("co-cfdi-otro");
@@ -1825,6 +2029,9 @@
   const cartBarTotalEl = document.getElementById("cart-bar-total");
 
   const cartCouponEl = document.getElementById("cart-coupon");
+  const cartCouponNotesEl = document.getElementById("cart-coupon-notes");
+  const cartExtrasEl = document.getElementById("cart-extras");
+  const cartNoteEl = document.getElementById("cart-note");
   const couponBtn = document.getElementById("coupon-btn");
   const couponDialog = document.getElementById("coupon-dialog");
   const couponForm = document.getElementById("coupon-form");
@@ -2122,14 +2329,19 @@
     renderDelivery();
     cartTotalEl.textContent = money(cartFinal() + shippingCost());
     // En línea: primero recoger o envío, y «Continuar» abre la hoja de datos.
+    // Factura: solo si el admin la prendió (Marca → «Facturas»), en sucursal y en línea. Con
+    // factura, la sucursal sigue a la hoja de datos y ahí elige cómo paga.
+    cartInvoiceEl.hidden = !BRAND.invoice;
+    cartExtrasEl.hidden = CART.size === 0;
+    // En línea el cliente está en su casa: no hay mostrador.
+    cartNoteEl.textContent = `¿Eres cliente frecuente? Pregunta ${ONLINE() ? "en tienda" : "en mostrador"} por tu precio especial.`;
     cartOrderBtn.hidden = ONLINE();
     cartOrderBtn.disabled = CART.size === 0;
-    cartPayBtn.hidden = ONLINE() || !BRAND.payLink;
+    cartOrderBtn.textContent = wantsInvoice() ? "Continuar a datos de factura" : "Ordenar y pagar en mostrador";
+    cartPayBtn.hidden = ONLINE() || !BRAND.payLink || wantsInvoice();
     cartPayBtn.disabled = CART.size === 0;
     cartNextBtn.hidden = !ONLINE();
     cartNextBtn.disabled = CART.size === 0;
-    // Factura: solo si el admin la prendió (Marca → «Facturas»), en sucursal y en línea.
-    cartInvoiceEl.hidden = !BRAND.invoice;
   }
 
   // ---------- M14: asistente en línea (recoger o envío) ----------
@@ -2206,6 +2418,24 @@
   // ¿Pidió factura? Solo cuenta si el admin la tiene prendida.
   function wantsInvoice() { return !!BRAND.invoice && cartInvoiceCheck.checked; }
 
+  // Handoff 9: con factura, la hoja tiene dos pasos en el mismo <dialog> (contacto → datos
+  // fiscales); sin factura (en línea) es uno solo. Lo escrito se conserva al cerrar y volver.
+  let CHECKOUT_STEP = 1;
+  function showStep(n) {
+    CHECKOUT_STEP = n;
+    checkoutStep1El.hidden = n !== 1;
+    checkoutStep2El.hidden = n !== 2;
+    checkoutStepsEl.children[1].classList.toggle("on", n === 2);
+    // El total y los botones de pago solo van junto a la acción final.
+    const final = !wantsInvoice() || n === 2;
+    checkoutNextBtn.hidden = final;
+    checkoutTotalRowEl.hidden = !final;
+    checkoutErrorEl.hidden = true;
+    checkoutStoreBtn.hidden = !final || (ONLINE() && DELIVERY === "envio");
+    checkoutCardBtn.hidden = !final || !BRAND.payLink;
+    checkoutForm.scrollTop = 0;
+  }
+
   // En línea: datos, sucursal o dirección (y factura si la pidió). Sucursal: solo se abre
   // cuando pide factura, con sus datos y la constancia (nada de recoger ni dirección).
   function openCheckout() {
@@ -2213,12 +2443,19 @@
     const online = ONLINE();
     const o = BRAND.online || {};
     const envio = online && DELIVERY === "envio";
-    checkoutTitleEl.textContent = !online ? "Datos para tu factura" : envio ? "Datos de envío" : "Datos para recoger";
+    const factura = wantsInvoice();
+    checkoutTitleEl.textContent = online ? "Tus datos" : "Factura";
+    checkoutStepsEl.hidden = coStep1N.hidden = !factura;
+    coStep1Title.textContent = !online ? "¿A quién le mandamos la factura?" : envio ? "Datos de envío" : "Datos para recoger";
+    coStep1Sub.hidden = online;
+    coCorreoHelp.hidden = !factura;
+    // Con factura, el aviso de privacidad va en el consentimiento; sin ella, en esta línea.
+    coPrivacyNote.hidden = factura;
     checkoutPickupEl.hidden = !online || envio;
     checkoutAddressEl.hidden = !envio;
     checkoutAddressEl.querySelectorAll("input").forEach((i) => { i.required = envio && !DIRECCION_OPCIONAL.has(i.name); });
-    // disabled: lo escondido no se valida ni se manda.
-    checkoutInvoiceEl.hidden = checkoutInvoiceEl.disabled = !wantsInvoice();
+    // disabled: lo de la factura no se valida ni se manda si no la pidió.
+    checkoutInvoiceEl.disabled = !factura;
     if (online) {
       if (!coSucursalEl.options.length) {
         o.pickup_stores.forEach((st) => {
@@ -2232,20 +2469,83 @@
       document.getElementById("co-shipping-note").textContent =
         `Llega ${rangoDias(o.shipping_days)}.` + (o.shipping_coverage ? ` Enviamos a: ${o.shipping_coverage}.` : "");
     }
-    document.getElementById("co-privacy").href = o.privacy_url || "/privacidad.html";
+    document.getElementById("co-privacy").href = document.getElementById("co-consent-privacy").href =
+      o.privacy_url || "/privacidad.html";
     const total = cartFinal() + shippingCost();
     checkoutTotalEl.textContent = money(total);
-    checkoutStoreBtn.hidden = envio;
     checkoutStoreBtn.textContent = online ? "Pagar en tienda al recoger" : "Ordenar y pagar en mostrador";
-    checkoutCardBtn.hidden = !BRAND.payLink;
     checkoutCardBtn.textContent = envio ? `Pagar ${money(total)} con tarjeta` : "Pagar ahora con tarjeta";
     checkoutCardBtn.className = envio ? "btn-primary" : "btn-outline"; // en envío es la única forma de pagar
-    checkoutErrorEl.hidden = true;
     checkoutStoreBtn.disabled = checkoutCardBtn.disabled = false; // el pedido anterior los dejó apagados
+    checkoutForm.querySelectorAll(".field.is-error").forEach((f) => marcarError(f, ""));
+    renderCsf();
     cartDialog.close();
     checkoutDialog.showModal();
+    showStep(1);
+    fitSheet();
     requestAnimationFrame(() => checkoutDialog.classList.add("open"));
   }
+
+  // Mismas reglas que antes (obligatorios, mínimo de letras, correo, CP de 5), pero el error se
+  // pinta en el campo: la burbuja del navegador en una hoja con scroll casi no se ve.
+  function errorDe(el) {
+    if (el.name === "telefono") return el.value.replace(/\D/g, "").length === 10 ? "" : "Escribe tu teléfono a 10 dígitos.";
+    const v = el.validity;
+    if (v.valid) return "";
+    if (v.valueMissing) return el.type === "checkbox" ? "Acepta para continuar." : el.tagName === "SELECT" ? "Elige una opción." : "Este dato es obligatorio.";
+    if (v.typeMismatch) return "Escribe un correo válido.";
+    if (v.patternMismatch) return "El código postal son 5 dígitos.";
+    if (v.tooShort) return `Escribe al menos ${el.minLength} letras.`;
+    return el.validationMessage;
+  }
+
+  function marcarError(field, msg) {
+    field.classList.toggle("is-error", !!msg);
+    let e = field.querySelector(".field-error");
+    if (!msg) { if (e) e.remove(); return; }
+    if (!e) {
+      e = document.createElement("span");
+      e.className = "field-error";
+      field.appendChild(e);
+    }
+    e.textContent = msg;
+  }
+
+  // Marca todo lo que falta en el paso y lleva el scroll al primero. true = todo bien.
+  function validarPaso(paso) {
+    let primero = null;
+    if (paso === checkoutStep2El) {
+      marcarError(coCsfField, CSF.length ? "" : "Sube tu constancia de situación fiscal.");
+      if (!CSF.length) primero = coCsfField;
+    }
+    paso.querySelectorAll("input, select").forEach((el) => {
+      if (!el.willValidate || el.type === "file" || el.closest("[hidden]")) return;
+      const field = el.closest(".field");
+      const msg = errorDe(el);
+      marcarError(field, msg);
+      if (msg && !primero) primero = field;
+    });
+    if (primero) {
+      checkoutForm.scrollTop += primero.getBoundingClientRect().top - checkoutForm.getBoundingClientRect().top - 16;
+    }
+    return !primero;
+  }
+
+  // Un error se quita en cuanto el campo queda bien.
+  ["input", "change"].forEach((tipo) => checkoutForm.addEventListener(tipo, (e) => {
+    const field = e.target.closest(".field");
+    if (field && field.classList.contains("is-error") && !errorDe(e.target)) marcarError(field, "");
+  }));
+
+  // Teléfono: se ve como 55 1234 5678 y se manda solo con dígitos. Si el autollenado trae la
+  // lada del país (+52), se quita: el backend pide 10 dígitos (orders_routes.CustomerIn).
+  // ponytail: al editar en medio, el cursor salta al final.
+  checkoutForm.elements.telefono.addEventListener("input", (e) => {
+    let d = e.target.value.replace(/\D/g, "");
+    if (d.length === 12 && d.startsWith("52")) d = d.slice(2);
+    // Más de 10 se deja en dígitos tal cual: la validación pide 10 exactos.
+    e.target.value = d.length > 10 ? d : [d.slice(0, 2), d.slice(2, 6), d.slice(6)].filter(Boolean).join(" ");
+  });
 
   // Quién recibe = quien compra, hasta que lo cambien.
   checkoutForm.elements.nombre.addEventListener("input", (e) => {
@@ -2253,12 +2553,65 @@
     if (!recibe.dataset.editado) recibe.value = e.target.value;
   });
   checkoutForm.elements.recibe.addEventListener("input", (e) => { e.target.dataset.editado = "1"; });
+
+  function irAlPaso2() {
+    if (!validarPaso(checkoutStep1El)) return;
+    if (checkoutForm.contains(document.activeElement)) document.activeElement.blur(); // baja el teclado
+    showStep(2);
+  }
+  checkoutNextBtn.addEventListener("click", irAlPaso2);
+
+  // Enter pasa al siguiente campo; en el último del paso 1 (con factura) es «Continuar». Nunca
+  // manda la orden: eso solo con el botón.
+  checkoutForm.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.target.tagName !== "INPUT" || e.target.type === "checkbox") return;
+    e.preventDefault();
+    const paso = CHECKOUT_STEP === 1 ? checkoutStep1El : checkoutStep2El;
+    const campos = Array.from(paso.querySelectorAll('input:not([type="checkbox"]):not([type="file"])'))
+      .filter((i) => !i.disabled && !i.closest("[hidden]"));
+    const siguiente = campos[campos.indexOf(e.target) + 1];
+    if (siguiente) siguiente.focus();
+    else if (!checkoutNextBtn.hidden) irAlPaso2();
+    else e.target.blur();
+  });
+
+  // Teclado: la hoja se ancla al visualViewport (como #app en fitViewport) para que el pie con el
+  // botón quede arriba del teclado, y el campo enfocado se acomoda con scrollTop del contenido
+  // (scrollIntoView movería toda la página).
+  let sheetHeight = 0;
+  function fitSheet() {
+    const vv = window.visualViewport;
+    if (!vv || !checkoutDialog.open) return;
+    // ponytail: con el teclado abierto el hueco de arriba baja de 72 a 8 px para que quepa el campo.
+    const gap = vv.height < window.innerHeight * 0.75 ? 8 : 72;
+    checkoutDialog.style.top = vv.offsetTop + gap + "px";
+    if (vv.height === sheetHeight) return;
+    sheetHeight = vv.height;
+    checkoutDialog.style.height = vv.height - gap + "px";
+    mostrarEnfocado();
+  }
+  function mostrarEnfocado() {
+    const el = document.activeElement;
+    if (!el || !checkoutForm.contains(el)) return;
+    const campo = (el.closest(".field") || el).getBoundingClientRect();
+    const caja = checkoutForm.getBoundingClientRect();
+    if (campo.top < caja.top + 8) checkoutForm.scrollTop += campo.top - caja.top - 8;
+    else if (campo.bottom > caja.bottom - 8) checkoutForm.scrollTop += campo.bottom - caja.bottom + 8;
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", fitSheet);
+    window.visualViewport.addEventListener("scroll", fitSheet);
+  }
+  checkoutForm.addEventListener("focusin", () => setTimeout(mostrarEnfocado, 50));
+
   // Constancia de situación fiscal: [{name, data (base64), previewUrl}]. Las fotos se reducen
   // (más grandes que las del chat, para que se lea el RFC); los PDF van tal cual. El servidor
   // vuelve a revisar tipo y tamaño (orders_routes.factura).
   let CSF = [];
   const CSF_MAX = 5;
   const CSF_MAX_BYTES = 5 * 1024 * 1024;
+  let csfBusy = false;
+  let csfReemplazar = false; // «Cambiar» reemplaza; «Agregar otra foto» suma
 
   function fileBase64(file) {
     return new Promise((resolve, reject) => {
@@ -2269,60 +2622,79 @@
     });
   }
 
-  function checkoutError(texto) {
-    checkoutErrorEl.textContent = texto;
-    checkoutErrorEl.hidden = !texto;
+  function peso(base64) {
+    const bytes = (base64.length * 3) / 4;
+    return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   }
 
+  const ICONO_SUBIR = '<svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 16V4M7 9l5-5 5 5"></path><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path></svg>';
+  const ICONO_LISTO = '<svg viewBox="0 0 24 24" width="20" height="20"><path d="M5 12l5 5L20 7"></path></svg>';
+
+  // Zona de la constancia: vacía, subiendo o con archivo(s).
   function renderCsf() {
-    coCsfList.innerHTML = "";
-    CSF.forEach((f, i) => {
-      const row = document.createElement("div");
-      row.className = "csf-item";
-      let thumb;
-      if (f.previewUrl) {
-        thumb = document.createElement("img");
-        thumb.src = f.previewUrl;
-        thumb.alt = "";
-      } else {
-        thumb = document.createElement("span");
-        thumb.className = "csf-pdf";
-        thumb.textContent = "PDF";
-      }
-      const name = document.createElement("span");
-      name.className = "csf-name";
-      name.textContent = f.name;
-      const quitar = document.createElement("button");
-      quitar.type = "button";
-      quitar.className = "cart-coupon-remove";
-      quitar.textContent = "Quitar";
-      quitar.addEventListener("click", () => { CSF.splice(i, 1); renderCsf(); });
-      row.append(thumb, name, quitar);
-      coCsfList.appendChild(row);
-    });
+    const n = CSF.length;
+    const fotos = CSF.every((f) => f.previewUrl);
+    let icono = ICONO_SUBIR, titulo = "Subir PDF o foto", meta = "Si es foto, que solo salga la hoja", accion = "";
+    if (csfBusy) {
+      icono = '<span class="spinner"></span>';
+      titulo = "Subiendo…";
+      meta = "";
+    } else if (n) {
+      icono = ICONO_LISTO;
+      titulo = n === 1 ? CSF[0].name : `${CSF[0].name} y ${n - 1} más`;
+      meta = n > 1 ? `${n} ${fotos ? "fotos" : "archivos"}` : `${CSF[0].previewUrl ? "Foto" : "PDF"} · ${peso(CSF[0].data)}`;
+      accion = "Cambiar";
+    }
+    coCsfZone.classList.toggle("has-file", csfBusy || n > 0);
+    coCsfZone.classList.toggle("busy", csfBusy);
+    coCsfZone.innerHTML = `<span class="upload-icon">${icono}</span>` +
+      '<span class="upload-text"><span class="upload-title"></span><span class="upload-meta"></span></span>' +
+      (accion ? `<span class="upload-action">${accion}</span>` : "");
+    coCsfZone.querySelector(".upload-title").textContent = titulo; // el nombre lo escribe el cliente
+    const metaEl = coCsfZone.querySelector(".upload-meta");
+    metaEl.textContent = meta;
+    metaEl.hidden = !meta;
+    // Varias fotos de una constancia de varias hojas: la cámara toma una a la vez.
+    coCsfAdd.hidden = csfBusy || !n || n >= CSF_MAX || !fotos;
   }
+
+  coCsfZone.addEventListener("click", () => {
+    if (csfBusy) return;
+    csfReemplazar = CSF.length > 0;
+    coCsfInput.click();
+  });
+  coCsfAdd.addEventListener("click", () => {
+    csfReemplazar = false;
+    coCsfInput.click();
+  });
 
   coCsfInput.addEventListener("change", async () => {
     const files = Array.from(coCsfInput.files);
     coCsfInput.value = ""; // permite volver a elegir el mismo archivo
-    checkoutError("");
+    if (!files.length) return;
+    if (csfReemplazar) CSF = [];
+    csfBusy = true;
+    renderCsf();
+    let error = "";
     for (const file of files) {
-      if (CSF.length >= CSF_MAX) { checkoutError(`Puedes subir máximo ${CSF_MAX} archivos.`); break; }
+      if (CSF.length >= CSF_MAX) { error = `Puedes subir máximo ${CSF_MAX} archivos.`; break; }
       try {
         if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
-          if (file.size > CSF_MAX_BYTES) { checkoutError("El PDF pesa más de 5 MB."); continue; }
+          if (file.size > CSF_MAX_BYTES) { error = "El PDF pesa más de 5 MB."; continue; }
           CSF.push({ name: file.name, data: await fileBase64(file), previewUrl: null });
         } else if (file.type.startsWith("image/")) {
           const img = await resizeImage(file, 2000, 0.85);
           CSF.push({ name: file.name.replace(/\.[^.]*$/, "") + ".jpg", data: img.data, previewUrl: img.previewUrl });
         } else {
-          checkoutError("La constancia debe ser PDF o foto.");
+          error = "La constancia debe ser PDF o foto.";
         }
       } catch (err) {
-        checkoutError(`No se pudo leer ${file.name}. Intenta con otro archivo.`);
+        error = `No se pudo leer ${file.name}. Intenta con otro archivo.`;
       }
     }
+    csfBusy = false;
     renderCsf();
+    marcarError(coCsfField, error);
   });
 
   coCfdiEl.addEventListener("change", () => {
@@ -2333,9 +2705,11 @@
 
   checkoutForm.addEventListener("submit", (e) => {
     e.preventDefault();
+    if (!checkoutNextBtn.hidden) return irAlPaso2();
+    if (!validarPaso(CHECKOUT_STEP === 1 ? checkoutStep1El : checkoutStep2El)) return;
     const pago = (e.submitter && e.submitter.value) || "mostrador";
     const f = Object.fromEntries(new FormData(checkoutForm));
-    const extra = { customer: { nombre: f.nombre, telefono: f.telefono, correo: f.correo } };
+    const extra = { customer: { nombre: f.nombre, telefono: f.telefono.replace(/\D/g, ""), correo: f.correo } };
     if (ONLINE()) {
       extra.fulfillment = DELIVERY;
       if (DELIVERY === "envio") {
@@ -2348,7 +2722,6 @@
       }
     }
     if (wantsInvoice()) {
-      if (!CSF.length) { checkoutError("Sube tu constancia de situación fiscal."); return; }
       extra.needs_invoice = true;
       extra.cfdi_use = coCfdiEl.value === "otro" ? coCfdiOtroEl.value.trim() : coCfdiEl.value;
       extra.invoice_consent = coConsentEl.checked;
@@ -2361,7 +2734,13 @@
     if (e.target === checkoutDialog) checkoutDialog.close();
   });
   checkoutDialog.addEventListener("close", () => checkoutDialog.classList.remove("open"));
+  // ✕ cierra todo y vuelve al chat; ‹ regresa un paso (del paso 1, al carrito).
   document.getElementById("checkout-close-btn").addEventListener("click", () => checkoutDialog.close());
+  document.getElementById("checkout-back-btn").addEventListener("click", () => {
+    if (CHECKOUT_STEP === 2) return showStep(1);
+    checkoutDialog.close();
+    openCartDialog();
+  });
   cartNextBtn.addEventListener("click", openCheckout);
 
   // Nombre de la sucursal de recogida, para los mensajes y el ticket.
@@ -2370,10 +2749,13 @@
     return st ? st.name : "";
   }
 
-  // Arriba del total: sin cupón, el link para ponerlo; con cupón, subtotal y descuento
-  // en renglón aparte (los precios de los productos no cambian).
+  const ICONO_CUPON = '<svg viewBox="0 0 24 24"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"></path><circle cx="7.5" cy="7.5" r="1.5"></circle></svg>';
+
+  // Renglón «Agregar cupón ›» de la tarjeta de opciones; con cupón, «Cupón X» y el descuento
+  // (los precios de los productos no cambian). Los avisos van abajo de la tarjeta.
   function renderCartCoupon() {
     cartCouponEl.innerHTML = "";
+    cartCouponNotesEl.innerHTML = "";
     if (COUPON && !couponFits(COUPON)) {
       // Se quita aquí y no con setCoupon(null): ese vuelve a llamar renderCart, que
       // esconde los avisos y borraría esta nota. renderCart repinta el total después.
@@ -2384,33 +2766,38 @@
       const note = document.createElement("p");
       note.className = "cart-coupon-note";
       note.textContent = `${COUPON_NO_APLICA}. Lo quitamos.`;
-      cartCouponEl.appendChild(note);
+      cartCouponNotesEl.appendChild(note);
     }
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "cart-option";
+    row.innerHTML = ICONO_CUPON + '<span class="cart-option-text"><span class="cart-option-title"></span></span>';
+    row.addEventListener("click", openCouponDialog);
+    cartCouponEl.appendChild(row);
+    const title = row.querySelector(".cart-option-title");
     if (!COUPON) {
-      const link = document.createElement("button");
-      link.type = "button";
-      link.className = "cart-coupon-link";
-      link.textContent = "¿Tienes un cupón?";
-      link.addEventListener("click", openCouponDialog);
-      cartCouponEl.appendChild(link);
+      title.textContent = "Agregar cupón";
+      row.insertAdjacentHTML("beforeend", '<span class="cart-option-chevron" aria-hidden="true">›</span>');
       return;
     }
-    const subtotal = cartTotal();
-    cartCouponEl.appendChild(couponRow("Subtotal", money(subtotal)));
-    const row = couponRow(`Cupón ${couponLabel()}`, "−" + money(cartDiscount()));
-    row.classList.add("discount");
+    title.textContent = `Cupón ${COUPON.code}`;
+    const amount = document.createElement("span");
+    amount.className = "cart-option-amount";
+    amount.textContent = "−" + money(cartDiscount());
+    row.appendChild(amount);
+    // El flujo del cupón no tiene cómo quitarlo: se queda el link aparte.
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "cart-coupon-remove";
-    remove.textContent = "Quitar";
+    remove.textContent = "Quitar cupón";
     remove.addEventListener("click", () => setCoupon(null));
-    row.firstChild.appendChild(remove);
-    cartCouponEl.appendChild(row);
+    cartCouponNotesEl.appendChild(remove);
+    const subtotal = cartTotal();
     if (COUPON.min_total != null && subtotal < COUPON.min_total) {
       const note = document.createElement("p");
       note.className = "cart-coupon-note";
       note.textContent = `Agrega ${money(COUPON.min_total - subtotal)} más para usar el cupón (compra mínima ${money(COUPON.min_total)}).`;
-      cartCouponEl.appendChild(note);
+      cartCouponNotesEl.appendChild(note);
     }
   }
 
@@ -2501,6 +2888,7 @@
   cartContinueBtn.addEventListener("click", () => cartDialog.close());
 
   // Sucursal: con factura, primero la hoja de datos (ahí elige cómo paga).
+  cartInvoiceCheck.addEventListener("change", renderCart);
   cartOrderBtn.addEventListener("click", () => (wantsInvoice() ? openCheckout() : placeOrder("mostrador")));
   cartPayBtn.addEventListener("click", () => (wantsInvoice() ? openCheckout() : placeOrder("link")));
 
