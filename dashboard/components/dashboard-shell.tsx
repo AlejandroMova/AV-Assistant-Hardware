@@ -33,9 +33,9 @@ export function DashboardShell({
   items: NavItem[];
   userEmail: string;
   userRole: string;
-  // Contenido opcional entre el nav y el footer de cuenta — hoy solo lo usa
-  // /quotes para el contador de créditos. /admin y /superadmin no lo pasan:
-  // cero cambio visual para ellos.
+  // Contenido opcional entre el nav y el footer de cuenta: el contador de
+  // créditos en /quotes y el selector de quién usa la cuenta (OperadorPicker)
+  // en /admin y /ordenes. /superadmin no lo pasa.
   footerSlot?: ReactNode;
   children: ReactNode;
 }) {

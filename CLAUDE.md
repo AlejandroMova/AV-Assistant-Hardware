@@ -868,6 +868,16 @@ Dado que se procesan datos de clientes por tienda, nunca guardar o loggear PII s
 
 **El asistente en línea (M14) sí captura PII**: nombre, teléfono y correo (recoger y envío) y dirección (envío), en `orders.customer` / `orders.shipping`. No pasan por el modelo (van directo de la hoja de datos a `POST /public/orders`), nunca salen por `/public/*`, y `orders` no se borra con `retention.py` (es registro comercial). La hoja enlaza a `stores.privacy_url` del en línea o, vacío, a `/privacidad.html`. **Pendiente:** `privacidad.html` todavía dice "no te pedimos nombre, teléfono o correo" — falso para el en línea; el usuario va a escribir el aviso genérico nuevo.
 
+### Varias personas en un mismo correo (2026-10-10)
+
+Para tiendas con un solo correo que usan varias personas. Migración `026_operadores.sql`: `users.operadores text[]` (la lista de nombres de ese correo) y `orders.taken_by_name`.
+
+- **Selector** (`components/operador-picker.tsx`) arriba del correo en el sidebar de `/admin` y `/ordenes` (va en `footerSlot`; superadmin y /quotes no). Se agrega un nombre desde ahí (`POST /api/me/operadores`, cualquier rol); `/api/me` trae `operadores`.
+- **Quién lo está usando lo guarda cada dispositivo** (cookie `operador`, `orders-actions.ts`), no la DB: dos tablets con el mismo correo no chocan. Un nombre que ya no está en la lista cuenta como sin elegir.
+- **Obligatorio solo si el correo tiene nombres** (decisión del usuario, 2026-10-10): con nombres y ninguno elegido, el selector se pinta en rojo ("¿Quién está usando la cuenta?") y "Tomar" queda deshabilitado ("Elige tu nombre para tomar"; `faltaOperador` en las 4 páginas de tableros). El backend también lo bloquea: `take_order` responde 409 si el correo tiene nombres y el `operador` no está en la lista. Sin nombres guardados, solo un "+ Agregar nombre" discreto y se toma con el correo, como antes.
+- **Al tomar** (`orders_routes.take_order`, body `operador`), el nombre se vuelve a validar dentro del UPDATE (subconsulta). Las tarjetas dicen "Tomada por {nombre}" (si no hay nombre, el correo). `/stats` agrupa por `coalesce(taken_by_name, taken_by)`. Completar sigue siendo por correo.
+- **Renombrar y borrar: solo el admin, en Equipo** (`PUT/DELETE /api/team/{email}/operadores`; el nombre va en el body o el query, nunca en el path). Renombrar corrige también las órdenes que ya tomó con el nombre viejo, en una sola sentencia; si el nombre nuevo ya existe, los junta. Borrar no toca el historial.
+
 ### Cupones
 
 Cupones de descuento **por tienda** (2026-10-02; por pieza y por SKU 2026-10-05). Todos los planes con asistente, sin flag en `plans.py`. El admin los crea en `/admin/cupones` (`app/admin/cupones/`, buscador de SKUs en `sku-picker.tsx`); el cliente los escribe en `chat.html` (botón CUPÓN). Backend: `coupons_routes.py` (`/api/coupons` admin, `/public/coupons/check` cliente, `/api/coupons/products` para el buscador), `schema/017_coupons.sql` + `018_coupon_per_unit.sql`. El uso se cuenta solo al crear la orden (`orders_routes.create_order` → `db.create_order`, con el máximo de usos dentro del `UPDATE` para que dos clientes no se lleven el último).

@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import { apiGet, apiGetBytes, apiPost } from "@/lib/api";
 
 // Compartido por /ordenes (empleado) y /admin/ordenes (admin) — mismo patrón que
@@ -22,6 +23,8 @@ export type Order = {
   payment: "mostrador" | "link";
   paid_at: string | null;
   taken_by: string | null;
+  // Quién del correo compartido la tomó (selector del sidebar); null = solo el correo.
+  taken_by_name: string | null;
   taken_at: string | null;
   completed_at: string | null;
   created_at: string;
@@ -89,8 +92,36 @@ async function act(path: string, body: object = {}): Promise<ActionResult> {
   }
 }
 
+// Quién está usando la cuenta en ESTE dispositivo (schema/026_operadores.sql): cookie y no
+// DB, así dos tablets con el mismo correo no chocan. La valida el backend al tomar.
+const OPERADOR = "operador";
+
+export async function operadorActual(): Promise<string> {
+  return cookies().get(OPERADOR)?.value ?? "";
+}
+
+// Si el correo tiene nombres guardados, tomar sin uno elegido (y vigente) no se puede.
+export async function faltaOperador(operadores: string[] = []): Promise<boolean> {
+  return operadores.length > 0 && !operadores.includes(await operadorActual());
+}
+
+export async function elegirOperador(nombre: string) {
+  cookies().set(OPERADOR, nombre, { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax" });
+  revalidatePath("/", "layout");
+}
+
+export async function agregarOperador(nombre: string): Promise<ActionResult> {
+  try {
+    await apiPost("/api/me/operadores", { nombre });
+  } catch (e) {
+    return { ok: false, message: errorMessage(e) };
+  }
+  await elegirOperador(nombre.trim());
+  return { ok: true };
+}
+
 export async function takeOrder(id: string): Promise<ActionResult> {
-  return act(`/api/orders/${id}/take`);
+  return act(`/api/orders/${id}/take`, { operador: (await operadorActual()) || null });
 }
 
 export async function completeOrder(id: string): Promise<ActionResult> {

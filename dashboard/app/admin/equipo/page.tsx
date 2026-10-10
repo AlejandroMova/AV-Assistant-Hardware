@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { addEmployee, removeEmployee, type Employee } from "./actions";
+import { addEmployee, borrarOperador, removeEmployee, renombrarOperador, type Employee } from "./actions";
 
 export const dynamic = "force-dynamic";
 
@@ -46,7 +46,25 @@ export default async function EquipoPage() {
             <TableBody>
               {team.map((u) => (
                 <TableRow key={u.email}>
-                  <TableCell>{u.email}</TableCell>
+                  <TableCell>
+                    {u.email}
+                    {/* Quiénes usan este correo (se agregan desde el sidebar). Aquí solo se corrigen. */}
+                    {u.operadores.length > 0 && (
+                      <div className="mt-2 space-y-1.5">
+                        {u.operadores.map((n) => (
+                          <form key={n} action={renombrarOperador.bind(null, u.email, n)} className="flex items-center gap-1.5">
+                            <Input name="nuevo" defaultValue={n} required maxLength={60} aria-label={`Nombre ${n}`} className="h-8 w-44" />
+                            <Button type="submit" variant="outline" size="sm">
+                              Guardar
+                            </Button>
+                            <Button formAction={borrarOperador.bind(null, u.email, n)} variant="ghost" size="sm">
+                              Borrar
+                            </Button>
+                          </form>
+                        ))}
+                      </div>
+                    )}
+                  </TableCell>
                   <TableCell className="capitalize">{u.role}</TableCell>
                   <TableCell className="text-right">
                     {u.role === "user" && (

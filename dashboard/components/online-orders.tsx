@@ -61,7 +61,9 @@ function Pago({ o }: { o: OnlineOrder }) {
   );
 }
 
-function Detalle({ o, me, isAdmin, onChanged }: { o: OnlineOrder; me: string; isAdmin: boolean; onChanged: () => void }) {
+function Detalle({ o, me, isAdmin, sinOperador, onChanged }: {
+  o: OnlineOrder; me: string; isAdmin: boolean; sinOperador: boolean; onChanged: () => void;
+}) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState("");
   const [carrier, setCarrier] = useState("");
@@ -160,13 +162,14 @@ function Detalle({ o, me, isAdmin, onChanged }: { o: OnlineOrder; me: string; is
             {o.carrier} {o.tracking && <span className="font-mono">· guía {o.tracking}</span>}
           </p>
         )}
-        {o.taken_by && <p className="text-xs text-muted-foreground">Lo atiende {o.taken_by}</p>}
+        {o.taken_by && <p className="text-xs text-muted-foreground">Lo atiende {o.taken_by_name ?? o.taken_by}</p>}
 
         <div className="space-y-2 pt-2">
           {error && <p className="text-xs text-destructive">{error}</p>}
           {o.status === "pending" && (
-            <Button size="sm" disabled={pending} onClick={() => run(() => takeOrder(o.id))}>
-              Tomar pedido
+            // Correo con nombres guardados: escoger quién lo usa es obligatorio (operador-picker.tsx).
+            <Button size="sm" disabled={pending || sinOperador} onClick={() => run(() => takeOrder(o.id))}>
+              {sinOperador ? "Elige tu nombre para tomar" : "Tomar pedido"}
             </Button>
           )}
           {canComplete && envio && (
@@ -194,7 +197,7 @@ function Detalle({ o, me, isAdmin, onChanged }: { o: OnlineOrder; me: string; is
 const selectClass =
   "h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
-export function OnlineOrders({ me, isAdmin }: { me: string; isAdmin: boolean }) {
+export function OnlineOrders({ me, isAdmin, sinOperador }: { me: string; isAdmin: boolean; sinOperador: boolean }) {
   const hoy = new Date();
   const [from, setFrom] = useState(isoDay(new Date(hoy.getTime() - 30 * 86400000)));
   const [to, setTo] = useState(isoDay(hoy));
@@ -336,7 +339,7 @@ export function OnlineOrders({ me, isAdmin }: { me: string; isAdmin: boolean }) 
                 {abierto === o.id && (
                   <TableRow className="bg-muted/30 hover:bg-muted/30">
                     <TableCell colSpan={7} className="p-0">
-                      <Detalle o={o} me={me} isAdmin={isAdmin} onChanged={refresh} />
+                      <Detalle o={o} me={me} isAdmin={isAdmin} sinOperador={sinOperador} onChanged={refresh} />
                     </TableCell>
                   </TableRow>
                 )}

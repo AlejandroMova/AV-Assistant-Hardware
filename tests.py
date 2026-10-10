@@ -1454,6 +1454,46 @@ def test_pago_con_tarjeta_por_tienda():
         db.query_one, pagos.PROVEEDORES["netpay"] = viejo_q, viejo_p
 
 
+def test_tomar_con_operador():
+    """Correo compartido (schema/026_operadores.sql): si el correo tiene nombres, tomar sin uno
+    de la lista es 409 (el admin pudo renombrarlo o borrarlo); sin nombres guardados, se toma
+    con el correo como antes. El nombre va al UPDATE, que lo vuelve a validar."""
+    import asyncio
+    import db, orders_routes
+
+    from fastapi import HTTPException
+
+    lista, llamadas = [], []
+
+    async def query_one(sql, params):
+        if sql.startswith("SELECT operadores"):
+            return {"operadores": lista}
+        llamadas.append((sql, params))
+        return {"id": "o-1", "taken_by_name": None}
+
+    usuario = {"email": "caja@tienda.com", "role": "user", "tenant_id": "t-1"}
+    tomar = lambda nombre: asyncio.run(orders_routes.take_order(
+        "o-1", usuario, None, nombre and orders_routes.TakeIn(operador=nombre)))
+    viejo = db.query_one
+    db.query_one = query_one
+    try:
+        tomar(None)  # sin nombres guardados: opcional
+        lista[:] = ["Ana", "Luis"]
+        tomar("Ana")
+        for falta in (None, "Pedro"):  # con nombres: obligatorio, y uno de la lista
+            try:
+                tomar(falta)
+                raise AssertionError(f"tomó sin nombre válido: {falta!r}")
+            except HTTPException as e:
+                assert e.status_code == 409, e.status_code
+    finally:
+        db.query_one = viejo
+    (_, sin), (sql, con) = llamadas
+    assert len(llamadas) == 2, "las rechazadas no llegan al UPDATE"
+    assert "%(n)s = ANY(operadores)" in sql, "el nombre se valida contra la lista dentro del UPDATE"
+    assert con["n"] == "Ana" and con["e"] == "caja@tienda.com", con
+    assert sin["n"] is None, sin
+
 # --- Fichas técnicas en PDF (M13) ---
 
 _PAGINA_FICHA = {
@@ -2883,4 +2923,5 @@ if __name__ == "__main__":
     test_costos()
     test_estadisticas()
     test_pago_con_tarjeta_por_tienda()
+    test_tomar_con_operador()
     print("todo OK")

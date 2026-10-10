@@ -26,11 +26,13 @@ function OrderCard({
   order,
   me,
   isAdmin,
+  sinOperador,
   onChanged,
 }: {
   order: Order;
   me: string;
   isAdmin: boolean;
+  sinOperador: boolean;
   onChanged: () => void;
 }) {
   const [pending, startTransition] = useTransition();
@@ -99,12 +101,13 @@ function OrderCard({
           {order.payment === "link" ? "Pagado con tarjeta" : `Cobrar en mostrador · ${money(order.total)}`}
         </Badge>
         {order.taken_by && (
-          <p className="text-xs text-muted-foreground">Tomada por {order.taken_by}</p>
+          <p className="text-xs text-muted-foreground">Tomada por {order.taken_by_name ?? order.taken_by}</p>
         )}
         {error && <p className="text-xs text-destructive">{error}</p>}
         {order.status === "pending" && (
-          <Button size="sm" className="w-full" disabled={pending} onClick={() => run(takeOrder)}>
-            Tomar
+          // Correo con nombres guardados: escoger quién lo usa es obligatorio (operador-picker.tsx).
+          <Button size="sm" className="w-full" disabled={pending || sinOperador} onClick={() => run(takeOrder)}>
+            {sinOperador ? "Elige tu nombre para tomar" : "Tomar"}
           </Button>
         )}
         {canComplete && (
@@ -123,6 +126,7 @@ function Section({
   empty,
   me,
   isAdmin,
+  sinOperador,
   onChanged,
 }: {
   title: string;
@@ -130,6 +134,7 @@ function Section({
   empty: string;
   me: string;
   isAdmin: boolean;
+  sinOperador: boolean;
   onChanged: () => void;
 }) {
   return (
@@ -142,7 +147,7 @@ function Section({
       ) : (
         <div className="grid gap-4 sm:grid-cols-2">
           {orders.map((o) => (
-            <OrderCard key={o.id} order={o} me={me} isAdmin={isAdmin} onChanged={onChanged} />
+            <OrderCard key={o.id} order={o} me={me} isAdmin={isAdmin} sinOperador={sinOperador} onChanged={onChanged} />
           ))}
         </div>
       )}
@@ -150,7 +155,7 @@ function Section({
   );
 }
 
-export function OrdersBoard({ me, isAdmin }: { me: string; isAdmin: boolean }) {
+export function OrdersBoard({ me, isAdmin, sinOperador }: { me: string; isAdmin: boolean; sinOperador: boolean }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [error, setError] = useState("");
 
@@ -184,6 +189,7 @@ export function OrdersBoard({ me, isAdmin }: { me: string; isAdmin: boolean }) {
         empty="Sin órdenes nuevas."
         me={me}
         isAdmin={isAdmin}
+        sinOperador={sinOperador}
         onChanged={refresh}
       />
       <Section
@@ -192,6 +198,7 @@ export function OrdersBoard({ me, isAdmin }: { me: string; isAdmin: boolean }) {
         empty="Nadie está atendiendo una orden ahora."
         me={me}
         isAdmin={isAdmin}
+        sinOperador={sinOperador}
         onChanged={refresh}
       />
       {completed.length > 0 && (
@@ -201,7 +208,7 @@ export function OrdersBoard({ me, isAdmin }: { me: string; isAdmin: boolean }) {
           </summary>
           <div className="mt-3 grid gap-4 sm:grid-cols-2">
             {completed.map((o) => (
-              <OrderCard key={o.id} order={o} me={me} isAdmin={isAdmin} onChanged={refresh} />
+              <OrderCard key={o.id} order={o} me={me} isAdmin={isAdmin} sinOperador={sinOperador} onChanged={refresh} />
             ))}
           </div>
         </details>

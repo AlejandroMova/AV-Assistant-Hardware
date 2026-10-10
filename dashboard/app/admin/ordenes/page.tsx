@@ -2,19 +2,22 @@ import { ClipboardList } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { OrdersBoard } from "@/components/orders-board";
-import { orderStats, type OrderStat } from "@/components/orders-actions";
+import { faltaOperador, orderStats, type OrderStat } from "@/components/orders-actions";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 export const dynamic = "force-dynamic";
 
-type Me = { email: string };
+type Me = { email: string; operadores?: string[] };
 
 export default async function AdminOrdenesPage() {
   let email = "";
+  let sinOperador = false;
   let stats: OrderStat[] = [];
   let error = "";
   try {
-    email = (await apiGet<Me>("/api/me")).email;
+    const me = await apiGet<Me>("/api/me");
+    email = me.email;
+    sinOperador = await faltaOperador(me.operadores);
     stats = await orderStats();
   } catch (e) {
     error = String(e);
@@ -29,7 +32,7 @@ export default async function AdminOrdenesPage() {
         <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">Órdenes</h1>
       </div>
 
-      <OrdersBoard me={email} isAdmin />
+      <OrdersBoard me={email} isAdmin sinOperador={sinOperador} />
 
       <div className="mt-10">
         <h2 className="mb-3 font-mono text-sm font-semibold uppercase tracking-wide text-muted-foreground">

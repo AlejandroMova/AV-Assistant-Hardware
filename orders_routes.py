@@ -411,13 +411,14 @@ async def _tenant_id(user: dict, tenant_id: str | None) -> str:
 async def stats(user: dict = Depends(auth.require_admin), tenant_id: str | None = Query(None)):
     # Declarado ANTES de /{order_id}/... — FastAPI matchea en orden y "stats"
     # entraría como order_id (mismo aviso que quoting_routes.py sobre /settings).
+    # Por persona: el nombre elegido en el sidebar si lo hubo, si no el correo.
     tid = await _tenant_id(user, tenant_id)
     return await db.query(
-        "SELECT taken_by, count(*) AS taken,"
+        "SELECT coalesce(taken_by_name, taken_by) AS taken_by, count(*) AS taken,"
         "       count(*) FILTER (WHERE status = 'completed') AS completed"
         "  FROM orders o JOIN stores s ON s.id = o.store_id"
         " WHERE s.tenant_id = %s AND taken_by IS NOT NULL"
-        " GROUP BY taken_by ORDER BY taken DESC",
+        " GROUP BY 1 ORDER BY taken DESC",
         (tid,),
     )
 
@@ -425,8 +426,8 @@ async def stats(user: dict = Depends(auth.require_admin), tenant_id: str | None 
 # Columnas de una orden para los tableros. `store_name` es dónde se entrega: la sucursal
 # de recogida si es del en línea (M14), la propia si es de una sucursal.
 _ORDER_COLS = (
-    "o.id, o.number, o.lines, o.total, o.coupon_code, o.discount, o.status, o.taken_by, o.taken_at,"
-    " o.completed_at, o.created_at, o.payment, o.paid_at, coalesce(ps.name, s.name) AS store_name,"
+    "o.id, o.number, o.lines, o.total, o.coupon_code, o.discount, o.status, o.taken_by, o.taken_by_name,"
+    " o.taken_at, o.completed_at, o.created_at, o.payment, o.paid_at, coalesce(ps.name, s.name) AS store_name,"
     " s.kind = 'online' AS en_linea, o.fulfillment, o.customer, o.needs_invoice, o.eta_from, o.eta_to"
 )
 _ORDER_FROM = (
@@ -560,20 +561,35 @@ async def export_online_orders(
     )
 
 
+class TakeIn(BaseModel):
+    # Quién del correo compartido la toma (selector del sidebar). Opcional.
+    operador: str | None = Field(None, max_length=60)
+
+
 @router.post("/{order_id}/take")
 async def take_order(
-    order_id: str, user: dict = Depends(auth.current_user), tenant_id: str | None = Query(None)
+    order_id: str, user: dict = Depends(auth.current_user), tenant_id: str | None = Query(None),
+    body: TakeIn | None = None,
 ):
     # El WHERE status='pending' en el UPDATE es lo que evita la carrera entre dos
     # empleados dándole "tomar" al mismo tiempo — el mismo argumento de
     # db.create_quote sobre por qué el chequeo va DENTRO del UPDATE.
+    # El nombre solo se guarda si sigue en la lista de ese correo: la cookie del
+    # dispositivo puede traer uno que el admin ya renombró o borró.
     tid = await _tenant_id(user, tenant_id)
+    # Si el correo tiene nombres, escoger uno es obligatorio (decisión del usuario); sin
+    # nombres, se toma con el correo como siempre.
+    nombre = body and body.operador
+    lista = (await db.query_one("SELECT operadores FROM users WHERE email = %s", (user["email"],)) or {}).get("operadores")
+    if lista and nombre not in lista:
+        raise HTTPException(409, "Elige quién está usando la cuenta (abajo a la izquierda)")
     row = await db.query_one(
-        "UPDATE orders o SET status = 'taken', taken_by = %s, taken_at = now()"
-        " FROM stores s WHERE o.id = %s AND o.store_id = s.id AND s.tenant_id = %s"
+        "UPDATE orders o SET status = 'taken', taken_by = %(e)s, taken_at = now(),"
+        " taken_by_name = (SELECT %(n)s::text FROM users WHERE email = %(e)s AND %(n)s = ANY(operadores))"
+        " FROM stores s WHERE o.id = %(id)s AND o.store_id = s.id AND s.tenant_id = %(t)s"
         "   AND o.status = 'pending'"
-        " RETURNING o.id, o.number, o.status, o.taken_by",
-        (user["email"], order_id, tid),
+        " RETURNING o.id, o.number, o.status, o.taken_by, o.taken_by_name",
+        {"e": user["email"], "n": nombre, "id": order_id, "t": tid},
     )
     if row is None:
         exists = await db.query_one(

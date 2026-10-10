@@ -109,6 +109,7 @@ async def me(user: dict = Depends(auth.current_user)):
                     (user["tenant_id"],),
                 )
                 creditos = {"credits": c["credits"], "monthly_credits": c["monthly_credits"]}
+    fila = await db.query_one("SELECT operadores FROM users WHERE email = %s", (user["email"],))
     return {
         "email": user["email"],
         "role": user["role"],
@@ -117,8 +118,23 @@ async def me(user: dict = Depends(auth.current_user)):
         # M6: PLAN_FEATURES es la única fuente — más "online" (M14), que se prende por
         # tenant y no por plan.
         "features": plans.features_for(plan) + (["online"] if online else []),
+        # Las personas que usan este correo (tiendas con una sola cuenta): el selector del sidebar.
+        "operadores": fila["operadores"] if fila else [],
         **creditos,
     }
+
+
+@app.post("/api/me/operadores")
+async def agregar_operador(body: team_routes.OperadorIn, user: dict = Depends(auth.current_user)):
+    """Agrega un nombre a la lista del propio correo (cualquier rol). Repetido = no hace nada.
+    Renombrar y borrar es del admin, en Equipo (team_routes)."""
+    row = await db.query_one(
+        "UPDATE users SET operadores = CASE WHEN %(n)s = ANY(operadores) THEN operadores"
+        "                                   ELSE array_append(operadores, %(n)s) END"
+        " WHERE email = %(e)s RETURNING operadores",
+        {"n": body.nombre, "e": user["email"]},
+    )
+    return {"operadores": row["operadores"]}
 
 
 # --- Chat del cliente final — público, resuelto por token (M2) ---
