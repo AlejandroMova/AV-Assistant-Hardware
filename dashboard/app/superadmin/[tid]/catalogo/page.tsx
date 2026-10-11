@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowLeft, Package } from "lucide-react";
+import { ArrowLeft, Image as ImageIcon, Package } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { CatalogoView, type CatalogStore } from "@/app/admin/catalogo/view";
@@ -53,6 +53,9 @@ export default async function TenantCatalogo({ params }: { params: { tid: string
         <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">
           Catálogo{tenant ? ` — ${tenant.name}` : ""}
         </h1>
+        <Link href={`/superadmin/${tid}/catalogo/fotos`} className="ml-auto inline-flex items-center gap-1.5 text-sm text-primary hover:underline">
+          <ImageIcon className="h-4 w-4" /> Fotos de productos
+        </Link>
       </div>
       {error && (
         <Alert variant="destructive" className="mb-6">

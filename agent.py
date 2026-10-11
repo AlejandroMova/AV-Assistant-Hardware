@@ -98,6 +98,9 @@ class Store:
     # M15: la campaña con la que se abrió el chat en línea (campaigns_routes.cargar) o {}.
     # Va en su propio bloque al final del system (build_campaign), no en SYSTEM_STORE.
     campaign: dict = field(default_factory=dict)
+    # Skus cuya foto corrigió el admin en «Fotos» (catalog_photos, 030): su `image` ya viene
+    # corregida (o vacía = sin foto) y show_product_card no la vuelve a buscar.
+    fotos_fijas: frozenset = frozenset()
 
 
 def build_system_store(store: Store) -> str:
@@ -2470,7 +2473,9 @@ async def search_product_image(brand, name):
     arriba); un buscador externo no sabe qué es "TL-1055", pero sí sabe qué es
     "Truper martillo de uña 16 oz". Usa SerpApi (Google Images) si hay SERPAPI_KEY
     configurada; sin key no busca -- el catálogo sigue funcionando sin imagen,
-    como siempre. Devuelve la primera URL de imagen o None."""
+    como siempre. Devuelve la primera de las FOTOS_CANDIDATAS que revisar_fotos da por
+    buena, o None. Corre completa dentro de la tarea de segundo plano de show_product_card:
+    una foto que llega tarde también pasa por el revisor antes de guardarse."""
     key = os.getenv("SERPAPI_KEY")
     query = f"{brand or ''} {name or ''}".strip()
     if not key or not query:
@@ -2483,7 +2488,7 @@ async def search_product_image(brand, name):
     try:
         async with httpx.AsyncClient(timeout=IMAGE_SEARCH_TIMEOUT) as client:
             resp = await client.get("https://serpapi.com/search", params={
-                "engine": "google_images", "q": query, "api_key": key, "num": 1,
+                "engine": "google_images", "q": query, "api_key": key,
             })
             resp.raise_for_status()
             resultados = resp.json().get("images_results") or []
@@ -2492,9 +2497,61 @@ async def search_product_image(brand, name):
         status = e.response.status_code if isinstance(e, httpx.HTTPStatusError) else None
         log.warning("imagen: SerpApi falló para %r: %s %s", query, type(e).__name__, status or "")
         return None
-    url = resultados[0].get("original") if resultados else None
-    log.info("imagen: %r -> %s", query, url or "sin resultados")
+    candidatas = [r for r in resultados[:FOTOS_CANDIDATAS] if r.get("thumbnail") and r.get("original")]
+    url = await revisar_fotos(brand, name, candidatas) if candidatas else None
+    log.info("imagen: %r -> %s", query, url or "ninguna sirve")
     return url
+
+
+# Salió en producción: «CEMENTO 25 KGS PORTLAND GRIS» (sin marca en el catálogo) se quedó con la
+# foto de un saco CEMEX, el primer resultado de Google. Prueba fuera del chat (2026-10-11, 6
+# productos): pidiéndole a Haiku "¿cuál sirve?" aceptó CEMEX para un mortero sin marca; pidiéndole
+# que solo DESCRIBA cada foto y decidiendo en código (_elegir_foto), 6/6. Ve las miniaturas de
+# Google (https, siempre descargables): con las originales tardó el doble, costó el triple y 4 de 6
+# no se pudieron descargar. ~1.2 s y ~$0.0002 por producto, una sola vez.
+FOTOS_CANDIDATAS = 5
+REVISOR_FOTOS = """You describe candidate photos for a hardware store's catalog entry. For EACH numbered photo, write one line:
+<n>|<brand or logo printed on the product or packaging, or NONE>|<SAME if it shows the same kind of product as the catalog name, else OTHER>|<YES if that brand is the catalog brand or one of its sub-brands, NO if it is another brand, NONE if no brand is visible>
+Only those lines."""
+
+
+def _elegir_foto(respuesta, marca):
+    """Número (1..n) de la primera foto que sirve según las líneas de REVISOR_FOTOS, o 0.
+    Sin marca en el catálogo solo pasa una foto sin marca visible: no sabemos cuál vende la
+    tienda (decisión del usuario: un producto sin marca se queda sin foto antes que con una ajena).
+    Con marca, solo la de esa marca o una submarca."""
+    for linea in respuesta.splitlines():
+        p = [x.strip().upper() for x in linea.split("|")]
+        if len(p) < 4 or not p[0].isdigit() or p[2] != "SAME":
+            continue
+        if (p[3] == "YES") if marca else (p[1] == "NONE"):
+            return int(p[0])
+    return 0
+
+
+async def revisar_fotos(brand, name, candidatas):
+    """URL original de la primera candidata que es este producto, o None. Si la API falla, None:
+    sin foto antes que una equivocada (se vuelve a buscar la próxima vez que se muestre).
+    ponytail: si termina después de que el turno guardó su costo (búsqueda lenta, en segundo
+    plano), estos ~$0.0002 no se anotan."""
+    content = []
+    for i, c in enumerate(candidatas, 1):
+        content += [{"type": "text", "text": f"Photo {i}:"},
+                    {"type": "image", "source": {"type": "url", "url": c["thumbnail"]}}]
+    content.append({"type": "text", "text": f"<product>name: {name}\nbrand: {brand or '(empty)'}</product>"})
+    try:
+        r = await client.messages.create(
+            model=model, max_tokens=200, system=REVISOR_FOTOS, thinking={"type": "disabled"},
+            messages=[{"role": "user", "content": content}],
+        )
+    except Exception:
+        log.exception("imagen: el revisor de fotos falló para %r; sin foto", name)
+        return None
+    costos.claude(model, r.usage)
+    texto = "".join(b.text for b in r.content if b.type == "text").strip()
+    k = _elegir_foto(texto, (brand or "").strip())
+    log.info("imagen: revisor %r -> %s", name, texto.replace("\n", " / "))
+    return candidatas[k - 1]["original"] if 0 < k <= len(candidatas) else None
 
 
 async def _buscar_y_guardar_imagen(row, persist_image):
@@ -2526,7 +2583,7 @@ async def show_product_card(
     # la DB para que ninguna otra sesión/cliente tenga que volver a pagar la
     # búsqueda por este producto. Si tarda más de IMAGE_CARD_WAIT la tarjeta sale sin
     # foto, pero la búsqueda sigue y la guarda para el siguiente que vea el producto.
-    if not row.get("image"):
+    if not row.get("image") and sku not in store.fotos_fijas:
         busqueda = asyncio.create_task(_buscar_y_guardar_imagen(row, persist_image))
         _BUSQUEDAS_IMAGEN.add(busqueda)
         busqueda.add_done_callback(_BUSQUEDAS_IMAGEN.discard)

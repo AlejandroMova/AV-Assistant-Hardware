@@ -950,6 +950,33 @@ def test_imagen_lenta_se_guarda_despues():
             os.environ["SERPAPI_KEY"] = real[3]
 
 
+def test_fotos_revisadas():
+    """«CEMENTO 25 KGS PORTLAND GRIS» (sin marca) se quedó con un saco CEMEX: el primer resultado
+    de Google se guardaba sin revisar. _elegir_foto decide con lo que Haiku describe: sin marca
+    en el catálogo solo pasa una foto sin marca; con marca, la de esa marca. Y una foto que el
+    admin corrigió en «Fotos» (Store.fotos_fijas) no se vuelve a buscar."""
+    cemento = "1|CEMEX, TOLTECA|SAME|NO\n2|Cruz Azul|SAME|NO\n3|NONE|OTHER|NONE"
+    assert agent._elegir_foto(cemento, "") == 0
+    assert agent._elegir_foto(cemento + "\n4|NONE|SAME|NONE", "") == 4
+    martillo = "1|Pretul|SAME|NO\n2|TRUPER|OTHER|YES\n3|truper|same|yes"
+    assert agent._elegir_foto(martillo, "Truper") == 3
+    assert agent._elegir_foto("4|NONE|SAME|NONE", "Truper") == 0  # con marca, sin marca visible no pasa
+    assert agent._elegir_foto("No puedo ver las fotos.", "") == 0
+
+    async def no_buscar(brand, name):
+        raise AssertionError("no debía buscar")
+
+    st = _fake_store([{"sku": "CEM", "name": "CEMENTO 25 KGS PORTLAND GRIS", "description": "", "category": "",
+                       "brand": "", "price": 156.45, "stock": 1, "image": ""}])
+    st.fotos_fijas = frozenset({"CEM"})
+    real = agent.search_product_image
+    agent.search_product_image = no_buscar
+    try:
+        assert asyncio.run(agent.show_product_card(st, "CEM", "x"))["imagen"] == ""
+    finally:
+        agent.search_product_image = real
+
+
 def test_store_description():
     """Q0b — la descripción del negocio entra al <store_profile>, y el espejo con
     el notebook no se rompió.
@@ -3212,4 +3239,5 @@ if __name__ == "__main__":
     test_slogan()
     test_texto_de_bienvenida()
     test_texto_de_bienvenida_en_linea()
+    test_fotos_revisadas()
     print("todo OK")

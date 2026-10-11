@@ -261,6 +261,14 @@ async def _build_store(row) -> Store:
     for it in catalog:
         it["ficha"] = por_sku.get(it["sku"], {})
 
+    # Fotos corregidas a mano (catalog_photos, 030): por tenant, ganan sobre el CSV y la
+    # búsqueda perezosa; vacía = sin foto y no se vuelve a buscar (Store.fotos_fijas).
+    fijas = {f["sku"]: f["image"] for f in await query(
+        "SELECT sku, image FROM catalog_photos WHERE tenant_id = %s", (row["tenant_id"],))}
+    for it in catalog:
+        if it["sku"] in fijas:
+            it["image"] = fijas[it["sku"]] or ""
+
     # Fichas técnicas en PDF (M13): solo los títulos -- van al prompt de la tienda para
     # que el modelo sepa qué hay; las páginas se leen bajo demanda (buscar_fichas).
     documentos = await query(
@@ -280,6 +288,7 @@ async def _build_store(row) -> Store:
         description=row["description"] or "",
         catalog=catalog,
         catalog_by_sku={it["sku"]: it for it in catalog},
+        fotos_fijas=frozenset(fijas),
         brand={
             "logo": row["brand_logo_url"],
             "accent": row["brand_accent"],

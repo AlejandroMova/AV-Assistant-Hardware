@@ -25,7 +25,9 @@ from pydantic import BaseModel, Field
 
 import agent
 import auth
+import branding_routes
 import db
+import team_routes
 
 router = APIRouter(prefix="/api/stores", dependencies=[Depends(auth.require_admin)])  # solo admin/superadmin, nunca "user"
 
@@ -280,6 +282,102 @@ async def upload_catalog(
 
     await db.replace_catalog(store_id, rows, warnings)
     return {"item_count": len(rows), "warnings": warnings, "sample": sample}
+
+
+# --- Fotos de producto (Catálogo → «Fotos») ---
+# La búsqueda perezosa (agent.search_product_image) puede guardar una foto equivocada; aquí el
+# admin (y el superadmin) la quita o sube la suya. Por tenant + sku (catalog_photos, 030): vale
+# para todas sus sucursales y el en línea, y sobrevive a subir el CSV. El chat la ve en <= 60 s
+# (caché de load_store_by_token). Todos los planes con asistente, sin flag en plans.py.
+photos_router = APIRouter(prefix="/api/catalog/photos", dependencies=[Depends(auth.require_admin)])
+
+FOTOS_POR_PAGINA = 50
+FOTO_EXT_BY_TYPE = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
+MAX_FOTO_BYTES = 900 * 1024  # pasa por una Server Action (tope de 1 MB de Next), como la de campañas
+
+
+async def _tenant_y_sku(user, tenant_id, sku):
+    """El tenant del usuario (el superadmin lo manda en ?tenant_id=) y que el sku esté en el
+    catálogo de alguna de sus tiendas: una corrección huérfana nunca se vería."""
+    tid = await team_routes._tenant_id(user, tenant_id)
+    existe = await db.query_one(
+        "SELECT 1 FROM catalog_items ci JOIN stores s ON s.id = ci.store_id"
+        " WHERE s.tenant_id = %s AND ci.sku = %s LIMIT 1", (tid, sku))
+    if existe is None:
+        raise HTTPException(404, "ese SKU no está en tu catálogo")
+    return tid
+
+
+@photos_router.get("")
+async def list_photos(
+    user: dict = Depends(auth.current_user), tenant_id: str | None = Query(None),
+    q: str = Query("", max_length=100), todos: bool = Query(False), offset: int = Query(0, ge=0),
+):
+    """Productos del tenant (un renglón por sku) con la foto que ve el chat. Por default solo
+    los que tienen foto: lo que se busca aquí es la equivocada. `todos` suma los sin foto."""
+    tid = await team_routes._tenant_id(user, tenant_id)
+    patron = f"%{q.strip()}%"
+    rows = await db.query(
+        "SELECT * FROM ("
+        "  SELECT DISTINCT ON (ci.sku) ci.sku, ci.name, ci.brand,"
+        "         CASE WHEN f.sku IS NULL THEN ci.image ELSE f.image END AS image,"
+        "         f.sku IS NOT NULL AS corregida"
+        "    FROM catalog_items ci JOIN stores s ON s.id = ci.store_id"
+        "    LEFT JOIN catalog_photos f ON f.tenant_id = s.tenant_id AND f.sku = ci.sku"
+        "   WHERE s.tenant_id = %s AND (ci.name ILIKE %s OR ci.sku ILIKE %s)"
+        "   ORDER BY ci.sku, s.catalog_updated_at DESC NULLS LAST"
+        ") x WHERE %s OR coalesce(image, '') <> ''"
+        " ORDER BY name, sku LIMIT %s OFFSET %s",
+        (tid, patron, patron, todos, FOTOS_POR_PAGINA + 1, offset),
+    )
+    return {"items": rows[:FOTOS_POR_PAGINA], "more": len(rows) > FOTOS_POR_PAGINA}
+
+
+class QuitarFotoIn(BaseModel):
+    sku: str = Field(min_length=1, max_length=200)
+
+
+@photos_router.put("/remove")
+async def remove_photo(
+    body: QuitarFotoIn, user: dict = Depends(auth.current_user), tenant_id: str | None = Query(None),
+):
+    """«Quitar foto»: sin foto en todas las tiendas del tenant y no se vuelve a buscar."""
+    tid = await _tenant_y_sku(user, tenant_id, body.sku)
+    await db.execute(
+        "INSERT INTO catalog_photos (tenant_id, sku, image) VALUES (%s, %s, NULL)"
+        " ON CONFLICT (tenant_id, sku) DO UPDATE SET image = NULL, updated_at = now()",
+        (tid, body.sku),
+    )
+    return {"sku": body.sku, "image": None}
+
+
+@photos_router.post("/image")
+async def upload_photo(
+    request: Request, sku: str = Query(min_length=1, max_length=200),
+    user: dict = Depends(auth.current_user), tenant_id: str | None = Query(None),
+):
+    """«Subir foto»: body = la imagen cruda, como el logo y la de campañas. El sku va en el
+    query y no en el path (un SKU puede traer "/")."""
+    tid = await _tenant_y_sku(user, tenant_id, sku)
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    ext = FOTO_EXT_BY_TYPE.get(content_type)
+    if ext is None:
+        raise HTTPException(400, f"tipo de imagen no soportado: {content_type or '(vacío)'}")
+    raw = await request.body()
+    if not raw:
+        raise HTTPException(400, "no llegó ningún archivo")
+    if len(raw) > MAX_FOTO_BYTES:
+        raise HTTPException(413, "la imagen pasa de 900KB")
+    # ponytail: Blob primero y luego un solo UPSERT. Si el UPSERT falla, queda un archivo
+    # suelto en Blob que nadie enlaza; la DB nunca queda a medias. Con sufijo: URL nueva por
+    # subida, el chat nunca ve una vieja en caché.
+    url = await branding_routes.subir_blob(f"products/{tid}.{ext}", raw, content_type, sufijo=True)
+    await db.execute(
+        "INSERT INTO catalog_photos (tenant_id, sku, image) VALUES (%s, %s, %s)"
+        " ON CONFLICT (tenant_id, sku) DO UPDATE SET image = EXCLUDED.image, updated_at = now()",
+        (tid, sku, url),
+    )
+    return {"sku": sku, "image": url}
 
 
 if __name__ == "__main__":

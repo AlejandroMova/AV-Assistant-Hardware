@@ -1,4 +1,5 @@
-import { Package } from "lucide-react";
+import Link from "next/link";
+import { Image as ImageIcon, Package } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { CatalogoView, type CatalogStore } from "./view";
@@ -25,6 +26,9 @@ export default async function CatalogoPage() {
           <Package className="h-5 w-5" />
         </div>
         <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">Catálogo</h1>
+        <Link href="/admin/catalogo/fotos" className="ml-auto inline-flex items-center gap-1.5 text-sm text-primary hover:underline">
+          <ImageIcon className="h-4 w-4" /> Fotos de productos
+        </Link>
       </div>
 
       {error && (

@@ -69,6 +69,7 @@ app.add_middleware(
 
 app.include_router(admin_routes.router)    # M1: CRUD de superadmin bajo /api/admin
 app.include_router(catalog_routes.router)  # M3: catálogo por tienda bajo /api/stores
+app.include_router(catalog_routes.photos_router)  # «Fotos»: quitar/subir foto de producto bajo /api/catalog/photos
 app.include_router(assets_routes.router)   # QR/cartel final por tienda bajo /api/stores
 app.include_router(branding_routes.router) # M5: logo y color por tenant bajo /api/branding
 app.include_router(usage_routes.router)    # M6: consumo de conversaciones bajo /api/usage
