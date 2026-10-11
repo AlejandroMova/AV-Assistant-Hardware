@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { LayoutDashboard, Package, Palette, BarChart3, Printer, ClipboardList, Users2, TicketPercent, Globe, Settings2, Megaphone } from "lucide-react";
+import { LayoutDashboard, Package, Palette, BarChart3, Printer, ClipboardList, Users2, TicketPercent, Globe, Settings2, Megaphone, CreditCard } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { OperadorPicker } from "@/components/operador-picker";
@@ -14,22 +14,47 @@ type Me = { email: string; role: string; tenant: string | null; features: string
 type Store = { name: string };
 
 const ICON = "h-[17px] w-[17px] shrink-0";
-const NAV = [
-  { href: "/admin", label: "Panel", icon: <LayoutDashboard className={ICON} /> },
-  { href: "/admin/catalogo", label: "Catálogo", icon: <Package className={ICON} /> },
-  { href: "/admin/marca", label: "Marca", icon: <Palette className={ICON} /> },
-  { href: "/admin/analitica", label: "Analítica", icon: <BarChart3 className={ICON} /> },
-  { href: "/admin/impresos", label: "QR y cartel", icon: <Printer className={ICON} /> },
-  { href: "/admin/ordenes", label: "Órdenes", icon: <ClipboardList className={ICON} /> },
-  { href: "/admin/cupones", label: "Cupones", icon: <TicketPercent className={ICON} /> },
-  { href: "/admin/equipo", label: "Equipo", icon: <Users2 className={ICON} /> },
-];
-// M14 — asistente en línea: solo con la feature "online" (la prende el superadmin por tenant).
-const NAV_EN_LINEA = [
-  { href: "/admin/en-linea", label: "Pedidos en línea", icon: <Globe className={ICON} /> },
-  { href: "/admin/en-linea/campanas", label: "Campañas", icon: <Megaphone className={ICON} /> },
-  { href: "/admin/en-linea/configuracion", label: "Configurar en línea", icon: <Settings2 className={ICON} /> },
-];
+const item = (href: string, label: string, icon: React.ReactNode) => ({ href, label, icon });
+
+// Rediseño 2026-10: el nav va en grupos (Ventas, Productos y promos, Ajustes); mismas rutas.
+// «Tiendas y en línea» es la antigua «Configurar en línea» (misma ruta): también la ven los
+// tenants sin el en línea, porque ahí quedaron la zona horaria, el mapa de pasillos y los
+// pedidos de cada sucursal. «Pagos y facturas» es nueva y solo reubica ajustes que ya estaban en Marca.
+function navGroups(features: string[]) {
+  const online = features.includes("online");
+  // Sin asistente QR (plan "solo en línea") no hay carteles que imprimir. Si /api/me falló, features === [].
+  const impresos = features.length === 0 || features.includes("assistant");
+  return [
+    { items: [item("/admin", "Panel", <LayoutDashboard className={ICON} />)] },
+    {
+      title: "Ventas",
+      items: [
+        item("/admin/ordenes", "Órdenes", <ClipboardList className={ICON} />),
+        // M14 — asistente en línea: solo con la feature "online" (la prende el superadmin por tenant).
+        ...(online ? [item("/admin/en-linea", "Pedidos en línea", <Globe className={ICON} />)] : []),
+        item("/admin/analitica", "Analítica", <BarChart3 className={ICON} />),
+      ],
+    },
+    {
+      title: "Productos y promos",
+      items: [
+        item("/admin/catalogo", "Catálogo", <Package className={ICON} />),
+        item("/admin/cupones", "Cupones", <TicketPercent className={ICON} />),
+        ...(online ? [item("/admin/en-linea/campanas", "Campañas", <Megaphone className={ICON} />)] : []),
+        ...(impresos ? [item("/admin/impresos", "QR y cartel", <Printer className={ICON} />)] : []),
+      ],
+    },
+    {
+      title: "Ajustes",
+      items: [
+        item("/admin/marca", "Marca", <Palette className={ICON} />),
+        item("/admin/en-linea/configuracion", online ? "Tiendas y en línea" : "Tiendas", <Settings2 className={ICON} />),
+        item("/admin/pagos", "Pagos y facturas", <CreditCard className={ICON} />),
+        item("/admin/equipo", "Equipo", <Users2 className={ICON} />),
+      ],
+    },
+  ];
+}
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   let tenant: string | null = null;
@@ -72,15 +97,11 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   return (
     <DashboardShell
       role="admin"
-      groupLabel="Panel"
-      items={[
-        // Sin asistente QR (plan "solo en línea") no hay carteles que imprimir.
-        ...NAV.filter((i) => i.href !== "/admin/impresos" || features.length === 0 || features.includes("assistant")),
-        ...(features.includes("online") ? NAV_EN_LINEA : []),
-      ]}
+      groups={navGroups(features)}
       userEmail={email}
       userRole={role}
-      footerSlot={<OperadorPicker operadores={operadores} actual={operadores.includes(actual) ? actual : ""} />}
+      userName={operadores.includes(actual) ? actual : ""}
+      nameSlot={<OperadorPicker operadores={operadores} actual={operadores.includes(actual) ? actual : ""} />}
     >
       {children}
       <SupportButton tenant={tenant} storeNames={stores.map((s) => s.name)} />

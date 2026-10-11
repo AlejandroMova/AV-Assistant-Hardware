@@ -1,95 +1,84 @@
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
-import { CollapsibleSidebar, SidebarNav, type NavItem } from "./nav-link";
+import { CollapsibleSidebar, SidebarNav, type NavGroup } from "./nav-link";
 import { AvLogo } from "@/components/av-logo";
 
-// Copia 1:1 de la estructura del sidebar de AV-Platform (app.altavision.ai),
-// solo restilada al rediseño (handoff/CLAUDE.md "app"): mismo bloque de marca
-// (px-4 py-5, logo h-8), mismo nav (px-2 py-3, GroupLabel px-3 mt-4 mb-1.5,
-// NavItem px-3 py-2) y mismo footer de usuario (px-3 py-3, avatar h-9). /admin
-// y /superadmin comparten el shell; solo cambia el label del grupo y el
-// contenido del nav. El sidebar es el único bloque grande en navy — el resto
-// del dashboard es blanco (ver tokens en app/globals.css).
-function UserAvatar({ email }: { email: string }) {
-  const initials = email ? email.split("@")[0].slice(0, 2).toUpperCase() : "AV";
-  return (
-    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-600 text-xs font-bold text-white">
-      {initials}
-    </div>
-  );
+// Rediseño 2026-10 (handoff admin): barra lateral navy de 248px con el nav en grupos y, abajo,
+// quién usa la cuenta (avatar, nombre o «Sin nombre», correo · rol). /admin, /ordenes,
+// /superadmin y /quotes comparten el shell; cambian los grupos y lo que va en los slots.
+const ROLES: Record<string, string> = { admin: "Admin", user: "Empleado", superadmin: "Superadmin" };
+
+function initials(name: string, email: string): string {
+  if (name.trim()) return name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+  return email ? email.split("@")[0].slice(0, 2).toUpperCase() : "AV";
 }
 
 export function DashboardShell({
   role,
-  groupLabel,
-  items,
+  groups,
   userEmail,
   userRole,
+  userName = "",
   footerSlot,
+  nameSlot,
   children,
 }: {
   role: "admin" | "superadmin";
-  groupLabel: string;
-  items: NavItem[];
+  groups: NavGroup[];
   userEmail: string;
   userRole: string;
-  // Contenido opcional entre el nav y el footer de cuenta: el contador de
-  // créditos en /quotes y el selector de quién usa la cuenta (OperadorPicker)
-  // en /admin y /ordenes. /superadmin no lo pasa.
+  // Nombre de quien usa la cuenta (el elegido en OperadorPicker); vacío = «Sin nombre».
+  userName?: string;
+  // Entre el nav y la cuenta: el contador de créditos en /quotes.
   footerSlot?: ReactNode;
+  // Debajo de la cuenta: agregar/elegir el nombre (OperadorPicker) en /admin y /ordenes.
+  nameSlot?: ReactNode;
   children: ReactNode;
 }) {
-  return (
-    <div className="flex min-h-screen flex-col md:h-screen md:flex-row">
-      {/* Brand — px-4 py-5 en desktop, logo horizontal blanco a h-8 (idéntico a
-          AV-Platform). En celular el aside es barra de arriba con ☰ (ver
-          CollapsibleSidebar). */}
-      <CollapsibleSidebar
-        brand={<AvLogo style={{ fontSize: 24 }} />}
-      >
+  const roleLabel = ROLES[userRole || role] ?? userRole ?? role;
+  const account = (
+    <>
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rd-green text-[13px] font-bold text-white">
+        {initials(userName, userEmail)}
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className={`truncate text-sm font-semibold ${userName ? "text-white" : "text-rd-lav2"}`}>
+          {userName || (nameSlot ? "Sin nombre" : userEmail || "Usuario")}
+        </span>
+        {/* El correo se corta si es largo; el rol siempre se ve. */}
+        <span className="flex min-w-0 text-xs text-rd-lav2">
+          {(nameSlot || userName) && <span className="truncate">{userEmail}</span>}
+          <span className="shrink-0 whitespace-pre">{nameSlot || userName ? " · " : ""}{roleLabel}</span>
+        </span>
+      </div>
+    </>
+  );
 
-        {/* Nav */}
-        <nav className="flex flex-1 flex-col overflow-y-auto px-2 py-3">
-          <div className="mb-1.5 mt-4 px-3 font-mono text-[10px] font-semibold uppercase tracking-wider text-accent-400">
-            {groupLabel}
-          </div>
-          <SidebarNav items={items} />
-        </nav>
+  return (
+    <div className="flex min-h-screen flex-col min-[900px]:h-screen min-[900px]:flex-row">
+      <CollapsibleSidebar brand={<AvLogo style={{ fontSize: 22 }} />} items={groups.flatMap((g) => g.items)}>
+        <SidebarNav groups={groups} />
 
         {footerSlot}
 
-        {/* User footer — el Chevron ya insinuaba que era clickeable, pero no
-            llevaba a nada. Con Auth0 real, es el único logout de todo el
-            dashboard: /api/auth/logout ya está montado por handleAuth() en
-            app/api/auth/[auth0]/route.ts, solo faltaba un link hacia él. En
-            stub (sin AUTH0_ISSUER_BASE_URL) no hay sesión que cerrar. */}
-        {process.env.AUTH0_ISSUER_BASE_URL ? (
-          <a
-            href="/api/auth/logout"
-            className="flex shrink-0 items-center gap-3 border-t border-navy-600 px-3 py-3 hover:bg-navy-700"
-          >
-            <UserAvatar email={userEmail} />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-semibold text-white">{userEmail || "Usuario"}</p>
-              <p className="truncate font-mono text-[10px] font-semibold uppercase tracking-wider text-accent-400">
-                {userRole || role}
-              </p>
-            </div>
-            <ChevronRight className="h-4 w-4 shrink-0 text-[#B7BFD4]" />
-          </a>
-        ) : (
-          <div className="flex shrink-0 items-center gap-3 border-t border-navy-600 px-3 py-3">
-            <UserAvatar email={userEmail} />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-semibold text-white">{userEmail || "Usuario"}</p>
-              <p className="truncate font-mono text-[10px] font-semibold uppercase tracking-wider text-accent-400">
-                {userRole || role}
-              </p>
-            </div>
-          </div>
-        )}
+        <div className="flex shrink-0 flex-col gap-2.5 border-t border-white/[.08] p-3.5">
+          {/* Con Auth0 real la fila de la cuenta es el único logout del dashboard
+              (/api/auth/logout lo monta handleAuth() en app/api/auth/[auth0]/route.ts). En stub
+              (sin AUTH0_ISSUER_BASE_URL) no hay sesión que cerrar. */}
+          {process.env.AUTH0_ISSUER_BASE_URL ? (
+            <a href="/api/auth/logout" title="Cerrar sesión" className="-m-1.5 flex items-center gap-2.5 rounded-[9px] p-1.5 hover:bg-white/[.06]">
+              {account}
+              <ChevronRight className="h-4 w-4 shrink-0 text-rd-lav2" />
+            </a>
+          ) : (
+            <div className="flex items-center gap-2.5">{account}</div>
+          )}
+          {nameSlot}
+        </div>
       </CollapsibleSidebar>
-      <main className="min-w-0 flex-1 overflow-y-auto bg-background">{children}</main>
+      <main id="main" className="min-w-0 flex-1 overflow-y-auto bg-background">
+        {children}
+      </main>
     </div>
   );
 }

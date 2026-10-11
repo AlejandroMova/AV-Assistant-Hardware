@@ -14,8 +14,40 @@ module.exports = {
         sans: ["var(--font-ibm-plex-sans)", "system-ui", "sans-serif"],
         display: ["var(--font-space-grotesk)", "system-ui", "sans-serif"],
         mono: ["var(--font-ibm-plex-mono)", "ui-monospace", "monospace"],
+        // Rediseño 2026-10 (handoff admin): solo barra lateral y pantallas rediseñadas.
+        rd: ["var(--font-figtree)", "system-ui", "sans-serif"],
+        rdmono: ["var(--font-jetbrains-mono)", "ui-monospace", "monospace"],
       },
       colors: {
+        // Rediseño 2026-10 (handoff admin, "Design Tokens"): colores de la barra lateral y de las
+        // pantallas rediseñadas. Aparte de los tokens de shadcn para no tocar las demás pantallas.
+        rd: {
+          navy: "#141a6b",
+          navyh: "#0c1150",
+          ink: "#0f1535",
+          ink2: "#3b4266",
+          sub: "#5b6280",
+          dis: "#8a90a8",
+          lav: "#8f96d6",
+          lav2: "#aab0e6",
+          lav3: "#c9cdf0",
+          green: "#1aa37a",
+          orange: "#d97a0b",
+          orangebg: "#f6efe3",
+          orangebd: "#f0d9b4",
+          warnbg: "#fdf6ec",
+          warntx: "#8a5a10",
+          blue: "#2b8fd0",
+          bluel: "#b8c6ee",
+          bg: "#f6f7fa",
+          line: "#e3e6ee",
+          input: "#d7dbe6",
+          div: "#eef0f4",
+          seg: "#f0f1f5",
+          note: "#eef0f7",
+          off: "#c9cdd9",
+          col: "#eceef3",
+        },
         // Navy de marca, fuera de las CSS vars: el resto del tema es claro,
         // pero el sidebar (dashboard-shell.tsx / nav-link.tsx) es el único
         // bloque grande en navy, per handoff/CLAUDE.md ("app").

@@ -1,11 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import Link from "next/link";
+import { RdField, RdMsg, RdPair, RdSection, RdStickyBar, RdSwitch, RdSwitchRow, rdBtn, rdInput, rdTextarea } from "@/components/rd";
 import { ZONAS } from "@/components/store-profile-form";
 import { saveOnlineSettings } from "./actions";
 
@@ -34,174 +31,179 @@ export type OnlineSettings = {
   sucursales: { id: string; name: string }[];
 };
 
-const selectClass =
-  "h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
-
-function Campo({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <div className="grid gap-1.5">
-      <Label className="font-normal text-muted-foreground">{label}</Label>
-      {children}
-      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
-    </div>
-  );
+// PUT /api/online/settings guarda todo junto. Marca edita solo el nombre y la bienvenida, así que
+// manda los demás campos tal como están guardados (sin esto se borrarían).
+export function onlineFormData(s: OnlineSettings, cambios: Partial<Record<string, string>>): FormData {
+  const fd = new FormData();
+  const base: Record<string, string> = {
+    name: s.name,
+    description: s.description ?? "",
+    timezone: s.timezone,
+    catalog_mode: s.catalog_mode,
+    catalog_store_id: s.catalog_store_id ?? "",
+    pickup_mode: s.pickup_mode,
+    pickup_store_id: s.pickup_store_id ?? "",
+    pickup_days_min: String(s.pickup_days_min),
+    pickup_days_max: String(s.pickup_days_max),
+    shipping_cost: String(s.shipping_cost),
+    free_shipping_from: s.free_shipping_from ?? "",
+    shipping_days_min: String(s.shipping_days_min),
+    shipping_days_max: String(s.shipping_days_max),
+    shipping_coverage: s.shipping_coverage ?? "",
+    contact_phone: s.contact_phone ?? "",
+    hours: s.hours ?? "",
+    privacy_url: s.privacy_url ?? "",
+    welcome_subtitle: s.welcome_subtitle ?? "",
+  };
+  for (const [k, v] of Object.entries({ ...base, ...cambios })) fd.set(k, v ?? "");
+  if (s.shipping_enabled) fd.set("shipping_enabled", "on");
+  return fd;
 }
 
+const selectClass = `${rdInput} cursor-pointer`;
+
 function Dias({ prefijo, min, max }: { prefijo: string; min: number; max: number }) {
+  const cls = `${rdInput} !w-20 text-center`;
   return (
-    <div className="flex items-center gap-2 text-sm">
-      de <Input type="number" name={`${prefijo}_days_min`} min={0} max={90} defaultValue={min} className="w-20" required />
-      a <Input type="number" name={`${prefijo}_days_max`} min={0} max={90} defaultValue={max} className="w-20" required />
+    <div className="flex items-center gap-2.5 text-[15px] text-rd-ink2">
+      de <input type="number" name={`${prefijo}_days_min`} min={0} max={90} defaultValue={min} className={cls} required aria-label="Desde (días)" />
+      a <input type="number" name={`${prefijo}_days_max`} min={0} max={90} defaultValue={max} className={cls} required aria-label="Hasta (días)" />
       días
     </div>
   );
 }
 
 // M14 — todo lo configurable del asistente en línea. Un solo formulario, un solo PUT.
-export function OnlineSettingsForm({ s, tenantId }: { s: OnlineSettings; tenantId?: string }) {
+// Rediseño 2026-10: es la pestaña «Chat en línea» de Tiendas y en línea; el nombre y la
+// bienvenida se editan en Marca → «Cómo te presentas» y aquí van ocultos.
+export function OnlineSettingsForm({ s, tenantId, pagosHref }: { s: OnlineSettings; tenantId?: string; pagosHref: string }) {
   const [catalogMode, setCatalogMode] = useState(s.catalog_mode);
   const [pickupMode, setPickupMode] = useState(s.pickup_mode);
   const [envio, setEnvio] = useState(s.shipping_enabled);
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; message: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   async function onSubmit(formData: FormData) {
     setSaving(true);
-    setMsg(await saveOnlineSettings(tenantId, formData));
+    const r = await saveOnlineSettings(tenantId, formData);
+    setMsg({ ok: r.ok, text: r.message });
     setSaving(false);
   }
 
   const sinSucursales = s.sucursales.length === 0;
 
   return (
-    <form action={onSubmit} className="grid gap-6">
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">General</CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-4">
-          <Campo label="Nombre que ve el cliente">
-            <Input name="name" required maxLength={200} defaultValue={s.name} />
-          </Campo>
-          <Campo label="A qué se dedica el negocio y a quién le vende" hint="El asistente lo usa para entender qué preguntas atender.">
-            <Textarea name="description" rows={3} maxLength={2000} defaultValue={s.description ?? ""} />
-          </Campo>
-          <Campo label="Texto de bienvenida del chat" hint="Sale junto a Polito al abrir el chat en línea. Vacío = «Te ayudo a resolver tu proyecto y encontrar qué comprar.»">
-            <Input name="welcome_subtitle" maxLength={200} defaultValue={s.welcome_subtitle ?? ""} />
-          </Campo>
-          <Campo label="Zona horaria" hint="Fechas de los pedidos, tiempos de entrega, analítica y vencimiento de cupones.">
-            <select name="timezone" defaultValue={s.timezone} className={selectClass}>
-              {ZONAS.map(([v, l]) => (
-                <option key={v} value={v}>{l}</option>
-              ))}
-            </select>
-          </Campo>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Campo label="Teléfono o WhatsApp de contacto" hint="A dónde manda el asistente lo que no puede resolver.">
-              <Input name="contact_phone" maxLength={40} defaultValue={s.contact_phone ?? ""} placeholder="614 123 4567" />
-            </Campo>
-            <Campo label="Horario de atención" hint="También es el horario para recoger.">
-              <Input name="hours" maxLength={300} defaultValue={s.hours ?? ""} placeholder="Lunes a sábado, 8:00 a 19:00" />
-            </Campo>
-          </div>
-          <Campo label="Aviso de privacidad (link)" hint="Vacío = el aviso genérico de altavision. Se muestra al pedir los datos del cliente.">
-            <Input name="privacy_url" type="url" maxLength={500} defaultValue={s.privacy_url ?? ""} placeholder="https://…" />
-          </Campo>
-        </CardContent>
-      </Card>
+    <form action={onSubmit} className="flex flex-col gap-5">
+      <input type="hidden" name="name" value={s.name} />
+      <input type="hidden" name="welcome_subtitle" value={s.welcome_subtitle ?? ""} />
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Catálogo</CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-4">
-          <Campo label="De dónde salen los productos">
-            <select name="catalog_mode" value={catalogMode} onChange={(e) => setCatalogMode(e.target.value as OnlineSettings["catalog_mode"])} className={selectClass}>
-              <option value="propio">Catálogo propio (se sube en Catálogo, como una sucursal)</option>
-              <option value="sucursal" disabled={sinSucursales}>El de una sucursal</option>
-              <option value="todas" disabled={sinSucursales}>Todas las sucursales juntas</option>
-            </select>
-          </Campo>
-          {catalogMode === "sucursal" && (
-            <Campo label="Sucursal">
-              <select name="catalog_store_id" defaultValue={s.catalog_store_id ?? ""} required className={selectClass}>
-                <option value="" disabled>Elige una</option>
-                {s.sucursales.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-              </select>
-            </Campo>
-          )}
-          {catalogMode === "todas" && (
-            <p className="text-sm text-muted-foreground">
-              Si un producto está en varias sucursales, el precio y la existencia salen de la que subió su catálogo más recientemente. El pedido se recoge
-              en una sola sucursal: si lleva productos que esa sucursal no tiene, la tienda lo resuelve con el cliente.
-            </p>
-          )}
-        </CardContent>
-      </Card>
+      <RdSection n={1} title="Tu negocio" desc="Lo que el asistente necesita saber para atender bien.">
+        <RdField label="A qué se dedica y a quién le vende" htmlFor="on-desc" hint="El cliente no lo ve. El asistente lo usa para entender qué preguntas atender.">
+          <textarea id="on-desc" name="description" rows={3} maxLength={2000} defaultValue={s.description ?? ""} className={rdTextarea} placeholder="Ej. Distribuidor de tornillería industrial para contratistas en Houston, TX." />
+        </RdField>
+        <RdField label="Zona horaria" htmlFor="on-tz" hint="Para fechas de pedidos, tiempos de entrega, analítica y vencimiento de cupones.">
+          <select id="on-tz" name="timezone" defaultValue={s.timezone} className={selectClass}>
+            {!ZONAS.some(([z]) => z === s.timezone) && <option value={s.timezone}>{s.timezone}</option>}
+            {ZONAS.map(([v, l]) => (
+              <option key={v} value={v}>{l}</option>
+            ))}
+          </select>
+        </RdField>
+      </RdSection>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Recoger en tienda</CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-4">
+      <RdSection n={2} title="Contacto y horario" desc="A dónde manda el asistente lo que no puede resolver.">
+        <RdPair>
+          <RdField label="Teléfono o WhatsApp" htmlFor="on-tel">
+            <input id="on-tel" name="contact_phone" maxLength={40} defaultValue={s.contact_phone ?? ""} placeholder="614 123 4567" className={rdInput} />
+          </RdField>
+          <RdField label="Horario de atención" htmlFor="on-hours" hint="También es el horario para recoger.">
+            <input id="on-hours" name="hours" maxLength={300} defaultValue={s.hours ?? ""} placeholder="Lunes a sábado, 8:00 a 19:00" className={rdInput} />
+          </RdField>
+        </RdPair>
+        <RdField label="Aviso de privacidad" optional="link, opcional" htmlFor="on-priv" hint="Se muestra al pedir los datos del cliente. Vacío = aviso genérico de altavision.">
+          <input id="on-priv" name="privacy_url" type="url" maxLength={500} defaultValue={s.privacy_url ?? ""} placeholder="https://…" className={rdInput} />
+        </RdField>
+      </RdSection>
+
+      <RdSection n={3} title="Catálogo" desc="De dónde salen los productos que ofrece el chat en línea.">
+        <RdField label="Origen de los productos" htmlFor="on-cat">
+          <select id="on-cat" name="catalog_mode" value={catalogMode} onChange={(e) => setCatalogMode(e.target.value as OnlineSettings["catalog_mode"])} className={selectClass}>
+            <option value="propio">Catálogo propio (se sube en Catálogo, como una sucursal)</option>
+            <option value="sucursal" disabled={sinSucursales}>El de una sucursal</option>
+            <option value="todas" disabled={sinSucursales}>Todas las sucursales juntas</option>
+          </select>
+        </RdField>
+        {catalogMode === "sucursal" && (
+          <RdField label="Sucursal" htmlFor="on-cat-store">
+            <select id="on-cat-store" name="catalog_store_id" defaultValue={s.catalog_store_id ?? ""} required className={selectClass}>
+              <option value="" disabled>Elige una</option>
+              {s.sucursales.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select>
+          </RdField>
+        )}
+        {catalogMode === "todas" && (
+          <p className="m-0 text-[13px] leading-[1.45] text-rd-sub">
+            Si un producto está en varias sucursales, el precio y la existencia salen de la que subió su catálogo más recientemente. El pedido se recoge
+            en una sola sucursal: si lleva productos que esa sucursal no tiene, la tienda lo resuelve con el cliente.
+          </p>
+        )}
+      </RdSection>
+
+      <RdSection n={4} title="Entregas" desc="Cómo recibe el cliente lo que compra.">
+        <div className="flex flex-col gap-[22px]">
+          <span className="text-[15px] font-bold">Recoger en tienda</span>
           {sinSucursales && (
-            <p className="text-sm text-destructive">Todavía no hay sucursales: pídele a altavision que dé de alta dónde se recoge.</p>
+            <p className="m-0 text-sm text-destructive">Todavía no hay sucursales: pídele a altavision que dé de alta dónde se recoge.</p>
           )}
-          <Campo label="Dónde recoge el cliente">
-            <select name="pickup_mode" value={pickupMode} onChange={(e) => setPickupMode(e.target.value as OnlineSettings["pickup_mode"])} className={selectClass}>
+          <RdField label="Dónde recoge el cliente" htmlFor="on-pick">
+            <select id="on-pick" name="pickup_mode" value={pickupMode} onChange={(e) => setPickupMode(e.target.value as OnlineSettings["pickup_mode"])} className={selectClass}>
               <option value="elige">El cliente elige la sucursal</option>
               <option value="fija" disabled={sinSucursales}>Siempre en la misma sucursal</option>
             </select>
-          </Campo>
+          </RdField>
           {pickupMode === "fija" && (
-            <Campo label="Sucursal de recogida">
-              <select name="pickup_store_id" defaultValue={s.pickup_store_id ?? ""} required className={selectClass}>
+            <RdField label="Sucursal de recogida" htmlFor="on-pick-store">
+              <select id="on-pick-store" name="pickup_store_id" defaultValue={s.pickup_store_id ?? ""} required className={selectClass}>
                 <option value="" disabled>Elige una</option>
                 {s.sucursales.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
               </select>
-            </Campo>
+            </RdField>
           )}
-          <Campo label="Tiempo para tenerlo listo" hint="0 = el mismo día.">
+          <RdField label="Tiempo para tenerlo listo" hint="0 = el mismo día.">
             <Dias prefijo="pickup" min={s.pickup_days_min} max={s.pickup_days_max} />
-          </Campo>
-        </CardContent>
-      </Card>
+          </RdField>
+        </div>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Envío a domicilio</CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-4">
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" name="shipping_enabled" checked={envio} onChange={(e) => setEnvio(e.target.checked)} />
-            Hacemos envíos
-          </label>
+        <div className="flex flex-col gap-[22px] border-t border-rd-div pt-[22px]">
+          <RdSwitchRow title="Envío a domicilio" desc="Actívalo si haces envíos.">
+            <RdSwitch checked={envio} onChange={setEnvio} name="shipping_enabled" label="Envío a domicilio" />
+          </RdSwitchRow>
           {envio && !s.pay_link && (
-            <p className="rounded-md bg-warning-100 px-3 py-2 text-sm text-warning-800">
-              Los envíos solo se pagan con tarjeta: el cliente no verá la opción de envío hasta que en Marca → «Pagos con
-              tarjeta» prendas el pago del en línea y guardes la llave de tu proveedor.
+            <p className="m-0 rounded-[10px] border border-rd-orangebd bg-rd-warnbg px-4 py-3 text-sm text-rd-warntx">
+              Los envíos solo se pagan con tarjeta: el cliente no verá la opción de envío hasta que en{" "}
+              <Link href={pagosHref} className="font-semibold underline">Pagos y facturas</Link> prendas el pago del chat en línea y
+              conectes tu cuenta NetPay.
             </p>
           )}
-          {envio && (
+          {envio ? (
             <>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Campo label="Costo del envío ($)">
-                  <Input type="number" name="shipping_cost" min={0} step="0.01" defaultValue={s.shipping_cost} required />
-                </Campo>
-                <Campo label="Envío gratis desde ($)" hint="Vacío = nunca gratis. Se compara contra los productos, ya con el cupón.">
-                  <Input type="number" name="free_shipping_from" min={1} step="0.01" defaultValue={s.free_shipping_from ?? ""} />
-                </Campo>
-              </div>
-              <Campo label="Tiempo de entrega">
+              <RdPair>
+                <RdField label="Costo del envío ($)" htmlFor="on-ship-cost">
+                  <input id="on-ship-cost" type="number" name="shipping_cost" min={0} step="0.01" defaultValue={s.shipping_cost} required className={rdInput} />
+                </RdField>
+                <RdField label="Envío gratis desde ($)" optional htmlFor="on-ship-free" hint="Vacío = nunca gratis. Se compara contra los productos, ya con el cupón.">
+                  <input id="on-ship-free" type="number" name="free_shipping_from" min={1} step="0.01" defaultValue={s.free_shipping_from ?? ""} className={rdInput} />
+                </RdField>
+              </RdPair>
+              <RdField label="Tiempo de entrega">
                 <Dias prefijo="shipping" min={s.shipping_days_min} max={s.shipping_days_max} />
-              </Campo>
-              <Campo label="A dónde envían" hint="Solo informativo: se lo decimos al cliente, no bloquea pedidos.">
-                <Input name="shipping_coverage" maxLength={300} defaultValue={s.shipping_coverage ?? ""} placeholder="Solo Chihuahua capital" />
-              </Campo>
+              </RdField>
+              <RdField label="A dónde envían" optional htmlFor="on-ship-cov" hint="Solo informativo: se lo decimos al cliente, no bloquea pedidos.">
+                <input id="on-ship-cov" name="shipping_coverage" maxLength={300} defaultValue={s.shipping_coverage ?? ""} placeholder="Solo Chihuahua capital" className={rdInput} />
+              </RdField>
             </>
-          )}
-          {/* Con el envío apagado los campos no se muestran, pero el PUT los manda igual. */}
-          {!envio && (
+          ) : (
+            // Con el envío apagado los campos no se muestran, pero el PUT los manda igual.
             <>
               <input type="hidden" name="shipping_cost" value={s.shipping_cost} />
               <input type="hidden" name="free_shipping_from" value={s.free_shipping_from ?? ""} />
@@ -210,13 +212,15 @@ export function OnlineSettingsForm({ s, tenantId }: { s: OnlineSettings; tenantI
               <input type="hidden" name="shipping_coverage" value={s.shipping_coverage ?? ""} />
             </>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </RdSection>
 
-      <div className="flex items-center gap-3">
-        <Button type="submit" disabled={saving}>{saving ? "Guardando…" : "Guardar"}</Button>
-        {msg && <p className={`text-sm ${msg.ok ? "text-success-700" : "text-destructive"}`}>{msg.message}</p>}
-      </div>
+      <RdStickyBar>
+        <RdMsg msg={msg} />
+        <button type="submit" disabled={saving} className={rdBtn}>
+          {saving ? "Guardando…" : "Guardar cambios"}
+        </button>
+      </RdStickyBar>
     </form>
   );
 }

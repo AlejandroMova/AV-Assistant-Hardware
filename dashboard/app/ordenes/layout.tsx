@@ -39,11 +39,11 @@ export default async function OrdenesLayout({ children }: { children: React.Reac
   return (
     <DashboardShell
       role="admin"
-      groupLabel="Órdenes"
-      items={features.includes("online") ? [...NAV, NAV_EN_LINEA] : NAV}
+      groups={[{ items: features.includes("online") ? [...NAV, NAV_EN_LINEA] : NAV }]}
       userEmail={email}
       userRole={role}
-      footerSlot={<OperadorPicker operadores={operadores} actual={operadores.includes(actual) ? actual : ""} />}
+      userName={operadores.includes(actual) ? actual : ""}
+      nameSlot={<OperadorPicker operadores={operadores} actual={operadores.includes(actual) ? actual : ""} />}
     >
       {children}
     </DashboardShell>

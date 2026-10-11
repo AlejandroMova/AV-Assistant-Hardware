@@ -44,8 +44,7 @@ export default async function QuotesLayout({ children }: { children: React.React
   return (
     <DashboardShell
       role="admin"
-      groupLabel="Quotes"
-      items={NAV}
+      groups={[{ title: "Quotes", items: NAV }]}
       userEmail={email}
       userRole={role}
       footerSlot={<CreditsBadge credits={credits} />}

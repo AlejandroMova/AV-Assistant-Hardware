@@ -1,246 +1,167 @@
-// M7 — gráficas en HTML/CSS puro, sin librería (mismo criterio que el resto del
-// dashboard: sin dependencias nuevas, M10 es quien le da diseño final). Paleta y
-// forma siguen la skill `dataviz`: un solo hue para magnitud (barras, heatmap),
-// dos hues categóricos fijos (azul/naranja) cuando hay 2 series, valores siempre
-// como texto (nunca solo color) y un `<title>` nativo como capa de hover mínima.
-import { Fragment } from "react";
-import type { Bucket, CategoryBucket, DayBucket, HourBucket, ProductBucket } from "./actions";
+"use client";
 
-// Paleta de referencia de la skill dataviz (references/palette.md) para el
-// tema claro del rediseño: dos hues categóricos (azul de marca / ámbar de
-// warning) validados con scripts/validate_palette.js (todos los checks
-// pasan, peor par ΔE 29 normal-vision), rampa secuencial de un solo hue
-// (navy) clara→oscura para el heatmap, y textos slate-700/500 (>=4.5:1 sobre
-// blanco, también verificado con el validador).
-const BLUE = "#2294D0";
-const ORANGE = "#D97706";
-const SEQ_STEPS = ["#F2F4F9", "#DADCF1", "#ABAFE3", "#6970D3", "#2B33AB", "#0D1148"]; // 0..5
-const TEXT_PRIMARY = "#3B4557";
-const TEXT_SECONDARY = "#5A6378";
-const TRACK = "#E6E9F2";
-const DOW_LABELS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+// M7 + rediseño 2026-10 — gráficas en HTML/CSS puro, sin librería. Valores siempre como texto
+// (nunca solo color) y un `title` nativo como capa de hover mínima. Filas de barra: nombre y
+// número arriba, barra de 8px abajo a todo el ancho (antes los nombres largos se cortaban).
+import { Fragment, useState } from "react";
+import type { DayBucket, HourBucket } from "./actions";
 
-export function BarList({
+export const BLUE = "#2b8fd0";
+export const ORANGE = "#d97a0b";
+export const GREEN = "#1aa37a";
+export const NAVY = "#141a6b";
+const LIGHT = "#b8c6ee";
+const DOW = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+const DOW_SHORT = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+
+// "2026-09-21" -> "21 sep", sin pasar por Date (que lo leería en UTC y movería el día).
+export function diaCorto(iso: string): string {
+  const [, m, d] = iso.split("-").map(Number);
+  return `${d} ${MESES[m - 1]}`;
+}
+
+function hora(h: number): { n: number; ap: string } {
+  const hh = h % 24;
+  return { n: hh % 12 === 0 ? 12 : hh % 12, ap: hh < 12 ? "am" : "pm" };
+}
+function horaTxt(h: number): string {
+  const { n, ap } = hora(h);
+  return `${n} ${ap}`;
+}
+// "de 4 a 5 pm" / "de 11 am a 12 pm"
+function rango(h: number): string {
+  const a = hora(h);
+  const b = hora(h + 1);
+  return a.ap === b.ap ? `de ${a.n} a ${b.n} ${b.ap}` : `de ${a.n} ${a.ap} a ${b.n} ${b.ap}`;
+}
+
+export function BarList<T extends { count: number }>({
   items,
-  labelKey,
-  color = BLUE,
-  emptyText = "Sin datos en este rango.",
+  label,
+  color,
+  track = "#eef0f4",
+  empty,
+  limit,
 }: {
-  items: { count: number }[];
-  labelKey: (item: any) => string;
-  color?: string;
-  emptyText?: string;
+  items: T[];
+  label: (i: T) => string;
+  color: string;
+  track?: string;
+  empty: string;
+  limit?: number; // con más, «Ver las N» alterna entre el top y la lista completa
 }) {
-  if (items.length === 0) return <p style={{ color: TEXT_SECONDARY }}>{emptyText}</p>;
+  const [all, setAll] = useState(false);
+  if (items.length === 0) return <p className="m-0 text-sm text-rd-sub">{empty}</p>;
   const max = Math.max(...items.map((i) => i.count));
+  const shown = limit && !all ? items.slice(0, limit) : items;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      {items.map((item, i) => (
-        <div key={i} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span
-            style={{
-              width: 200,
-              flexShrink: 0,
-              fontSize: 13,
-              color: TEXT_PRIMARY,
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-            title={labelKey(item)}
-          >
-            {labelKey(item)}
-          </span>
-          <div style={{ flex: 1, background: TRACK, borderRadius: 4, height: 16 }}>
-            <div
-              title={`${labelKey(item)}: ${item.count}`}
-              style={{
-                width: `${Math.max((item.count / max) * 100, 3)}%`,
-                height: "100%",
-                background: color,
-                borderRadius: 4,
-              }}
-            />
+    <div className="flex flex-col gap-3">
+      {shown.map((item, i) => (
+        <div key={i} className="flex flex-col gap-1.5" title={`${label(item)}: ${item.count}`}>
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="min-w-0 truncate text-sm font-medium">{label(item)}</span>
+            <span className="shrink-0 text-sm font-bold">{item.count}</span>
           </div>
-          <span style={{ width: 36, textAlign: "right", fontSize: 13, color: TEXT_SECONDARY }}>
-            {item.count}
-          </span>
+          <div className="h-2 rounded" style={{ background: track }}>
+            <div className="h-full rounded" style={{ width: `${Math.max((item.count / max) * 100, 3)}%`, background: color }} />
+          </div>
         </div>
       ))}
+      {limit && items.length > limit && (
+        <button type="button" onClick={() => setAll(!all)} className="min-h-[32px] self-start text-sm font-semibold text-rd-navy hover:text-rd-green">
+          {all ? "Ver menos" : `Ver las ${items.length}`}
+        </button>
+      )}
     </div>
   );
-}
-
-export function TopSearches({ items }: { items: Bucket[] }) {
-  return <BarList items={items} labelKey={(i: Bucket) => i.query} color={BLUE} />;
-}
-
-export function CategoriesChart({ items }: { items: CategoryBucket[] }) {
-  return <BarList items={items} labelKey={(i: CategoryBucket) => i.category} color={BLUE} />;
-}
-
-export function ZeroResults({ items }: { items: Bucket[] }) {
-  return (
-    <BarList
-      items={items}
-      labelKey={(i: Bucket) => i.query}
-      color={ORANGE}
-      emptyText="Ninguna búsqueda se quedó sin resultado en este rango — buena señal."
-    />
-  );
-}
-
-export function HandoffTopics({ items }: { items: Bucket[] }) {
-  return (
-    <BarList
-      items={items}
-      labelKey={(i: Bucket) => i.query}
-      color={ORANGE}
-      emptyText="El asistente no mandó a nadie con un vendedor en este rango."
-    />
-  );
-}
-
-// M11 — carrito.
-export function TopCartAdds({ items }: { items: ProductBucket[] }) {
-  return (
-    <BarList
-      items={items}
-      labelKey={(i: ProductBucket) => i.name}
-      color={BLUE}
-      emptyText="Nadie agregó nada al carrito en este rango."
-    />
-  );
-}
-
-export function ShownNotAdded({ items }: { items: ProductBucket[] }) {
-  return (
-    <BarList
-      items={items}
-      labelKey={(i: ProductBucket) => i.name}
-      color={ORANGE}
-      emptyText="Todo lo que se mostró también se agregó al carrito — buena señal."
-    />
-  );
-}
-
-// M11 — ventas: número + label, mismo criterio de la sección de arriba (un
-// solo hue, valor siempre como texto). No hay componente de KPI en el
-// dashboard todavía; con 3-6 números no amerita más que un grid.
-export function StatTiles({ tiles }: { tiles: { label: string; value: string }[] }) {
-  return (
-    <div style={{ display: "flex", flexDirection: "column" }}>
-      {tiles.map((t, i) => (
-        <div
-          key={t.label}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 16,
-            padding: "12px 0",
-            borderTop: i === 0 ? "none" : `1px solid ${TRACK}`,
-          }}
-        >
-          <span style={{ fontSize: 14, color: TEXT_PRIMARY }}>{t.label}</span>
-          <span style={{ fontSize: 18, fontWeight: 600, color: TEXT_PRIMARY, whiteSpace: "nowrap" }}>{t.value}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function seqColor(count: number, max: number): string {
-  if (count === 0 || max === 0) return SEQ_STEPS[0];
-  const step = Math.min(SEQ_STEPS.length - 1, 1 + Math.floor((count / max) * (SEQ_STEPS.length - 2)));
-  return SEQ_STEPS[step];
 }
 
 export function PeakHoursHeatmap({ items }: { items: HourBucket[] }) {
-  if (items.length === 0) return <p style={{ color: TEXT_SECONDARY }}>Sin datos en este rango.</p>;
+  if (items.length === 0) return <p className="m-0 text-sm text-rd-sub">Sin datos en este rango.</p>;
   const byCell = new Map<string, number>();
-  let max = 0;
-  for (const { dow, hour, count } of items) {
-    byCell.set(`${dow}-${hour}`, count);
-    if (count > max) max = count;
+  let peak = items[0];
+  for (const it of items) {
+    byCell.set(`${it.dow}-${it.hour}`, it.count);
+    if (it.count > peak.count) peak = it;
   }
+  const max = peak.count;
   const hours = Array.from({ length: 24 }, (_, h) => h);
   return (
-    <div style={{ overflowX: "auto" }}>
-      <div style={{ display: "grid", gridTemplateColumns: `32px repeat(24, 16px)`, gap: 2, width: "max-content" }}>
-        <div />
-        {hours.map((h) => (
-          <div key={h} style={{ fontSize: 9, color: TEXT_SECONDARY, textAlign: "center" }}>
-            {h % 4 === 0 ? h : ""}
-          </div>
-        ))}
-        {DOW_LABELS.map((label, dow) => (
-          <Fragment key={dow}>
-            <div style={{ fontSize: 11, color: TEXT_SECONDARY, alignSelf: "center" }}>{label}</div>
-            {hours.map((h) => {
-              const count = byCell.get(`${dow}-${h}`) ?? 0;
-              return (
-                <div
-                  key={h}
-                  title={`${label} ${h}:00 — ${count} mensaje(s)`}
-                  style={{ width: 16, height: 16, borderRadius: 2, background: seqColor(count, max) }}
-                />
-              );
-            })}
-          </Fragment>
-        ))}
-      </div>
-      <p style={{ fontSize: 12, color: TEXT_SECONDARY, marginTop: 6 }}>
-        Más oscuro = más mensajes de clientes en esa hora. Máximo en el rango: {max}.
+    <div className="flex flex-col gap-3">
+      <p className="m-0 text-[13px] text-rd-sub">
+        Más oscuro = más mensajes. Pico: <b className="text-rd-ink">{DOW[peak.dow]} {rango(peak.hour)}</b> ({peak.count}).
       </p>
+      <div className="overflow-x-auto">
+        <div className="grid min-w-[480px] gap-[3px]" style={{ gridTemplateColumns: "36px repeat(24, minmax(0, 1fr))" }}>
+          <div />
+          {hours.map((h) => (
+            <div key={h} className="whitespace-nowrap text-[11px] text-rd-sub">
+              {h % 4 === 0 ? horaTxt(h) : ""}
+            </div>
+          ))}
+          {DOW_SHORT.map((d, dow) => (
+            <Fragment key={dow}>
+              <div className="self-center text-[11px] text-rd-sub">{d}</div>
+              {hours.map((h) => {
+                const v = byCell.get(`${dow}-${h}`) ?? 0;
+                return (
+                  <div
+                    key={h}
+                    title={`${DOW[dow]} ${rango(h)}: ${v} mensaje${v === 1 ? "" : "s"}`}
+                    className="aspect-square rounded-[3px]"
+                    style={{ background: v ? `rgba(20,26,107,${0.18 + (0.82 * v) / max})` : "#eef0f5" }}
+                  />
+                );
+              })}
+            </Fragment>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
 
 export function VolumeChart({ items }: { items: DayBucket[] }) {
-  if (items.length === 0) return <p style={{ color: TEXT_SECONDARY }}>Sin datos en este rango.</p>;
-  const max = Math.max(...items.map((d) => Math.max(d.conversations, d.messages)));
+  if (items.length === 0) return <p className="m-0 text-sm text-rd-sub">Sin datos en este rango.</p>;
+  const max = Math.max(...items.map((d) => Math.max(d.conversations, d.messages)), 1);
   return (
-    <div>
-      <div style={{ display: "flex", gap: 12, fontSize: 12, color: TEXT_SECONDARY, marginBottom: 8 }}>
-        <span>
-          <span style={{ display: "inline-block", width: 10, height: 10, background: BLUE, borderRadius: 2, marginRight: 4 }} />
-          Conversaciones
-        </span>
-        <span>
-          <span style={{ display: "inline-block", width: 10, height: 10, background: ORANGE, borderRadius: 2, marginRight: 4 }} />
-          Mensajes
-        </span>
-      </div>
-      <div style={{ display: "flex", alignItems: "flex-end", gap: 16, height: 140, overflowX: "auto", borderBottom: `1px solid ${TRACK}` }}>
+    <div className="overflow-x-auto">
+      <div className="flex min-w-max items-end">
         {items.map((d) => (
-          <div key={d.day} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, flexShrink: 0 }}>
-            <div style={{ display: "flex", alignItems: "flex-end", gap: 3, height: 110 }}>
+          <div key={d.day} className="flex min-w-[56px] flex-col items-center gap-1.5">
+            <span className="whitespace-nowrap px-2 text-[11px] font-semibold text-rd-ink2">
+              {d.conversations} · {d.messages}
+            </span>
+            <div className="flex h-[110px] w-full items-end justify-center gap-1 border-b border-rd-div">
               <div
-                title={`${d.day} — ${d.conversations} conversaciones`}
-                style={{
-                  width: 14,
-                  height: `${Math.max((d.conversations / max) * 100, d.conversations > 0 ? 2 : 0)}%`,
-                  background: BLUE,
-                  borderRadius: "4px 4px 0 0",
-                }}
+                title={`${diaCorto(d.day)}: ${d.conversations} conversaciones`}
+                className="w-3.5 rounded-t-[3px]"
+                style={{ height: `${Math.max((d.conversations / max) * 100, d.conversations ? 2 : 0)}%`, background: NAVY }}
               />
               <div
-                title={`${d.day} — ${d.messages} mensajes`}
-                style={{
-                  width: 14,
-                  height: `${Math.max((d.messages / max) * 100, d.messages > 0 ? 2 : 0)}%`,
-                  background: ORANGE,
-                  borderRadius: "4px 4px 0 0",
-                }}
+                title={`${diaCorto(d.day)}: ${d.messages} mensajes`}
+                className="w-3.5 rounded-t-[3px]"
+                style={{ height: `${Math.max((d.messages / max) * 100, d.messages ? 2 : 0)}%`, background: LIGHT }}
               />
             </div>
-            <span style={{ fontSize: 11, color: TEXT_SECONDARY, whiteSpace: "nowrap" }}>
-              {d.day.slice(5)}
-            </span>
+            <span className="whitespace-nowrap px-2 text-[11px] text-rd-sub">{diaCorto(d.day)}</span>
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+export function VolumeLegend() {
+  return (
+    <div className="flex gap-3 text-xs text-rd-sub">
+      <span className="flex items-center gap-1.5">
+        <span className="h-2.5 w-2.5 rounded-sm" style={{ background: NAVY }} /> Conversaciones
+      </span>
+      <span className="flex items-center gap-1.5">
+        <span className="h-2.5 w-2.5 rounded-sm" style={{ background: LIGHT }} /> Mensajes
+      </span>
     </div>
   );
 }

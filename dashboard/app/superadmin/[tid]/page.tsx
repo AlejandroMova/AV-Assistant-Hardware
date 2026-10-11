@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import Link from "next/link";
-import { ArrowLeft, BarChart3, Globe, Package, Palette, QrCode, Store as StoreIcon, Users } from "lucide-react";
+import { ArrowLeft, BarChart3, CreditCard, Globe, Package, Palette, QrCode, Store as StoreIcon, Users } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -263,6 +263,13 @@ export default async function TenantDetail({
         </Link>
         <Link href={`/superadmin/${tid}/marca`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
           <Palette className="h-3.5 w-3.5" /> Marca →
+        </Link>
+        {/* Rediseño 2026-10: lo que antes iba debajo de Marca, repartido como en el panel del admin. */}
+        <Link href={`/superadmin/${tid}/tiendas`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
+          <StoreIcon className="h-3.5 w-3.5" /> Tiendas y en línea →
+        </Link>
+        <Link href={`/superadmin/${tid}/pagos`} className="inline-flex items-center gap-1.5 text-primary hover:underline">
+          <CreditCard className="h-3.5 w-3.5" /> Pagos y facturas →
         </Link>
         {/* M14 — activar/apagar, límite y configuración del asistente en línea. */}
         <Link href={`/superadmin/${tid}/en-linea`} className="inline-flex items-center gap-1.5 text-primary hover:underline">

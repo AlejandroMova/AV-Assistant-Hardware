@@ -1,12 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { CreditCard } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { RdField, RdMsg, RdSwitch, rdBtn, rdBtnSecondary, rdInput } from "@/components/rd";
 import { removeNetPayKey, saveNetPayKey, saveStorePayment, type NetPayResult } from "./actions";
 
 export type PaymentStore = {
@@ -15,11 +10,12 @@ export type PaymentStore = {
   kind: string;
   payment_link: boolean;
   payment_provider: string;
-  orders_enabled: boolean; // carrito y pedidos desde el chat (029), ver orders-toggle.tsx
+  orders_enabled: boolean; // carrito y pedidos desde el chat (029), en Tiendas y en línea
 };
 
-// Una fila por sucursal (su QR) y otra por el en línea: prender/apagar «Pagar con tarjeta»
-// y elegir proveedor. Guarda al cambiar. La llave va aparte (NetPayForm), una por cuenta.
+// Una fila por sucursal (su QR) y otra por el en línea: prender/apagar «Pagar con tarjeta» y
+// elegir proveedor. Guarda al cambiar. La llave va aparte (NetPayForm), una por cuenta.
+// Rediseño 2026-10: vive en Pagos y facturas (antes en Marca).
 export function StorePaymentRow({
   store,
   options,
@@ -33,6 +29,7 @@ export function StorePaymentRow({
   const [provider, setProvider] = useState(store.payment_provider);
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
+  const name = store.kind === "online" ? "Chat en línea" : store.name;
 
   function save(nextEnabled: boolean, nextProvider: string) {
     setEnabled(nextEnabled);
@@ -45,41 +42,33 @@ export function StorePaymentRow({
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border py-3 text-sm last:border-b-0">
-      <span className="min-w-40 font-medium text-foreground">
-        {store.kind === "online" ? "En línea" : store.name}
-      </span>
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          checked={enabled}
-          disabled={pending}
-          onChange={(e) => save(e.target.checked, provider)}
-        />
-        Pagar con tarjeta
-      </label>
-      <label className="flex items-center gap-2 text-muted-foreground">
-        Proveedor
-        <select
-          value={provider}
-          disabled={pending}
-          onChange={(e) => save(enabled, e.target.value)}
-          className="h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm text-foreground shadow-sm"
-        >
-          {options.map((o) => (
-            <option key={o.id} value={o.id}>{o.name}</option>
-          ))}
-        </select>
-      </label>
-      {error && <span className="text-destructive">{error}</span>}
+    <div className="flex flex-col gap-1 border-b border-rd-div py-3 last:border-b-0">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className="min-w-0 text-[15px] font-semibold">{name}</span>
+        <div className="flex items-center gap-3">
+          <select
+            value={provider}
+            disabled={pending}
+            onChange={(e) => save(enabled, e.target.value)}
+            aria-label={`Proveedor de ${name}`}
+            className={`${rdInput} !h-11 !w-auto cursor-pointer`}
+          >
+            {options.map((o) => (
+              <option key={o.id} value={o.id}>{o.name}</option>
+            ))}
+          </select>
+          <RdSwitch checked={enabled} onChange={(v) => save(v, provider)} disabled={pending} label={`Pagar con tarjeta en ${name}`} />
+        </div>
+      </div>
+      {error && <p className="m-0 text-[13px] text-destructive">{error}</p>}
     </div>
   );
 }
 
-// Pagar con link (NetPay): UNA llave por tenant, para todas sus sucursales y el en línea
-// (una cadena cobra con una sola cuenta NetPay); cada una se prende en StorePaymentRow. La pega el admin o el superadmin
-// (tenantId presente = /superadmin/[tid]/marca) y no se vuelve a mostrar: solo sus
-// últimos 4 caracteres.
+// Pagar con link (NetPay): UNA llave por tenant, para todas sus sucursales y el en línea (una
+// cadena cobra con una sola cuenta NetPay); cada una se prende en StorePaymentRow. La pega el
+// admin o el superadmin (tenantId presente = /superadmin/[tid]/pagos) y no se vuelve a
+// mostrar: solo sus últimos 4 caracteres.
 export function NetPayForm({ initialHint, tenantId }: { initialHint: string | null; tenantId?: string }) {
   const [hint, setHint] = useState(initialHint);
   const [key, setKey] = useState("");
@@ -101,63 +90,52 @@ export function NetPayForm({ initialHint, tenantId }: { initialHint: string | nu
   }
 
   return (
-    <Card>
-      <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <CreditCard className="h-4 w-4 text-muted-foreground" /> Cuenta NetPay
-        </CardTitle>
-        <Badge variant={hint ? "success" : "secondary"}>{hint ? `Conectada …${hint}` : "Sin conectar"}</Badge>
-      </CardHeader>
-      <CardContent>
-        <form
-          className="grid gap-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            run(
-              () => saveNetPayKey(key, tenantId),
-              "Guardada. El botón «Pagar ahora con tarjeta» aparece en aproximadamente un minuto donde tengas el pago con tarjeta prendido.",
-            );
-          }}
-        >
-          <div className="grid gap-1.5">
-            <Label htmlFor="netpay-key" className="font-normal text-muted-foreground">
-              {hint ? "Cambiar la llave privada de NetPay" : "Llave privada de NetPay (sk_netpay_…)"}
-            </Label>
-            <Input
-              id="netpay-key"
-              type="password"
-              autoComplete="off"
-              required
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-              placeholder="sk_netpay_..."
-              className="font-mono text-xs"
-            />
-            <p className="text-xs text-muted-foreground">
-              Vale para todas tus sucursales y el en línea. Está en Spin Negocios Manager → Developers. El dinero llega directo a tu
-              cuenta NetPay.
-            </p>
-          </div>
-          <div className="flex gap-2">
-            <Button type="submit" disabled={pending || !key.trim()}>
-              {pending ? "Guardando…" : "Guardar"}
-            </Button>
-            {hint && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={pending}
-                onClick={() =>
-                  run(() => removeNetPayKey(tenantId), "Quitada. El chat solo ofrecerá pagar en mostrador.")
-                }
-              >
-                Quitar
-              </Button>
-            )}
-          </div>
-          {msg && <p className={`text-sm ${msg.ok ? "text-success-700" : "text-destructive"}`}>{msg.text}</p>}
-        </form>
-      </CardContent>
-    </Card>
+    <form
+      className="flex flex-col gap-[22px]"
+      onSubmit={(e) => {
+        e.preventDefault();
+        run(
+          () => saveNetPayKey(key, tenantId),
+          "Guardada. El botón «Pagar ahora con tarjeta» aparece en aproximadamente un minuto donde tengas el pago con tarjeta prendido.",
+        );
+      }}
+    >
+      <span className={`inline-flex items-center gap-2 text-sm font-semibold ${hint ? "text-rd-green" : "text-rd-warntx"}`}>
+        <span className={`h-2 w-2 rounded-full ${hint ? "bg-rd-green" : "bg-[#c9821a]"}`} />
+        {hint ? `Conectada · termina en …${hint}` : "Sin conectar"}
+      </span>
+      <RdField
+        label={hint ? "Cambiar la llave privada" : "Llave privada"}
+        htmlFor="netpay-key"
+        hint="Está en Spin Negocios Manager → Developers. Vale para todas tus sucursales y el chat en línea. El dinero llega directo a tu cuenta NetPay."
+      >
+        <input
+          id="netpay-key"
+          type="password"
+          autoComplete="off"
+          required
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          placeholder="sk_netpay_…"
+          className={`${rdInput} font-rdmono text-sm`}
+        />
+      </RdField>
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        <RdMsg msg={msg} />
+        {hint && (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => run(() => removeNetPayKey(tenantId), "Quitada. El chat solo ofrecerá pagar en mostrador.")}
+            className={rdBtnSecondary}
+          >
+            Quitar
+          </button>
+        )}
+        <button type="submit" disabled={pending || !key.trim()} className={rdBtn}>
+          {pending ? "Guardando…" : hint ? "Guardar" : "Conectar"}
+        </button>
+      </div>
+    </form>
   );
 }

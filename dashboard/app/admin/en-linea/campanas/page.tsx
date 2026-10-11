@@ -1,14 +1,7 @@
 import Link from "next/link";
-import { Megaphone } from "lucide-react";
 import { apiGet } from "@/lib/api";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { CouponProduct } from "../../cupones/actions";
+import { RdError, RdHeader, RdPage, rdBtn, rdBtnSecondary, rdCard } from "@/components/rd";
 import { deleteCampaign, setCampaignActive, type Campaign } from "./actions";
-import { CampaignForm } from "./campaign-form";
 
 export const dynamic = "force-dynamic";
 
@@ -24,75 +17,72 @@ function descuento(c: NonNullable<Campaign["coupon"]>) {
 }
 
 // M15 — campañas del asistente en línea: links con su mensaje, oferta, cupón y look propios.
+// Rediseño 2026-10: la tabla queda igual; «Nueva campaña» pasa a su propia vista (./nueva).
 export default async function CampanasPage() {
   let data: { slug: string; campaigns: Campaign[] } | null = null;
-  let products: CouponProduct[] = [];
   let error = "";
   try {
-    [data, products] = await Promise.all([
-      apiGet<{ slug: string; campaigns: Campaign[] }>("/api/campaigns"),
-      apiGet<CouponProduct[]>("/api/campaigns/products"),
-    ]);
+    data = await apiGet<{ slug: string; campaigns: Campaign[] }>("/api/campaigns");
   } catch (e) {
     error = /"detail":"([^"]*)"/.exec(String(e))?.[1] ?? String(e);
   }
   const host = data ? `${data.slug}.altavision.ai` : "";
+  const nueva = "/admin/en-linea/campanas/nueva";
+  const th = "whitespace-nowrap px-6 py-3 text-left text-[13px] font-semibold text-rd-sub";
+  const td = "px-6 py-4 align-top";
 
   return (
-    <div className="mx-auto max-w-5xl px-6 py-8 sm:px-8">
-      <div className="mb-2 flex items-center gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
-          <Megaphone className="h-5 w-5" />
-        </div>
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">Campañas</h1>
-      </div>
-      <p className="mb-6 text-sm text-muted-foreground">
-        Un link del asistente en línea para cada oferta: abre el chat con tu mensaje, el cupón ya puesto y el asistente
-        sabiendo de la oferta. Los números cuentan desde que se abre el link.
-      </p>
+    <RdPage>
+      <RdHeader
+        title="Campañas"
+        desc="Links que abren el chat hablando de una oferta: con tu mensaje, el cupón ya puesto y el asistente sabiendo de la oferta. Compártelos en redes, WhatsApp o un cartel."
+        action={
+          data && (
+            <Link href={nueva} className={rdBtn}>
+              + Nueva campaña
+            </Link>
+          )
+        }
+      />
 
-      {error && (
-        <Alert variant="destructive" className="mb-6">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
+      {error && <RdError>{error}</RdError>}
 
       {data && (
-        <div className="mb-6 overflow-x-auto rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Campaña</TableHead>
-                <TableHead>Cupón</TableHead>
-                <TableHead>Vence</TableHead>
-                <TableHead className="text-right">Conversaciones</TableHead>
-                <TableHead className="text-right">Pedidos</TableHead>
-                <TableHead className="text-right">Ventas</TableHead>
-                <TableHead>Estado</TableHead>
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
+        <div className={`${rdCard} overflow-x-auto`}>
+          <table className="w-full min-w-[900px] border-collapse text-[15px]">
+            <thead>
+              <tr className="border-b border-rd-div">
+                <th className={th}>Campaña</th>
+                <th className={th}>Cupón</th>
+                <th className={th}>Vence</th>
+                <th className={`${th} text-right`}>Conversaciones</th>
+                <th className={`${th} text-right`}>Pedidos</th>
+                <th className={`${th} text-right`}>Ventas</th>
+                <th className={th}>Estado</th>
+                <th className={th} />
+              </tr>
+            </thead>
+            <tbody>
               {data.campaigns.map((c) => (
-                <TableRow key={c.id}>
-                  <TableCell>
-                    <Link href={`/admin/en-linea/campanas/${c.id}`} className="block font-semibold hover:underline">
+                <tr key={c.id} className="border-b border-rd-div last:border-b-0">
+                  <td className={td}>
+                    <Link href={`/admin/en-linea/campanas/${c.id}`} className="block font-semibold text-rd-ink hover:text-rd-green">
                       {c.name}
                     </Link>
                     <a
                       href={`https://${host}/${c.slug}`}
                       target="_blank"
                       rel="noopener"
-                      className="block font-mono text-xs text-primary hover:underline"
+                      className="block font-rdmono text-xs text-rd-navy hover:underline"
                     >
                       {host}/{c.slug}
                     </a>
-                  </TableCell>
-                  <TableCell>
+                  </td>
+                  <td className={td}>
                     {c.coupon ? (
                       <>
-                        <span className="block font-mono text-xs font-semibold">{c.coupon.code}</span>
-                        <span className="block text-xs text-muted-foreground">
+                        <span className="block font-rdmono text-xs font-semibold">{c.coupon.code}</span>
+                        <span className="block text-xs text-rd-sub">
                           {descuento(c.coupon)} · {c.coupon.uses}
                           {c.coupon.max_uses != null && ` / ${c.coupon.max_uses}`} usos
                         </span>
@@ -100,52 +90,51 @@ export default async function CampanasPage() {
                     ) : (
                       "—"
                     )}
-                  </TableCell>
-                  <TableCell>{c.expires_at ? day(c.expires_at) : "—"}</TableCell>
-                  <TableCell className="text-right">{c.conversaciones}</TableCell>
-                  <TableCell className="text-right">{c.pedidos}</TableCell>
-                  <TableCell className="text-right">{money(c.ventas)}</TableCell>
-                  <TableCell>
-                    <Badge variant={c.active ? "success" : "secondary"}>{c.active ? "Activa" : "Inactiva"}</Badge>
-                  </TableCell>
-                  <TableCell>
+                  </td>
+                  <td className={`${td} whitespace-nowrap`}>{c.expires_at ? day(c.expires_at) : "—"}</td>
+                  <td className={`${td} text-right`}>{c.conversaciones}</td>
+                  <td className={`${td} text-right`}>{c.pedidos}</td>
+                  <td className={`${td} whitespace-nowrap text-right`}>{money(c.ventas)}</td>
+                  <td className={td}>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${c.active ? "bg-rd-green/15 text-rd-green" : "bg-rd-seg text-rd-sub"}`}
+                    >
+                      {c.active ? "Activa" : "Inactiva"}
+                    </span>
+                  </td>
+                  <td className={td}>
                     <div className="flex justify-end gap-2">
                       <form action={setCampaignActive.bind(null, c, !c.active)}>
-                        <Button type="submit" variant="outline" size="sm">
+                        <button type="submit" className={`${rdBtnSecondary} !h-11 !px-3.5 text-sm`}>
                           {c.active ? "Desactivar" : "Activar"}
-                        </Button>
+                        </button>
                       </form>
                       <form action={deleteCampaign.bind(null, c.id)}>
-                        <Button type="submit" variant="outline" size="sm">
+                        <button type="submit" className={`${rdBtnSecondary} !h-11 !px-3.5 text-sm`}>
                           Borrar
-                        </Button>
+                        </button>
                       </form>
                     </div>
-                  </TableCell>
-                </TableRow>
+                  </td>
+                </tr>
               ))}
               {data.campaigns.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={8} className="text-center text-muted-foreground">
-                    Sin campañas todavía.
-                  </TableCell>
-                </TableRow>
+                <tr>
+                  <td colSpan={8} className="px-6 py-12">
+                    <div className="mx-auto flex max-w-sm flex-col items-center gap-2 text-center">
+                      <span className="text-base font-bold">Aún no tienes campañas</span>
+                      <span className="text-sm text-rd-sub">Crea la primera para medir cuántas conversaciones y ventas trae cada oferta.</span>
+                      <Link href={nueva} className={`${rdBtnSecondary} mt-2`}>
+                        Crear campaña
+                      </Link>
+                    </div>
+                  </td>
+                </tr>
               )}
-            </TableBody>
-          </Table>
+            </tbody>
+          </table>
         </div>
       )}
-
-      {data && (
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">Nueva campaña</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <CampaignForm host={host} products={products} />
-          </CardContent>
-        </Card>
-      )}
-    </div>
+    </RdPage>
   );
 }

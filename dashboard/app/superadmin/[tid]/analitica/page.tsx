@@ -1,7 +1,6 @@
-import Link from "next/link";
-import { ArrowLeft, BarChart3 } from "lucide-react";
 import { apiGet } from "@/lib/api";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { RdError, RdHeader, RdPage } from "@/components/rd";
+import { RdBack } from "@/components/rd-back";
 import { AnalyticsView } from "@/app/admin/analitica/view";
 
 export const dynamic = "force-dynamic";
@@ -28,33 +27,25 @@ export default async function TenantAnalytics({ params }: { params: { tid: strin
     error = String(e);
   }
 
+  const back = <RdBack href={`/superadmin/${tid}`}>{tenant?.name ?? "Tenant"}</RdBack>;
   return (
-    <div className="mx-auto max-w-5xl px-6 py-8 sm:px-8">
-      <Link href={`/superadmin/${tid}`} className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="h-3.5 w-3.5" /> {tenant?.name ?? "Tenant"}
-      </Link>
-      <div className="mb-6 flex items-center gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
-          <BarChart3 className="h-5 w-5" />
-        </div>
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">
-          Analítica{tenant ? ` — ${tenant.name}` : ""}
-        </h1>
-      </div>
-      {error && (
-        <Alert variant="destructive" className="mb-6">
-          <AlertDescription className="font-mono text-xs">{error}</AlertDescription>
-        </Alert>
-      )}
-      {!error && (
+    <RdPage wide>
+      {error ? (
+        <>
+          <RdHeader back={back} title="Analítica" />
+          <RdError>{error}</RdError>
+        </>
+      ) : (
         <AnalyticsView
           tenantId={tid}
+          title={`Analítica${tenant ? ` — ${tenant.name}` : ""}`}
+          back={back}
           // El en línea apagado no se mide (su fila sigue existiendo, ver admin_routes.set_online).
           stores={stores
             .filter((s) => s.kind !== "online" || tenant?.online_enabled)
             .map((s) => ({ ...s, tenant: tenant?.name ?? "" }))}
         />
       )}
-    </div>
+    </RdPage>
   );
 }

@@ -1,26 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useState, useTransition } from "react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useCallback, useEffect, useState, useTransition, type ReactNode } from "react";
+import { cn } from "@/lib/utils";
+import { RdHeader, rdCard, rdInput } from "./rd";
 import { FacturaInfo } from "./factura-info";
 import { completeOrder, listOrders, takeOrder, type Order } from "./orders-actions";
 
 function money(n: number) {
-  return `$${n.toFixed(2)}`;
+  return `$${Number(n).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-const STATUS_LABEL: Record<Order["status"], string> = {
-  pending: "Nueva",
-  taken: "En proceso",
-  completed: "Completada",
-};
-
-const STATUS_VARIANT: Record<Order["status"], "warning" | "secondary" | "success"> = {
-  pending: "warning",
-  taken: "secondary",
-  completed: "success",
+// Etiqueta de estado (handoff: Nueva naranja, En proceso azul, Completada verde).
+const STATUS: Record<Order["status"], { label: string; cls: string; dot: string }> = {
+  pending: { label: "Nueva", cls: "bg-[#fdf0de] text-rd-warntx", dot: "bg-rd-orange" },
+  taken: { label: "En proceso", cls: "bg-[#e4f1fa] text-[#1b5e8c]", dot: "bg-rd-blue" },
+  completed: { label: "Completada", cls: "bg-rd-green/15 text-[#0f6e52]", dot: "bg-rd-green" },
 };
 
 function OrderCard({
@@ -50,122 +44,164 @@ function OrderCard({
   }
 
   const canComplete = order.status === "taken" && (isAdmin || order.taken_by === me);
+  const st = STATUS[order.status];
+  const pagada = order.payment === "link";
+  const factura = order.needs_invoice && (
+    // Al picarle se abren los datos de factura y la constancia (misma acción de siempre).
+    <button
+      type="button"
+      aria-expanded={verFactura}
+      onClick={() => setVerFactura((v) => !v)}
+      className="min-h-[36px] shrink-0 rounded-lg border border-rd-orangebd bg-rd-warnbg px-3 text-[13px] font-semibold text-rd-warntx hover:bg-[#fbeedb]"
+    >
+      Requiere factura · {verFactura ? "Ocultar" : "Ver datos"}
+    </button>
+  );
 
   return (
-    <Card>
-      <CardHeader className="flex-row items-center justify-between space-y-0 pb-2">
-        <CardTitle className="flex items-center gap-2 text-lg">
-          #{order.number}
-          {/* M14: el folio del en línea es aparte del de la sucursal — el badge los distingue. */}
-          {order.en_linea && <Badge className="bg-primary text-primary-foreground">En línea</Badge>}
-        </CardTitle>
-        <Badge variant={STATUS_VARIANT[order.status]}>{STATUS_LABEL[order.status]}</Badge>
-      </CardHeader>
-      <CardContent className="space-y-2">
-        <p className="text-xs text-muted-foreground">
-          {order.store_name} ·{" "}
-          {new Date(order.created_at).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" })}
-        </p>
-        {order.customer && (
-          <p className="text-sm">
-            <span className="font-semibold">{order.customer.nombre}</span>
-            <span className="text-muted-foreground"> · {order.customer.telefono}</span>
-          </p>
-        )}
-        {order.needs_invoice && (
-          // Al picarle se abren los datos de factura y la constancia.
-          <button type="button" className="w-full" aria-expanded={verFactura} onClick={() => setVerFactura((v) => !v)}>
-            <Badge variant="warning" className="w-full cursor-pointer justify-center py-1 font-bold uppercase">
-              Requiere factura · {verFactura ? "ocultar" : "ver datos"}
-            </Badge>
-          </button>
-        )}
-        {order.needs_invoice && verFactura && <FacturaInfo order={order} />}
-        <ul className="space-y-1.5 text-sm">
-          {order.lines.map((l) => (
-            <li key={l.sku} className="flex justify-between gap-3">
-              <span className="min-w-0">
-                <span className="block">
-                  {l.qty} × {l.name}
-                </span>
-                <span className="font-mono text-xs text-muted-foreground">SKU {l.sku}</span>
+    <div className="flex flex-col gap-4 rounded-[14px] bg-white p-5 shadow-[0_1px_2px_rgba(20,26,107,.06)]">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="flex flex-wrap items-center gap-2 text-xl font-bold">
+            Orden #{order.number}
+            {/* M14: el folio del en línea es aparte del de la sucursal — la etiqueta los distingue. */}
+            {order.en_linea && <span className="rounded-full bg-rd-navy px-2 py-0.5 text-[11px] font-semibold text-white">En línea</span>}
+          </span>
+          <span className="text-[13px] text-rd-sub">
+            {order.store_name} · {new Date(order.created_at).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" })}
+          </span>
+        </div>
+        <span className={cn("shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold", st.cls)}>{st.label}</span>
+      </div>
+
+      {order.customer ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] bg-rd-bg p-3">
+          <div className="flex min-w-0 flex-col">
+            <span className="truncate text-[15px] font-semibold">{order.customer.nombre}</span>
+            <span className="font-rdmono text-[13px] text-rd-ink2">{order.customer.telefono}</span>
+          </div>
+          {factura}
+        </div>
+      ) : (
+        factura && <div className="flex">{factura}</div>
+      )}
+      {order.needs_invoice && verFactura && <FacturaInfo order={order} />}
+
+      <ul className="m-0 flex list-none flex-col gap-3 border-t border-rd-div p-0 pt-4">
+        {order.lines.map((l) => (
+          <li key={l.sku} className="flex justify-between gap-3">
+            <span className="flex min-w-0 flex-col">
+              <span className="text-[15px] font-medium">
+                <b>{l.qty}×</b> {l.name}
               </span>
-              <span className="shrink-0 text-muted-foreground">{money(l.price * l.qty)}</span>
-            </li>
-          ))}
-        </ul>
+              <span className="font-rdmono text-xs text-rd-dis">SKU {l.sku}</span>
+            </span>
+            <span className="shrink-0 text-[15px]">{money(l.price * l.qty)}</span>
+          </li>
+        ))}
         {Number(order.discount) > 0 && (
-          <p className="flex justify-between gap-3 text-sm text-muted-foreground">
+          <li className="flex justify-between gap-3 text-sm text-rd-sub">
             <span>Cupón {order.coupon_code}</span>
             <span>−{money(order.discount)}</span>
-          </p>
+          </li>
         )}
-        <p className="text-right text-sm font-semibold text-foreground">{money(order.total)}</p>
-        {/* Lo primero que tiene que saber el mostrador: si ya se cobró o no. */}
-        <Badge
-          variant={order.payment === "link" ? "success" : "warning"}
-          className="w-full justify-center py-1.5 text-sm font-bold uppercase tracking-wide"
+      </ul>
+
+      {/* Lo primero que tiene que saber el mostrador: si ya se cobró o no. Es informativo, no un botón. */}
+      <div
+        className={cn(
+          "flex items-center justify-between gap-3 rounded-[12px] border px-4 py-3",
+          pagada ? "border-rd-green/30 bg-rd-green/10" : "border-rd-orangebd bg-rd-warnbg",
+        )}
+      >
+        <span className="flex flex-col">
+          <span className={cn("text-[13px] font-bold uppercase tracking-wide", pagada ? "text-[#0f6e52]" : "text-rd-warntx")}>
+            {pagada ? "Pagado con tarjeta" : "Cobrar en mostrador"}
+          </span>
+          <span className={cn("text-xs", pagada ? "text-[#0f6e52]" : "text-rd-warntx")}>
+            {pagada ? "Ya se cobró en línea" : "El cliente paga al recoger"}
+          </span>
+        </span>
+        <span className="text-[22px] font-bold">{money(order.total)}</span>
+      </div>
+
+      {order.taken_by && <p className="m-0 text-[13px] text-rd-sub">Tomada por {order.taken_by_name ?? order.taken_by}</p>}
+      {error && <p className="m-0 text-[13px] text-destructive">{error}</p>}
+      {order.status === "pending" && (
+        // Correo con nombres guardados: escoger quién lo usa es obligatorio (operador-picker.tsx).
+        <button
+          type="button"
+          disabled={pending || sinOperador}
+          onClick={() => run(takeOrder)}
+          className="h-[46px] w-full rounded-[10px] bg-rd-navy text-[15px] font-semibold text-white hover:bg-rd-navyh disabled:opacity-60"
         >
-          {order.payment === "link" ? "Pagado con tarjeta" : `Cobrar en mostrador · ${money(order.total)}`}
-        </Badge>
-        {order.taken_by && (
-          <p className="text-xs text-muted-foreground">Tomada por {order.taken_by_name ?? order.taken_by}</p>
-        )}
-        {error && <p className="text-xs text-destructive">{error}</p>}
-        {order.status === "pending" && (
-          // Correo con nombres guardados: escoger quién lo usa es obligatorio (operador-picker.tsx).
-          <Button size="sm" className="w-full" disabled={pending || sinOperador} onClick={() => run(takeOrder)}>
-            {sinOperador ? "Elige tu nombre para tomar" : "Tomar"}
-          </Button>
-        )}
-        {canComplete && (
-          <Button size="sm" className="w-full" disabled={pending} onClick={() => run(completeOrder)}>
-            Completar orden
-          </Button>
-        )}
-      </CardContent>
-    </Card>
+          {sinOperador ? "Elige tu nombre para tomar" : "Tomar orden"}
+        </button>
+      )}
+      {canComplete && (
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => run(completeOrder)}
+          className="h-[46px] w-full rounded-[10px] bg-rd-green text-[15px] font-semibold text-white hover:bg-rd-green/90 disabled:opacity-60"
+        >
+          Completar orden
+        </button>
+      )}
+    </div>
   );
 }
 
-function Section({
+function Columna({
+  status,
   title,
-  orders,
+  desc,
   empty,
-  me,
-  isAdmin,
-  sinOperador,
-  onChanged,
+  children,
+  count,
 }: {
+  status: Order["status"];
   title: string;
-  orders: Order[];
+  desc: string;
   empty: string;
-  me: string;
-  isAdmin: boolean;
-  sinOperador: boolean;
-  onChanged: () => void;
+  count: number;
+  children: ReactNode;
 }) {
   return (
-    <section>
-      <h2 className="mb-3 font-mono text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-        {title} ({orders.length})
-      </h2>
-      {orders.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{empty}</p>
-      ) : (
-        <div className="grid gap-4 sm:grid-cols-2">
-          {orders.map((o) => (
-            <OrderCard key={o.id} order={o} me={me} isAdmin={isAdmin} sinOperador={sinOperador} onChanged={onChanged} />
-          ))}
+    <section className="flex min-w-0 flex-col gap-3 rounded-[16px] bg-rd-col p-4">
+      <div className="flex flex-col gap-1 px-1">
+        <div className="flex items-center gap-2">
+          <span className={cn("h-2.5 w-2.5 rounded-full", STATUS[status].dot)} />
+          <h2 className="m-0 text-[17px] font-bold">{title}</h2>
+          <span className="rounded-full bg-white px-2 py-0.5 text-xs font-bold">{count}</span>
         </div>
+        <p className="m-0 text-[13px] text-rd-sub">{desc}</p>
+      </div>
+      {count === 0 ? (
+        <div className="rounded-[14px] border border-dashed border-rd-input px-4 py-8 text-center text-sm text-rd-sub">{empty}</div>
+      ) : (
+        children
       )}
     </section>
   );
 }
 
+function Paso({ dot, children }: { dot?: string; children: ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+      {dot && <span className={cn("h-2 w-2 rounded-full", dot)} />}
+      {children}
+    </span>
+  );
+}
+
+// Rediseño 2026-10: tablero en columnas (Nuevas | En proceso) con la franja «Cómo funciona»
+// arriba y el filtro de tienda en el encabezado (filtra lo que ya trae la lista, sin otra
+// llamada). Lo comparten /admin/ordenes y el empleado en /ordenes.
 export function OrdersBoard({ me, isAdmin, sinOperador }: { me: string; isAdmin: boolean; sinOperador: boolean }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [error, setError] = useState("");
+  const [tienda, setTienda] = useState("");
 
   const refresh = useCallback(() => {
     listOrders()
@@ -184,43 +220,76 @@ export function OrdersBoard({ me, isAdmin, sinOperador }: { me: string; isAdmin:
     return () => clearInterval(id);
   }, [refresh]);
 
-  const pending = orders.filter((o) => o.status === "pending");
-  const taken = orders.filter((o) => o.status === "taken");
-  const completed = orders.filter((o) => o.status === "completed");
+  const tiendas = Array.from(new Set(orders.map((o) => o.store_name))).sort();
+  const visibles = tienda ? orders.filter((o) => o.store_name === tienda) : orders;
+  const pending = visibles.filter((o) => o.status === "pending");
+  const taken = visibles.filter((o) => o.status === "taken");
+  const completed = visibles.filter((o) => o.status === "completed");
+  const card = (o: Order) => <OrderCard key={o.id} order={o} me={me} isAdmin={isAdmin} sinOperador={sinOperador} onChanged={refresh} />;
 
   return (
-    <div className="space-y-8">
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      <Section
-        title="Nuevas"
-        orders={pending}
-        empty="Sin órdenes nuevas."
-        me={me}
-        isAdmin={isAdmin}
-        sinOperador={sinOperador}
-        onChanged={refresh}
+    <>
+      <RdHeader
+        title="Órdenes"
+        desc="Pedidos que tus clientes armaron en el chat. Tómalos, prepáralos y márcalos como completados cuando se entreguen."
+        action={
+          tiendas.length > 1 && (
+            <select aria-label="Tienda" value={tienda} onChange={(e) => setTienda(e.target.value)} className={cn(rdInput, "!h-11 !w-auto cursor-pointer text-sm")}>
+              <option value="">Todas las tiendas</option>
+              {tiendas.map((t) => (
+                <option key={t} value={t}>{t}</option>
+              ))}
+            </select>
+          )
+        }
       />
-      <Section
-        title="En proceso"
-        orders={taken}
-        empty="Nadie está atendiendo una orden ahora."
-        me={me}
-        isAdmin={isAdmin}
-        sinOperador={sinOperador}
-        onChanged={refresh}
-      />
+
+      <div className={cn(rdCard, "flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[12px] px-4 py-3 text-[13px] text-rd-ink2")}>
+        <b className="text-rd-ink">Cómo funciona:</b>
+        <Paso dot="bg-rd-orange">Nueva</Paso>
+        <span className="text-rd-dis">→ Tomar →</span>
+        <Paso dot="bg-rd-blue">En proceso</Paso>
+        <span className="text-rd-dis">→ Completar →</span>
+        <Paso dot="bg-rd-green">Completada</Paso>
+        <span className="text-rd-sub">Completa las órdenes al entregarlas para que cuenten en Analítica.</span>
+      </div>
+
+      {error && <p className="m-0 text-sm text-destructive">{error}</p>}
+
+      <div className="grid items-start gap-5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr))]">
+        <Columna
+          status="pending"
+          title="Nuevas"
+          count={pending.length}
+          desc="Nadie las ha tomado. Da clic en «Tomar orden» para empezar a prepararla."
+          empty="No hay órdenes nuevas."
+        >
+          {pending.map(card)}
+        </Columna>
+        <Columna
+          status="taken"
+          title="En proceso"
+          count={taken.length}
+          desc="Alguien la está preparando. Complétala cuando el cliente la recoja y pague."
+          empty="Nada en proceso."
+        >
+          {taken.map(card)}
+        </Columna>
+      </div>
+
       {completed.length > 0 && (
-        <details>
-          <summary className="cursor-pointer text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            Completadas hoy ({completed.length})
+        <details className="group">
+          <summary className="flex min-h-[44px] cursor-pointer list-none items-center gap-2 text-[15px] font-bold">
+            <span className={cn("h-2.5 w-2.5 rounded-full", STATUS.completed.dot)} />
+            Completadas hoy
+            <span className="rounded-full bg-white px-2 py-0.5 text-xs font-bold">{completed.length}</span>
+            <span className="text-sm font-normal text-rd-sub group-open:hidden">· ver</span>
           </summary>
-          <div className="mt-3 grid gap-4 sm:grid-cols-2">
-            {completed.map((o) => (
-              <OrderCard key={o.id} order={o} me={me} isAdmin={isAdmin} sinOperador={sinOperador} onChanged={refresh} />
-            ))}
+          <div className="mt-3 grid items-start gap-5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr))]">
+            {completed.map(card)}
           </div>
         </details>
       )}
-    </div>
+    </>
   );
 }

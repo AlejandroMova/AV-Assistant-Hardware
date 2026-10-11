@@ -1,18 +1,15 @@
 import Link from "next/link";
-import { ArrowLeft, Globe } from "lucide-react";
 import { apiGet } from "@/lib/api";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { OnlineSettingsForm, type OnlineSettings } from "@/app/admin/en-linea/configuracion/form";
+import { RdError, RdField, RdHeader, RdPage, RdSection, rdBtn, rdBtnSecondary, rdInput } from "@/components/rd";
+import { RdBack } from "@/components/rd-back";
 import { updateOnline } from "../../actions";
 
 export const dynamic = "force-dynamic";
 
 // M14 — el asistente en línea de un tenant, visto por el superadmin: activarlo/apagarlo y su
-// límite de conversaciones (solo superadmin, PUT /api/admin/tenants/{tid}/online) y, prendido,
-// la misma configuración que edita el admin en /admin/en-linea/configuracion (con ?tenant_id=).
+// límite de conversaciones (solo superadmin, PUT /api/admin/tenants/{tid}/online). Rediseño
+// 2026-10: su configuración (catálogo, entregas, contacto) se edita en Tiendas y en línea,
+// pestaña «Chat en línea», igual que en el panel del admin.
 type Tenant = {
   id: string;
   name: string;
@@ -22,17 +19,12 @@ type Tenant = {
   online: { conversaciones: number } | null;
 };
 
-const inputClass =
-  "h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
-
 export default async function TenantEnLinea({ params }: { params: { tid: string } }) {
   const { tid } = params;
   let tenant: Tenant | null = null;
-  let settings: OnlineSettings | null = null;
   let error = "";
   try {
     tenant = await apiGet<Tenant>(`/api/admin/tenants/${tid}`);
-    if (tenant.online_enabled) settings = await apiGet<OnlineSettings>(`/api/online/settings?tenant_id=${tid}`);
   } catch (e) {
     error = String(e);
   }
@@ -40,72 +32,69 @@ export default async function TenantEnLinea({ params }: { params: { tid: string 
   const changeOnline = updateOnline.bind(null, tid);
 
   return (
-    <div className="mx-auto max-w-3xl px-6 py-8 sm:px-8">
-      <Link href={`/superadmin/${tid}`} className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="h-3.5 w-3.5" /> {tenant?.name ?? "Tenant"}
-      </Link>
-      <div className="mb-6 flex items-center gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
-          <Globe className="h-5 w-5" />
-        </div>
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">
-          Asistente en línea{tenant ? ` — ${tenant.name}` : ""}
-        </h1>
-      </div>
-
-      {error && (
-        <Alert variant="destructive" className="mb-6">
-          <AlertDescription className="font-mono text-xs">{error}</AlertDescription>
-        </Alert>
-      )}
+    <RdPage>
+      <RdHeader
+        back={<RdBack href={`/superadmin/${tid}`}>{tenant?.name ?? "Tenant"}</RdBack>}
+        title={`Asistente en línea${tenant ? ` — ${tenant.name}` : ""}`}
+        desc="Producto aparte, independiente del plan. Al llegar al límite del mes el chat en línea se corta («Servicio no disponible»)."
+      />
+      {error && <RdError>{error}</RdError>}
 
       {tenant && (
-        // Producto aparte, independiente del plan. Al llegar al límite del mes el chat en
-        // línea se corta ("Servicio no disponible").
-        <Card className="mb-6">
-          <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-base">
-              Servicio
-              {tenant.online_enabled ? <Badge variant="success">Activo</Badge> : <Badge variant="secondary">Apagado</Badge>}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3 text-sm">
-            <p className="text-muted-foreground">
-              Vive en <span className="font-mono text-foreground">{tenant.slug}.altavision.ai</span>
+        <RdSection n={1} title="Servicio" desc="Prenderlo o apagarlo y cuántas conversaciones al mes puede tener.">
+          <div className="flex flex-wrap items-center gap-3 text-sm text-rd-sub">
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${tenant.online_enabled ? "bg-rd-green/15 text-rd-green" : "bg-rd-seg text-rd-sub"}`}
+            >
+              {tenant.online_enabled ? "Activo" : "Apagado"}
+            </span>
+            <span>
+              Vive en <span className="font-rdmono text-rd-ink">{tenant.slug}.altavision.ai</span>
               {tenant.online && tenant.online_enabled && (
                 <>
                   {" "}· {tenant.online.conversaciones} conversaciones este mes
                   {tenant.online_conv_limit ? ` de ${tenant.online_conv_limit}` : " (sin límite)"}
                 </>
               )}
-            </p>
-            <form action={changeOnline} className="flex flex-wrap items-end gap-3">
-              <input type="hidden" name="enabled" value={tenant.online_enabled ? "true" : "false"} />
-              <label className="flex flex-col gap-1">
-                Límite de conversaciones al mes (vacío = sin límite)
-                <input
-                  type="number" name="conv_limit" min={1} max={1000000}
-                  defaultValue={tenant.online_conv_limit ?? ""}
-                  className={inputClass}
-                />
-              </label>
-              <Button type="submit" size="sm" variant="outline">Guardar límite</Button>
-            </form>
-            <form action={changeOnline}>
-              <input type="hidden" name="enabled" value={tenant.online_enabled ? "false" : "true"} />
-              <input type="hidden" name="conv_limit" value={tenant.online_conv_limit ?? ""} />
-              <Button type="submit" size="sm" variant={tenant.online_enabled ? "destructive" : "default"}>
-                {tenant.online_enabled ? "Apagar asistente en línea" : "Activar asistente en línea"}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
+            </span>
+          </div>
+          <form action={changeOnline} className="flex flex-wrap items-end gap-3">
+            <input type="hidden" name="enabled" value={tenant.online_enabled ? "true" : "false"} />
+            <div className="min-w-[220px] flex-1">
+              <RdField label="Límite de conversaciones al mes" optional="vacío = sin límite" htmlFor="conv-limit">
+                <input id="conv-limit" type="number" name="conv_limit" min={1} max={1000000} defaultValue={tenant.online_conv_limit ?? ""} className={rdInput} />
+              </RdField>
+            </div>
+            <button type="submit" className={rdBtnSecondary}>Guardar límite</button>
+          </form>
+          <form action={changeOnline} className="flex justify-end">
+            <input type="hidden" name="enabled" value={tenant.online_enabled ? "false" : "true"} />
+            <input type="hidden" name="conv_limit" value={tenant.online_conv_limit ?? ""} />
+            <button
+              type="submit"
+              className={tenant.online_enabled ? `${rdBtn} bg-destructive hover:bg-destructive/90` : rdBtn}
+            >
+              {tenant.online_enabled ? "Apagar asistente en línea" : "Activar asistente en línea"}
+            </button>
+          </form>
+        </RdSection>
       )}
 
-      {tenant && !tenant.online_enabled && (
-        <p className="text-sm text-muted-foreground">Actívalo para configurar catálogo, recogida y envíos.</p>
+      {tenant && (
+        <p className="m-0 text-sm text-rd-sub">
+          {tenant.online_enabled ? (
+            <>
+              Catálogo, entregas y contacto se configuran en{" "}
+              <Link href={`/superadmin/${tid}/tiendas`} className="font-semibold text-rd-navy underline hover:text-rd-green">
+                Tiendas y en línea
+              </Link>
+              , pestaña «Chat en línea».
+            </>
+          ) : (
+            "Actívalo para configurar catálogo, recogida y envíos."
+          )}
+        </p>
       )}
-      {settings && <OnlineSettingsForm s={settings} tenantId={tid} />}
-    </div>
+    </RdPage>
   );
 }

@@ -1,22 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { Download } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
+import { RdError, RdHeader, rdBtnSecondary, rdCard, rdInput } from "@/components/rd";
 import { fetchAnalytics, exportCsv, type AnalyticsData } from "./actions";
-import {
-  TopSearches,
-  ZeroResults,
-  PeakHoursHeatmap,
-  VolumeChart,
-  TopCartAdds,
-  ShownNotAdded,
-  StatTiles,
-  HandoffTopics,
-} from "./charts";
+import { BLUE, GREEN, NAVY, ORANGE, BarList, PeakHoursHeatmap, VolumeChart, VolumeLegend, diaCorto } from "./charts";
 
 type Store = { id: string; name: string; tenant: string; kind?: "tienda" | "online" };
 
@@ -26,13 +16,14 @@ function isoDaysAgo(n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-// M11 — mismo bloque de upsell que ya se repetía 2 veces (sin resultado, CSV);
-// con 3 secciones más de carrito/ventas, extraerlo es lo que evita la 5a copia.
-function ProOnly({ message }: { message: string }) {
+const VENTAS = "mailto:ventas@altavision.ai?subject=Subir de plan";
+
+// M11 — upsell de lo que es solo de Pro/Escala (sin resultado, carrito, ventas, CSV).
+function ProOnly({ message = "Disponible en el plan Pro o Escala." }: { message?: string }) {
   return (
-    <p className="text-sm italic text-muted-foreground">
+    <p className="m-0 text-sm text-rd-sub">
       {message}{" "}
-      <a className="text-primary underline-offset-4 hover:underline" href="mailto:ventas@altavision.ai?subject=Subir de plan">
+      <a className="font-semibold text-rd-navy hover:text-rd-green" href={VENTAS}>
         Contactar ventas
       </a>
       .
@@ -41,7 +32,7 @@ function ProOnly({ message }: { message: string }) {
 }
 
 function money(n: number): string {
-  return `$${n.toFixed(2)}`;
+  return `$${n.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function percent(part: number, total: number): string {
@@ -49,24 +40,99 @@ function percent(part: number, total: number): string {
 }
 
 function duration(seconds: number): string {
-  const m = Math.floor(seconds / 60);
-  const s = Math.round(seconds % 60);
-  return `${m}m ${s}s`;
+  const s = Math.round(seconds);
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  return s % 60 ? `${m} min ${s % 60} s` : `${m} min`;
 }
 
-// M10 — mismo look de control que Input de shadcn, pero sobre <select>/<input
-// type=date> nativos: son los que ya cablean onChange/name en este componente,
-// y un <Select> de Radix no expone esa forma sin reescribir el estado.
-const fieldClass =
-  "h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+const veces = (n: number) => (n === 1 ? "1 vez" : `${n} veces`);
+
+function Kpi({ label, value, desc }: { label: string; value: string; desc: ReactNode }) {
+  return (
+    <div className={cn(rdCard, "flex flex-col gap-1 p-5")}>
+      <span className="text-[13px] font-semibold text-rd-ink2">{label}</span>
+      <span className="text-[30px] font-bold leading-tight">{value}</span>
+      <span className="text-[13px] leading-[1.45] text-rd-sub">{desc}</span>
+    </div>
+  );
+}
+
+function Panel({ title, desc, warn, children }: { title: string; desc: string; warn?: boolean; children: ReactNode }) {
+  return (
+    <div className={cn(rdCard, "flex min-w-0 flex-col gap-4 p-5 min-[900px]:p-6", warn && "border-rd-orangebd")}>
+      <div className="flex flex-col gap-0.5">
+        <h3 className="m-0 text-base font-bold">{title}</h3>
+        <p className="m-0 text-[13px] text-rd-sub">{desc}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Grupo({ title, desc, children }: { title: string; desc: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-4">
+      <div className="flex flex-col gap-0.5">
+        <h2 className="m-0 text-xl font-bold">{title}</h2>
+        <p className="m-0 text-sm text-rd-sub">{desc}</p>
+      </div>
+      <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))]">{children}</div>
+    </section>
+  );
+}
+
+// «Para atender esta semana»: hasta 3 avisos con reglas simples sobre los mismos datos.
+function avisos(d: AnalyticsData, catalogoHref: string | null, ordenesHref: string | null) {
+  const out: { title: string; desc: string; href: string | null; cta: string }[] = [];
+  const zero = d.zero_results?.[0];
+  if (zero) {
+    out.push({
+      title: `«${zero.query}» se buscó ${veces(zero.count)} y no lo tienes`,
+      desc: "Es lo más pedido sin resultado. Agrégalo al catálogo o agrega un sinónimo a un producto parecido.",
+      href: catalogoHref,
+      cta: "Ir a Catálogo",
+    });
+  }
+  const pendientes = d.orders_summary ? d.orders_summary.orders_created - d.orders_summary.orders_completed : 0;
+  if (pendientes > 0) {
+    out.push({
+      title: pendientes === 1 ? "1 orden sin completar" : `${pendientes} órdenes sin completar`,
+      desc: "Se crearon pero el mostrador no las cerró. Las ventas reales pueden ser más.",
+      href: ordenesHref,
+      cta: "Ver órdenes",
+    });
+  }
+  const shown = d.shown_not_added?.[0];
+  if (shown) {
+    out.push({
+      title: `${shown.name} no convence`,
+      desc: `Se mostró ${veces(shown.count)} sin agregarse al carrito. Revisa precio o foto.`,
+      href: catalogoHref,
+      cta: "Ir a Catálogo",
+    });
+  }
+  return out;
+}
 
 // M14: además de cada sucursal, "En línea" (el asistente en línea) y "Todo" (todas juntas).
 // tenantId: solo el superadmin, que no tiene tenant propio para "todo"/"online".
-export function AnalyticsView({ stores, tenantId }: { stores: Store[]; tenantId?: string }) {
+// Rediseño 2026-10: resumen arriba, avisos y gráficas agrupadas por pregunta; mismos datos.
+export function AnalyticsView({
+  stores,
+  tenantId,
+  title = "Analítica",
+  back,
+}: {
+  stores: Store[];
+  tenantId?: string;
+  title?: string;
+  back?: ReactNode;
+}) {
   const sucursales = stores.filter((s) => s.kind !== "online");
   const conEnLinea = stores.some((s) => s.kind === "online");
   const opciones = [
-    ...(stores.length > 1 ? [{ id: "todo", name: "Todo" }] : []),
+    ...(stores.length > 1 ? [{ id: "todo", name: "Todas las tiendas" }] : []),
     ...(conEnLinea ? [{ id: "online", name: "En línea" }] : []),
     ...sucursales,
   ];
@@ -102,8 +168,7 @@ export function AnalyticsView({ stores, tenantId }: { stores: Store[]; tenantId?
       setError(r.error);
       return;
     }
-    // Descarga en el navegador vía Blob — no es un artifact sandboxeado, es la app
-    // real, así que un <a download> sintético funciona normal.
+    // Descarga en el navegador vía Blob: un <a download> sintético.
     const blob = new Blob([r.csv ?? ""], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -113,200 +178,228 @@ export function AnalyticsView({ stores, tenantId }: { stores: Store[]; tenantId?
     URL.revokeObjectURL(url);
   }
 
-  if (stores.length === 0) return <p className="text-sm text-muted-foreground">No hay tiendas asignadas a tu cuenta.</p>;
+  const catalogoHref = tenantId ? `/superadmin/${tenantId}/catalogo` : "/admin/catalogo";
+  const ordenesHref = tenantId ? null : "/admin/ordenes";
 
-  return (
-    <div>
-      <div className="mb-6 flex flex-wrap items-end gap-4 rounded-xl border bg-card p-4 shadow-soft">
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="analitica-tienda" className="text-xs font-normal text-muted-foreground">
-            Tienda
-          </Label>
-          <select id="analitica-tienda" className={fieldClass} value={storeId} onChange={(e) => setStoreId(e.target.value)}>
-            {opciones.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="analitica-desde" className="text-xs font-normal text-muted-foreground">
-            Desde
-          </Label>
-          <input
-            id="analitica-desde"
-            className={fieldClass}
-            type="date"
-            value={from}
-            max={to}
-            onChange={(e) => setFrom(e.target.value)}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="analitica-hasta" className="text-xs font-normal text-muted-foreground">
-            Hasta
-          </Label>
-          <input
-            id="analitica-hasta"
-            className={fieldClass}
-            type="date"
-            value={to}
-            min={from}
-            max={isoDaysAgo(0)}
-            onChange={(e) => setTo(e.target.value)}
-          />
-        </div>
-        {loading && <span className="text-sm text-muted-foreground">Cargando…</span>}
+  const filtros = (
+    <div className="flex flex-wrap items-center gap-2">
+      <select
+        aria-label="Tienda"
+        className={cn(rdInput, "!h-11 !w-auto cursor-pointer text-sm")}
+        value={storeId}
+        onChange={(e) => setStoreId(e.target.value)}
+      >
+        {opciones.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.name}
+          </option>
+        ))}
+      </select>
+      <div className="flex h-11 items-center gap-1.5 rounded-[10px] border border-rd-input bg-white px-2.5 text-sm focus-within:border-rd-green">
+        <input aria-label="Desde" type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className="bg-transparent focus:outline-none" />
+        <span className="text-rd-sub">→</span>
+        <input aria-label="Hasta" type="date" value={to} min={from} max={isoDaysAgo(0)} onChange={(e) => setTo(e.target.value)} className="bg-transparent focus:outline-none" />
       </div>
-
-      {error && (
-        <Alert variant="destructive" className="mb-6">
-          <AlertDescription className="font-mono text-xs">{error}</AlertDescription>
-        </Alert>
-      )}
-
-      {data && (
-        <div className="flex flex-col gap-5">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Top búsquedas</CardTitle>
-              <p className="text-sm text-muted-foreground">Qué están buscando los clientes.</p>
-            </CardHeader>
-            <CardContent>
-              <TopSearches items={data.top_searches} />
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Resueltas vs. al vendedor</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                Cuántas conversaciones resolvió el asistente solo y cuántas mandó con un vendedor por ser un problema complejo.
-              </p>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-5">
-              <StatTiles
-                tiles={[
-                  { label: "Conversaciones", value: String(data.handoffs.conversations) },
-                  { label: "Mandadas al vendedor", value: String(data.handoffs.handed_off) },
-                  {
-                    label: "Resueltas por el asistente",
-                    value: percent(data.handoffs.conversations - data.handoffs.handed_off, data.handoffs.conversations),
-                  },
-                ]}
-              />
-              <div>
-                <p className="mb-2 text-sm font-medium">Qué se manda al vendedor</p>
-                <HandoffTopics items={data.handoff_topics} />
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Sin resultado</CardTitle>
-              <p className="text-sm text-muted-foreground">Qué te piden y no tienes — el dato que más vale.</p>
-            </CardHeader>
-            <CardContent>
-              {data.analytics_advanced ? (
-                <ZeroResults items={data.zero_results ?? []} />
-              ) : (
-                <ProOnly message="Disponible en el plan Pro o Escala." />
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Horas pico</CardTitle>
-              <p className="text-sm text-muted-foreground">A qué horas preguntan los clientes.</p>
-            </CardHeader>
-            <CardContent>
-              <PeakHoursHeatmap items={data.peak_hours} />
-            </CardContent>
-          </Card>
-
-          {/* ponytail: "Categorías" escondida a pedido — cuenta SKUs devueltos por
-              categoría, no intención real del cliente, poco útil. Datos y query
-              siguen vivos en analytics_routes.py por si se retoma con otra forma. */}
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Volumen</CardTitle>
-              <p className="text-sm text-muted-foreground">Conversaciones y mensajes por día.</p>
-            </CardHeader>
-            <CardContent>
-              <VolumeChart items={data.volume} />
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Más agregados al carrito</CardTitle>
-              <p className="text-sm text-muted-foreground">Qué producto termina en el carrito más seguido.</p>
-            </CardHeader>
-            <CardContent>
-              {data.analytics_advanced ? (
-                <TopCartAdds items={data.top_cart_adds ?? []} />
-              ) : (
-                <ProOnly message="Disponible en el plan Pro o Escala." />
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Se muestran pero no se agregan</CardTitle>
-              <p className="text-sm text-muted-foreground">Se lo enseñaste al cliente y no lo quiso — candidato a revisar precio o presentación.</p>
-            </CardHeader>
-            <CardContent>
-              {data.analytics_advanced ? (
-                <ShownNotAdded items={data.shown_not_added ?? []} />
-              ) : (
-                <ProOnly message="Disponible en el plan Pro o Escala." />
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Ventas y atención</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                Ordenado vs. completado lado a lado — la brecha delata si el mostrador no está cerrando órdenes en el tablero.
-              </p>
-            </CardHeader>
-            <CardContent>
-              {data.analytics_advanced && data.orders_summary && data.attention_time ? (
-                <StatTiles
-                  tiles={[
-                    { label: "Órdenes (creadas / completadas)",
-                      value: `${data.orders_summary.orders_created} / ${data.orders_summary.orders_completed}` },
-                    { label: "Ventas (creadas / completadas)",
-                      value: `${money(data.orders_summary.sales_created)} / ${money(data.orders_summary.sales_completed)}` },
-                    { label: "Ticket promedio (creado / completado)",
-                      value: `${money(data.orders_summary.ticket_created)} / ${money(data.orders_summary.ticket_completed)}` },
-                    { label: "Tiempo de atención (promedio)", value: duration(data.attention_time.avg_seconds) },
-                    { label: "Tiempo de atención (mediana)", value: duration(data.attention_time.median_seconds) },
-                  ]}
-                />
-              ) : (
-                <ProOnly message="Disponible en el plan Pro o Escala." />
-              )}
-            </CardContent>
-          </Card>
-
-          <div>
-            {data.analytics_advanced ? (
-              <Button onClick={() => void download()} disabled={exporting}>
-                <Download className="h-4 w-4" /> {exporting ? "Exportando…" : "Exportar CSV"}
-              </Button>
-            ) : (
-              <ProOnly message="Exportar a CSV requiere el plan Pro o Escala." />
-            )}
-          </div>
-        </div>
+      {data?.analytics_advanced ? (
+        <button type="button" onClick={() => void download()} disabled={exporting} className={cn(rdBtnSecondary, "!h-11 text-sm")}>
+          <Download className="h-4 w-4" /> {exporting ? "Exportando…" : "Exportar CSV"}
+        </button>
+      ) : (
+        data && (
+          <a href={VENTAS} title="Exportar a CSV requiere el plan Pro o Escala." className={cn(rdBtnSecondary, "!h-11 text-sm text-rd-sub")}>
+            Exportar CSV · plan Pro
+          </a>
+        )
       )}
     </div>
+  );
+
+  const desc = (
+    <>
+      Qué pasó en tus conversaciones del {diaCorto(from)} al {diaCorto(to)}.
+      {loading && <span className="text-rd-dis"> Cargando…</span>}
+    </>
+  );
+
+  if (stores.length === 0) {
+    return (
+      <>
+        <RdHeader back={back} title={title} />
+        <p className="text-sm text-rd-sub">No hay tiendas asignadas a tu cuenta.</p>
+      </>
+    );
+  }
+
+  const adv = data?.analytics_advanced;
+  const os = data?.orders_summary;
+  const at = data?.attention_time;
+  const lista = data ? avisos(data, catalogoHref, ordenesHref) : [];
+
+  return (
+    <>
+      <RdHeader back={back} title={title} desc={desc} action={filtros} />
+
+      {error && <RdError>{error}</RdError>}
+
+      {data && (
+        <>
+          <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(200px,1fr))]">
+            <Kpi label="Conversaciones" value={String(data.handoffs.conversations)} desc="Personas que le escribieron al asistente." />
+            <Kpi
+              label="Resueltas sin ayuda"
+              value={percent(data.handoffs.conversations - data.handoffs.handed_off, data.handoffs.conversations)}
+              desc={
+                data.handoffs.handed_off === 0
+                  ? "Ninguna se mandó con un vendedor."
+                  : `${data.handoffs.handed_off} se mandaron con un vendedor por ser un problema complejo.`
+              }
+            />
+            {adv && os && at ? (
+              <>
+                <Kpi
+                  label="Órdenes"
+                  value={`${os.orders_created} → ${os.orders_completed}`}
+                  desc={`${os.orders_created} creadas, ${os.orders_completed} completadas en el tablero.`}
+                />
+                <Kpi label="Ventas completadas" value={money(os.sales_completed)} desc={`${money(os.sales_created)} si se cierran todas las órdenes.`} />
+                <Kpi label="Respuesta típica" value={duration(at.median_seconds)} desc={`Lo normal que tarda en atender. Promedio: ${duration(at.avg_seconds)}.`} />
+              </>
+            ) : (
+              <Kpi label="Órdenes y ventas" value="—" desc={<ProOnly />} />
+            )}
+          </div>
+
+          {lista.length > 0 && (
+            <section className="flex flex-col gap-4 rounded-[14px] bg-rd-navy p-5 text-white min-[900px]:p-6">
+              <h2 className="m-0 text-lg font-bold">Para atender esta semana</h2>
+              <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))]">
+                {lista.map((a) => (
+                  <div key={a.title} className="flex flex-col items-start gap-2 rounded-[12px] bg-white/[.08] p-4">
+                    <span className="text-[15px] font-bold leading-snug">{a.title}</span>
+                    <span className="text-[13px] leading-[1.45] text-rd-lav3">{a.desc}</span>
+                    {a.href && (
+                      <Link href={a.href} className="mt-auto inline-flex min-h-[40px] items-center rounded-lg bg-rd-green px-3.5 text-[13px] font-semibold text-white hover:bg-rd-green/90">
+                        {a.cta}
+                      </Link>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <Grupo title="¿Qué buscan tus clientes?" desc="Las palabras que escribieron en el chat.">
+            <Panel title="Lo más buscado" desc="Veces que se buscó.">
+              <BarList items={data.top_searches} label={(i) => i.query} color={BLUE} limit={5} empty="Sin búsquedas en este rango." />
+            </Panel>
+            <Panel title="Lo que pidieron y no tienes" desc="El dato que más vale: oportunidades para agregar al catálogo." warn>
+              {adv ? (
+                <BarList
+                  items={data.zero_results ?? []}
+                  label={(i) => i.query}
+                  color={ORANGE}
+                  track="#f6efe3"
+                  limit={5}
+                  empty="Ninguna búsqueda se quedó sin resultado en este rango: buena señal."
+                />
+              ) : (
+                <ProOnly />
+              )}
+            </Panel>
+            <Panel title="Lo que se mandó al vendedor" desc="Lo que el asistente pasó a un vendedor por ser un problema complejo.">
+              <BarList
+                items={data.handoff_topics}
+                label={(i) => i.query}
+                color={NAVY}
+                limit={5}
+                empty="El asistente no mandó a nadie con un vendedor en este rango."
+              />
+            </Panel>
+          </Grupo>
+
+          <Grupo title="¿Qué terminan comprando?" desc="Productos que el asistente mostró en el chat.">
+            <Panel title="Más agregados al carrito" desc="Veces que se agregó.">
+              {adv ? (
+                <BarList items={data.top_cart_adds ?? []} label={(i) => i.name} color={GREEN} limit={5} empty="Nadie agregó nada al carrito en este rango." />
+              ) : (
+                <ProOnly />
+              )}
+            </Panel>
+            <Panel title="Se mostraron pero no se agregaron" desc="Al cliente no le convenció. Revisa precio o presentación.">
+              {adv ? (
+                <BarList
+                  items={data.shown_not_added ?? []}
+                  label={(i) => i.name}
+                  color={ORANGE}
+                  track="#f6efe3"
+                  limit={5}
+                  empty="Todo lo que se mostró también se agregó al carrito: buena señal."
+                />
+              ) : (
+                <ProOnly />
+              )}
+            </Panel>
+          </Grupo>
+
+          <Grupo title="¿Cuándo te escriben?" desc="Úsalo para saber cuándo tener a alguien atento al mostrador.">
+            <Panel title="Horas con más mensajes" desc="Mensajes de clientes por día y hora.">
+              <PeakHoursHeatmap items={data.peak_hours} />
+            </Panel>
+            <Panel title="Conversaciones por día" desc="Cada conversación puede tener varios mensajes.">
+              <VolumeLegend />
+              <VolumeChart items={data.volume} />
+            </Panel>
+          </Grupo>
+
+          <section className="flex flex-col gap-4">
+            <div className="flex flex-col gap-0.5">
+              <h2 className="m-0 text-xl font-bold">Detalle de ventas y atención</h2>
+              <p className="m-0 text-sm text-rd-sub">
+                «Creadas» = lo que el cliente pidió. «Completadas» = lo que el mostrador cerró en el tablero. Si hay mucha diferencia, revisa
+                que se estén cerrando las órdenes.
+              </p>
+            </div>
+            {adv && os && at ? (
+              <div className={cn(rdCard, "overflow-x-auto")}>
+                <table className="w-full min-w-[420px] border-collapse text-[15px]">
+                  <thead>
+                    <tr className="border-b border-rd-div text-left text-[13px] font-semibold text-rd-sub">
+                      <th className="px-6 py-3 font-semibold" />
+                      <th className="px-6 py-3 text-right font-semibold">Creadas</th>
+                      <th className="px-6 py-3 text-right font-semibold">Completadas</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(
+                      [
+                        ["Órdenes", String(os.orders_created), String(os.orders_completed)],
+                        ["Ventas", money(os.sales_created), money(os.sales_completed)],
+                        ["Ticket promedio", money(os.ticket_created), money(os.ticket_completed)],
+                      ] as const
+                    ).map(([k, a, b]) => (
+                      <tr key={k} className="border-b border-rd-div">
+                        <td className="px-6 py-4">{k}</td>
+                        <td className="px-6 py-4 text-right font-bold">{a}</td>
+                        <td className="px-6 py-4 text-right font-bold">{b}</td>
+                      </tr>
+                    ))}
+                    <tr>
+                      <td className="px-6 py-4">Tiempo de atención</td>
+                      <td colSpan={2} className="px-6 py-4 text-right text-rd-sub">
+                        <b className="text-rd-ink">{duration(at.median_seconds)}</b> normalmente (mediana) · {duration(at.avg_seconds)} en promedio
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className={cn(rdCard, "p-5")}>
+                <ProOnly />
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </>
   );
 }

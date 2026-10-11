@@ -7,6 +7,12 @@ import { apiDelete, apiPut, apiUpload } from "@/lib/api";
 // estas acciones corren en el server (donde está el access token) y reenvían al
 // backend, igual que /admin/catalogo (M3).
 
+// Rediseño 2026-10: lo que antes vivía todo en Marca ahora está repartido en Marca, Tiendas y en
+// línea, y Pagos y facturas; al guardar se refresca todo el panel del tenant, no una sola pantalla.
+export async function revalidar(tenantId?: string) {
+  revalidatePath(tenantId ? `/superadmin/${tenantId}` : "/admin", "layout");
+}
+
 export type Branding = {
   brand_logo_url: string | null;
   brand_accent: string;
@@ -23,7 +29,7 @@ export type ColorFields = Pick<Branding, "brand_accent" | "brand_navbar_bg" | "b
 export async function updateBranding(fields: Partial<ColorFields & { brand_slogan: string }>, tenantId?: string): Promise<Branding> {
   const qs = tenantId ? `?tenant_id=${tenantId}` : "";
   const r = await apiPut<Branding>(`/api/branding${qs}`, fields);
-  revalidatePath(tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca");
+  await revalidar(tenantId);
   return r;
 }
 
@@ -43,7 +49,7 @@ export async function uploadLogo(fd: FormData, tenantId?: string): Promise<LogoR
   if (status >= 400) {
     return { status, error: String((data as { detail?: unknown })?.detail ?? status) };
   }
-  revalidatePath(tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca");
+  await revalidar(tenantId);
   return { status, brand_logo_url: (data as Branding).brand_logo_url ?? undefined };
 }
 
@@ -62,7 +68,7 @@ export async function saveNetPayKey(secretKey: string, tenantId?: string): Promi
   const qs = tenantId ? `?tenant_id=${tenantId}` : "";
   try {
     const r = await apiPut<{ netpay_key_hint: string }>(`/api/branding/netpay${qs}`, { secret_key: secretKey });
-    revalidatePath(tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca");
+    await revalidar(tenantId);
     return { ok: true, hint: r.netpay_key_hint };
   } catch (e) {
     return { ok: false, message: detail(e) };
@@ -75,7 +81,7 @@ export async function saveInvoice(enabled: boolean, tenantId?: string): Promise<
   const qs = tenantId ? `?tenant_id=${tenantId}` : "";
   try {
     await apiPut(`/api/branding/invoice${qs}`, { enabled });
-    revalidatePath(tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca");
+    await revalidar(tenantId);
     return { ok: true, hint: null };
   } catch (e) {
     return { ok: false, message: detail(e) };
@@ -91,7 +97,7 @@ export async function saveStorePayment(
   const qs = tenantId ? `?tenant_id=${tenantId}` : "";
   try {
     await apiPut(`/api/branding/stores/${storeId}/payment${qs}`, { enabled, provider });
-    revalidatePath(tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca");
+    await revalidar(tenantId);
     return { ok: true, hint: null };
   } catch (e) {
     return { ok: false, message: detail(e) };
@@ -102,7 +108,7 @@ export async function saveStoreOrders(storeId: string, enabled: boolean, tenantI
   const qs = tenantId ? `?tenant_id=${tenantId}` : "";
   try {
     await apiPut(`/api/branding/stores/${storeId}/orders${qs}`, { enabled });
-    revalidatePath(tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca");
+    await revalidar(tenantId);
     return { ok: true, hint: null };
   } catch (e) {
     return { ok: false, message: detail(e) };
@@ -113,7 +119,7 @@ export async function removeNetPayKey(tenantId?: string): Promise<NetPayResult> 
   const qs = tenantId ? `?tenant_id=${tenantId}` : "";
   try {
     await apiDelete(`/api/branding/netpay${qs}`);
-    revalidatePath(tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca");
+    await revalidar(tenantId);
     return { ok: true, hint: null };
   } catch (e) {
     return { ok: false, message: detail(e) };

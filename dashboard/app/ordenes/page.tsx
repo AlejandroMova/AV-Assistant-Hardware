@@ -1,6 +1,7 @@
 import { apiGet } from "@/lib/api";
 import { faltaOperador } from "@/components/orders-actions";
 import { OrdersBoard } from "@/components/orders-board";
+import { RdPage } from "@/components/rd";
 
 export const dynamic = "force-dynamic";
 
@@ -19,9 +20,8 @@ export default async function OrdenesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-7xl px-6 py-8 sm:px-8">
-      <h1 className="mb-6 font-display text-2xl font-semibold tracking-tight text-foreground">Órdenes</h1>
+    <RdPage wide>
       <OrdersBoard me={email} isAdmin={false} sinOperador={sinOperador} />
-    </div>
+    </RdPage>
   );
 }

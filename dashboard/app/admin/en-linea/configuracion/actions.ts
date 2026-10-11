@@ -34,7 +34,8 @@ export async function saveOnlineSettings(
       privacy_url: txt("privacy_url") || null,
       welcome_subtitle: txt("welcome_subtitle") || null,
     });
-    revalidatePath(tenantId ? `/superadmin/${tenantId}/en-linea` : "/admin/en-linea/configuracion");
+    // Marca (nombre y bienvenida) y Tiendas y en línea guardan con este mismo PUT.
+    revalidatePath(tenantId ? `/superadmin/${tenantId}` : "/admin", "layout");
     return { ok: true, message: "Guardado. Los cambios llegan al asistente en aproximadamente un minuto." };
   } catch (e) {
     const msg = String(e);

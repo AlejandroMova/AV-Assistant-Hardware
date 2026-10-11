@@ -39,8 +39,7 @@ export default async function SuperadminLayout({ children }: { children: React.R
   return (
     <DashboardShell
       role="superadmin"
-      groupLabel="Superadmin"
-      items={NAV}
+      groups={[{ title: "Superadmin", items: NAV }]}
       userEmail={email}
       userRole={role}
     >

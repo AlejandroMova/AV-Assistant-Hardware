@@ -13,7 +13,8 @@ const money = (n: number | null) =>
 // Buscador de SKUs del cupón: al escribir salen los productos cuyo SKU EMPIEZA con
 // el texto. Lo elegido viaja en el hidden `skus`, separado por coma. Para limpiarlo
 // (otra tienda, cupón creado) el formulario lo vuelve a montar con otra `key`.
-export function SkuPicker({ products }: { products: CouponProduct[] }) {
+// `inputClassName`: Campañas (rediseño 2026-10) le pone su estilo al campo; Cupones no lo pasa.
+export function SkuPicker({ products, inputClassName }: { products: CouponProduct[]; inputClassName?: string }) {
   const [text, setText] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
 
@@ -43,6 +44,7 @@ export function SkuPicker({ products }: { products: CouponProduct[] }) {
           placeholder="Escribe el SKU…"
           autoComplete="off"
           aria-label="Buscar producto por SKU"
+          className={inputClassName}
         />
         {options.length > 0 && (
           <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-md border bg-popover shadow-md">
