@@ -489,9 +489,13 @@ con el logo del tenant (sin logo: el nombre de la tienda en texto), el slogan en
 tipográficas (las agrega el front si el texto no las trae; sin slogan no hay línea) y Polito con
 "¡Hola! Soy Polito" (fijo) + `welcome_subtitle` de la tienda o, vacío, "Te ayudo a resolver tu
 proyecto y encontrar qué comprar." (el mismo en sucursal y en línea). El texto de bienvenida
-(`welcome_subtitle`, por tienda) lo editan admin y superadmin en Marca → «Perfil de la tienda»
-(`PUT /api/stores/{id}/profile`; decisión del usuario: antes era solo del superadmin, en «Ajustes
-del asistente», donde ahora solo quedan las instrucciones especiales). Si el formulario no manda
+(`welcome_subtitle`, por tienda) lo editan admin y superadmin: el de cada sucursal en Marca →
+«Perfil de la tienda» (`PUT /api/stores/{id}/profile`), el del en línea en «Configurar en línea»
+(`PUT /api/online/settings`; Marca no muestra el en línea). Decisión del usuario: antes era solo
+del superadmin, en «Ajustes del asistente», donde ahora solo quedan las instrucciones especiales.
+«Configurar en línea» (y la página del en línea del superadmin) también trae la sección «Chat»:
+colores, logo y slogan con la vista previa del chat en línea (`chat-branding.tsx`, reusa
+`BrandingForm`). Son los mismos del tenant que en Marca (decisión del usuario: iguales para todo). Si el formulario no manda
 el campo (Cotizaciones), no se toca; vacío lo borra. Tiene que ser solo la ayuda: si empieza con
 "Hola, soy Polito" se repite con el saludo fijo. El campo del slogan en Marca va sin texto de
 ejemplo (decisión del usuario: se confundía con un slogan ya guardado). Abajo, los mismos atajos.
@@ -500,7 +504,7 @@ tenant como el logo (`tenants.brand_slogan`, migración 028, máximo 80, recomen
 admin y superadmin en Marca → «Logo y slogan» (`PUT /api/branding`) y llega como `slogan` en
 `/public/config`. La tarjeta usa solo neutros. Pendiente a propósito (decisión del usuario): la caja
 blanca para logos con fondo blanco (`logoNeedsPlate` del handoff), solo si un logo real se ve mal.
-`test_slogan` y `test_texto_de_bienvenida` lo fijan. **Colores por tenant, sin campos nuevos** (decisión del usuario): casco = acento, círculo =
+`test_slogan`, `test_texto_de_bienvenida` y `test_texto_de_bienvenida_en_linea` lo fijan. **Colores por tenant, sin campos nuevos** (decisión del usuario): casco = acento, círculo =
 fondo de la barra; la cresta, el ala, los ojos y las pupilas se calculan por contraste (cresta
 blanca en header oscuro, casi negra en claro). `politoColors` acepta `secondary`/`ink` opcionales
 que `/public/config` no manda; agregarlos sería una columna en `tenants`. Se arma una vez en

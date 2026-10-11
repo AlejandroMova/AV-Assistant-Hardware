@@ -28,6 +28,7 @@ export type OnlineSettings = {
   contact_phone: string | null;
   hours: string | null;
   privacy_url: string | null;
+  welcome_subtitle: string | null;
   slug: string;
   pay_link: boolean;
   sucursales: { id: string; name: string }[];
@@ -84,6 +85,9 @@ export function OnlineSettingsForm({ s, tenantId }: { s: OnlineSettings; tenantI
           </Campo>
           <Campo label="A qué se dedica el negocio y a quién le vende" hint="El asistente lo usa para entender qué preguntas atender.">
             <Textarea name="description" rows={3} maxLength={2000} defaultValue={s.description ?? ""} />
+          </Campo>
+          <Campo label="Texto de bienvenida del chat" hint="Sale junto a Polito al abrir el chat en línea. Vacío = «Te ayudo a resolver tu proyecto y encontrar qué comprar.»">
+            <Input name="welcome_subtitle" maxLength={200} defaultValue={s.welcome_subtitle ?? ""} />
           </Campo>
           <Campo label="Zona horaria" hint="Fechas de los pedidos, tiempos de entrega, analítica y vencimiento de cupones.">
             <select name="timezone" defaultValue={s.timezone} className={selectClass}>

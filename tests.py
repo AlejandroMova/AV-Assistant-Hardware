@@ -1666,6 +1666,36 @@ def test_texto_de_bienvenida():
         db.query_one, catalog_routes._owned_store = real_q, real_o
 
 
+def test_texto_de_bienvenida_en_linea():
+    """El en línea guarda su texto de bienvenida en «Configurar en línea» (online_routes); vacío
+    lo borra y el chat usa su texto de siempre."""
+    import db, online_routes
+
+    llamadas = []
+
+    async def query_one(sql, params=()):
+        llamadas.append(params)
+        return {}
+
+    async def online(user, tenant_id):
+        return {"id": "on-1", "tenant_id": "t1"}
+
+    base = dict(name="X en línea", timezone="America/Mexico_City", catalog_mode="propio", pickup_mode="elige",
+                pickup_days_min=0, pickup_days_max=1, shipping_enabled=False, shipping_cost=0,
+                shipping_days_min=2, shipping_days_max=5)
+    real_q, real_o = db.query_one, online_routes._online
+    db.query_one, online_routes._online = query_one, online
+    i = online_routes.CAMPOS.index("welcome_subtitle")
+    try:
+        for valor, esperado in (("  Pregúntame por un producto. ", "Pregúntame por un producto."), ("", None)):
+            llamadas.clear()
+            body = online_routes.OnlineSettingsIn(**base, welcome_subtitle=valor)
+            asyncio.run(online_routes.put_settings(body, {"role": "admin", "tenant_id": "t1"}, None))
+            assert llamadas[0][i] == esperado, llamadas[0][i]
+    finally:
+        db.query_one, online_routes._online = real_q, real_o
+
+
 def test_tomar_con_operador():
     """Correo compartido (schema/026_operadores.sql): si el correo tiene nombres, tomar sin uno
     de la lista es 409 (el admin pudo renombrarlo o borrarlo); sin nombres guardados, se toma
@@ -3140,4 +3170,5 @@ if __name__ == "__main__":
     test_tomar_con_operador()
     test_slogan()
     test_texto_de_bienvenida()
+    test_texto_de_bienvenida_en_linea()
     print("todo OK")

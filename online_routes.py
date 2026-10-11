@@ -3,7 +3,8 @@
 
 La fila es la `kind='online'` de `stores` (la crea admin_routes.set_online). Aquí se edita lo
 que el cliente ve y el asistente sabe: de dónde sale el catálogo, dónde se recoge, si hay
-envío y cuánto cuesta, los tiempos de entrega, contacto, horario y aviso de privacidad. El
+envío y cuánto cuesta, los tiempos de entrega, contacto, horario, aviso de privacidad y el texto
+de bienvenida del chat (los colores, el logo y el slogan son del tenant: branding_routes). El
 nombre, la descripción y la zona horaria van por el mismo PUT. Como el resto, tarda hasta
 60 s en llegar al chat (caché de load_store_by_token).
 """
@@ -24,6 +25,7 @@ CAMPOS = (
     "name", "description", "timezone", "catalog_mode", "catalog_store_id", "pickup_mode", "pickup_store_id",
     "pickup_days_min", "pickup_days_max", "shipping_enabled", "shipping_cost", "free_shipping_from",
     "shipping_days_min", "shipping_days_max", "shipping_coverage", "contact_phone", "hours", "privacy_url",
+    "welcome_subtitle",
 )
 
 
@@ -46,6 +48,8 @@ class OnlineSettingsIn(BaseModel):
     contact_phone: str | None = Field(None, max_length=40)
     hours: str | None = Field(None, max_length=300)
     privacy_url: str | None = Field(None, max_length=500, pattern=r"^(https?://\S+)?$")
+    # Texto junto a Polito en la bienvenida del chat en línea; vacío = el de siempre de chat.html.
+    welcome_subtitle: str | None = Field(None, max_length=200)
 
     @model_validator(mode="after")
     def _coherente(self):
@@ -103,7 +107,7 @@ async def put_settings(
         if len(ok) != len(elegidas):
             raise HTTPException(400, "esa sucursal no es de tu cuenta")
     valores = body.model_dump()
-    for k in ("description", "shipping_coverage", "contact_phone", "hours", "privacy_url"):
+    for k in ("description", "shipping_coverage", "contact_phone", "hours", "privacy_url", "welcome_subtitle"):
         valores[k] = (valores[k] or "").strip() or None
     sets = ", ".join(f"{k} = %s" for k in CAMPOS)
     return await db.query_one(
