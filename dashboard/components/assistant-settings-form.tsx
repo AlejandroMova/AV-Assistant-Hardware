@@ -4,7 +4,6 @@ import { useState } from "react";
 import { Bot } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { updateAssistantSettings, type StoreProfile } from "./store-profile-actions";
@@ -37,18 +36,6 @@ export function AssistantSettingsForm({ store, paths }: { store: StoreProfile; p
       </CardHeader>
       <CardContent>
         <form action={onSubmit} className="grid gap-3">
-          <div className="grid gap-1.5">
-            <Label htmlFor={`sub-${store.id}`} className="font-normal text-muted-foreground">
-              Subtítulo de bienvenida del chat (vacío = el de siempre)
-            </Label>
-            <Input
-              id={`sub-${store.id}`}
-              name="welcome_subtitle"
-              maxLength={200}
-              defaultValue={store.welcome_subtitle ?? ""}
-              placeholder="ej. Pregúntame por un producto y te digo si lo tenemos. Lo pides en el mostrador."
-            />
-          </div>
           <div className="grid gap-1.5">
             <Label htmlFor={`req-${store.id}`} className="font-normal text-muted-foreground">
               Instrucciones especiales para el asistente (van al final del prompt)

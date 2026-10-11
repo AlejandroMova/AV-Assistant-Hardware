@@ -9,7 +9,7 @@ Ruteo: /api/stores/{id}/... — el id se valida contra el tenant del usuario
 (_owned_store). Un admin solo toca sus tiendas; un superadmin, cualquiera.
 `catalog_source` es solo una etiqueta ('csv' | 'api') — no guarda el archivo.
 
-PUT /{sid}/profile (Q0b) edita description + store_map. Vive en este módulo, y no
+PUT /{sid}/profile (Q0b) edita description + store_map + el texto de bienvenida del chat. Vive en este módulo, y no
 en admin_routes, por dos razones: admin_routes cuelga entero de require_superadmin
 y esto lo edita el ADMIN, y el prefijo /api/stores con _owned_store ya resuelve
 exactamente el chequeo de propiedad que hace falta.
@@ -160,7 +160,8 @@ async def list_stores(user: dict = Depends(auth.current_user)):
     # /admin/impresos — json_agg trae la lista completa en el mismo roundtrip,
     # igual que item_count de abajo; '[]' si la tienda todavía no tiene ninguno.
     return await db.query(
-        "SELECT s.id, s.name, s.kind, s.location, s.description, s.store_map, s.timezone, t.name AS tenant,"
+        "SELECT s.id, s.name, s.kind, s.location, s.description, s.store_map, s.timezone, s.welcome_subtitle,"
+        "       t.name AS tenant,"
         "       s.catalog_source, s.catalog_updated_at,"
         "       (SELECT count(*) FROM catalog_items c WHERE c.store_id = s.id) AS item_count,"
         "       COALESCE((SELECT json_agg(json_build_object("
@@ -193,13 +194,17 @@ class StoreProfileIn(BaseModel):
     store_map: str | None = Field(None, max_length=5000)
     # Zona IANA (America/Chihuahua). None = no cambia, como name.
     timezone: str | None = None
+    # Texto junto a Polito en la bienvenida del chat. Si no viene, no cambia (Cotizaciones
+    # usa este mismo endpoint y no lo manda); "" lo borra y el chat usa su texto de siempre.
+    welcome_subtitle: str | None = Field(None, max_length=200)
 
 
 @router.put("/{store_id}/profile")
 async def update_profile(
     store_id: str, body: StoreProfileIn, user: dict = Depends(auth.current_user)
 ):
-    """Q0b — description (qué es el negocio) y store_map (los pasillos). Una sola
+    """Q0b — description (qué es el negocio), store_map (los pasillos) y el texto de
+    bienvenida del chat (welcome_subtitle, antes solo del superadmin). Una sola
     ruta para admin y superadmin: _owned_store ya distingue (un admin solo sus
     tiendas, el superadmin cualquiera).
 
@@ -209,11 +214,14 @@ async def update_profile(
     await _owned_store(store_id, user)
     if body.timezone is not None and body.timezone not in available_timezones():
         raise HTTPException(400, "zona horaria no válida")
+    con_subtitulo = "welcome_subtitle" in body.model_fields_set
     row = await db.query_one(
         "UPDATE stores SET name = COALESCE(%s, name), description = %s, store_map = %s,"
-        " timezone = COALESCE(%s, timezone)"
-        " WHERE id = %s RETURNING id, name, description, store_map, timezone",
-        (body.name, body.description, body.store_map, body.timezone, store_id),
+        " timezone = COALESCE(%s, timezone),"
+        " welcome_subtitle = CASE WHEN %s THEN %s ELSE welcome_subtitle END"
+        " WHERE id = %s RETURNING id, name, description, store_map, timezone, welcome_subtitle",
+        (body.name, body.description, body.store_map, body.timezone,
+         con_subtitulo, (body.welcome_subtitle or "").strip() or None, store_id),
     )
     return row
 

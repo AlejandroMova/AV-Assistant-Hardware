@@ -1630,6 +1630,42 @@ def test_slogan():
         db.load_store_by_token = real
 
 
+def test_texto_de_bienvenida():
+    """El texto de bienvenida (stores.welcome_subtitle) lo edita el admin en el perfil de la
+    tienda. Guardar el perfil sin el campo (Cotizaciones) no lo toca, "" lo borra, y guardar
+    las instrucciones especiales del superadmin tampoco lo toca."""
+    import admin_routes, catalog_routes, db
+
+    llamadas = []
+
+    async def query_one(sql, params=()):
+        llamadas.append((sql, params))
+        return {}
+
+    async def owned(store_id, user):
+        return {}
+
+    real_q, real_o = db.query_one, catalog_routes._owned_store
+    db.query_one, catalog_routes._owned_store = query_one, owned
+    user = {"role": "admin", "tenant_id": "t1"}
+    try:
+        def perfil(**kw):
+            llamadas.clear()
+            asyncio.run(catalog_routes.update_profile("s1", catalog_routes.StoreProfileIn(**kw), user))
+            sql, params = llamadas[0]
+            return params[4:6]  # (¿viene el campo?, valor)
+
+        assert perfil(description="x") == (False, None), "sin el campo no se toca"
+        assert perfil(welcome_subtitle="  Pregúntame por un producto. ") == (True, "Pregúntame por un producto.")
+        assert perfil(welcome_subtitle="") == (True, None), "vacío lo borra"
+
+        llamadas.clear()
+        asyncio.run(admin_routes.update_assistant_settings("s1", admin_routes.AssistantSettingsIn(special_request="x")))
+        assert "welcome_subtitle" not in llamadas[0][0], "las instrucciones especiales no tocan el texto"
+    finally:
+        db.query_one, catalog_routes._owned_store = real_q, real_o
+
+
 def test_tomar_con_operador():
     """Correo compartido (schema/026_operadores.sql): si el correo tiene nombres, tomar sin uno
     de la lista es 409 (el admin pudo renombrarlo o borrarlo); sin nombres guardados, se toma
@@ -3103,4 +3139,5 @@ if __name__ == "__main__":
     test_factura_no_llega_a_claude()
     test_tomar_con_operador()
     test_slogan()
+    test_texto_de_bienvenida()
     print("todo OK")

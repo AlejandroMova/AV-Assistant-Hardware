@@ -85,6 +85,20 @@ export function StoreProfileForm({
               placeholder="ej. Distribuidor de tornillería industrial para contratistas en Houston, TX."
             />
           </div>
+          {/* Junto a Polito en la bienvenida del chat; Cotizaciones (showMap=false) no tiene chat. */}
+          {showMap && (
+            <div className="grid gap-1.5">
+              <Label htmlFor={`sub-${store.id}`} className="font-normal text-muted-foreground">
+                Texto de bienvenida del chat (vacío = «Te ayudo a resolver tu proyecto y encontrar qué comprar.»)
+              </Label>
+              <Input
+                id={`sub-${store.id}`}
+                name="welcome_subtitle"
+                maxLength={200}
+                defaultValue={store.welcome_subtitle ?? ""}
+              />
+            </div>
+          )}
           <div className="grid gap-1.5">
             <Label htmlFor={`tz-${store.id}`} className="font-normal text-muted-foreground">
               Zona horaria

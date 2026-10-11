@@ -14,9 +14,9 @@ export type StoreProfile = {
   store_map: string | null;
   timezone: string;
   kind?: "tienda" | "online"; // M14
-  // Solo vienen de GET /api/admin/tenants/{tid}/stores (superadmin).
+  welcome_subtitle?: string | null; // texto junto a Polito en la bienvenida del chat
+  // Solo viene de GET /api/admin/tenants/{tid}/stores (superadmin).
   special_request?: string | null;
-  welcome_subtitle?: string | null;
 };
 
 // paths: qué pantallas revalidar tras guardar — distinto según quién llama
@@ -31,6 +31,8 @@ export async function updateStoreProfile(
     description: formData.get("description") || null,
     store_map: formData.get("store_map") || null,
     timezone: formData.get("timezone") || null,
+    // Sin el campo en el formulario (Cotizaciones) no se manda y el backend no lo toca.
+    welcome_subtitle: formData.has("welcome_subtitle") ? formData.get("welcome_subtitle") : undefined,
   });
   for (const p of paths) revalidatePath(p);
   return r;
@@ -44,7 +46,6 @@ export async function updateAssistantSettings(
 ): Promise<void> {
   await apiPut(`/api/admin/stores/${storeId}/assistant`, {
     special_request: formData.get("special_request") || null,
-    welcome_subtitle: formData.get("welcome_subtitle") || null,
   });
   for (const p of paths) revalidatePath(p);
 }

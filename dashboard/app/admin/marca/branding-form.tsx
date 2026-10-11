@@ -184,7 +184,6 @@ export function BrandingForm({
               value={slogan}
               onChange={(e) => setSlogan(e.target.value)}
               maxLength={80}
-              placeholder="Todo para construir tu hogar"
               className="mt-1.5"
             />
             <p className="mt-1 text-xs text-muted-foreground">

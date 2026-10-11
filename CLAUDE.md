@@ -488,13 +488,19 @@ etiqueta de cada turno e indicador de escritura (24 px), `<title>` y favicon.
 con el logo del tenant (sin logo: el nombre de la tienda en texto), el slogan entre comillas
 tipográficas (las agrega el front si el texto no las trae; sin slogan no hay línea) y Polito con
 "¡Hola! Soy Polito" (fijo) + `welcome_subtitle` de la tienda o, vacío, "Te ayudo a resolver tu
-proyecto y encontrar qué comprar." (el mismo en sucursal y en línea). Abajo, los mismos atajos.
+proyecto y encontrar qué comprar." (el mismo en sucursal y en línea). El texto de bienvenida
+(`welcome_subtitle`, por tienda) lo editan admin y superadmin en Marca → «Perfil de la tienda»
+(`PUT /api/stores/{id}/profile`; decisión del usuario: antes era solo del superadmin, en «Ajustes
+del asistente», donde ahora solo quedan las instrucciones especiales). Si el formulario no manda
+el campo (Cotizaciones), no se toca; vacío lo borra. Tiene que ser solo la ayuda: si empieza con
+"Hola, soy Polito" se repite con el saludo fijo. El campo del slogan en Marca va sin texto de
+ejemplo (decisión del usuario: se confundía con un slogan ya guardado). Abajo, los mismos atajos.
 Desaparece con el primer mensaje; en la conversación no salen logo ni slogan. El slogan es por
 tenant como el logo (`tenants.brand_slogan`, migración 028, máximo 80, recomendado 60): lo editan
 admin y superadmin en Marca → «Logo y slogan» (`PUT /api/branding`) y llega como `slogan` en
 `/public/config`. La tarjeta usa solo neutros. Pendiente a propósito (decisión del usuario): la caja
 blanca para logos con fondo blanco (`logoNeedsPlate` del handoff), solo si un logo real se ve mal.
-`test_slogan` lo fija. **Colores por tenant, sin campos nuevos** (decisión del usuario): casco = acento, círculo =
+`test_slogan` y `test_texto_de_bienvenida` lo fijan. **Colores por tenant, sin campos nuevos** (decisión del usuario): casco = acento, círculo =
 fondo de la barra; la cresta, el ala, los ojos y las pupilas se calculan por contraste (cresta
 blanca en header oscuro, casi negra en claro). `politoColors` acepta `secondary`/`ink` opcionales
 que `/public/config` no manda; agregarlos sería una columna en `tenants`. Se arma una vez en
@@ -764,7 +770,7 @@ Dudas frecuentes al pensar en más de una tienda bajo un solo backend (hoy solo 
 
 **¿Cómo se le dice idioma/nombre de tienda sin romper el cache?** `SYSTEM_GENERIC` + `SYSTEM_STORE` (arriba) ya están separados para esto: el genérico es idéntico para toda tienda futura, el de perfil es chico y propio de cada una. El día que haya tienda #2 bajo un backend multi-tenant real, su primer request solo paga cache-write del `SYSTEM_STORE` (chico) — el `SYSTEM_GENERIC` ya lo escribió la tienda #1 y se lee. Esto asume que `store_name`/`store_map`/etc. se resuelven una sola vez por tienda (hoy: al importar el módulo) y no se recalculan en cada request — si en algún momento se vuelven dinámicos por request, hay que seguir garantizando bytes idénticos entre requests de la misma tienda, o cada llamada paga escritura y nunca lee.
 
-**Tercer bloque opcional: `<special_client_request>`** (`agent.build_special_request`, espejo `SYSTEM_SPECIAL_REQUEST` en `main.ipynb`). Instrucciones propias de una tienda (columna `stores.special_request`, solo las edita el superadmin en `/superadmin/[tid]/marca` → "Ajustes del asistente", vía `PUT /api/admin/stores/{sid}/assistant`). Va AL FINAL del `system`, con su propio `cache_control`, y solo si hay texto. Gana sobre las reglas generales cuando chocan, excepto `<grounding>` y `<scope_and_safety>`. En esa misma tarjeta está `welcome_subtitle`: el subtítulo de bienvenida del chat (`/public/config` → `subtitle`; vacío = el default de `chat.html`), para tiendas donde todo se pide en mostrador. Máximo de breakpoints de caché: 4. `agent.py` usa 3; el notebook usa 4 (su `chat()` le pone uno al último tool), así que no cabe un bloque más sin quitar otro.
+**Tercer bloque opcional: `<special_client_request>`** (`agent.build_special_request`, espejo `SYSTEM_SPECIAL_REQUEST` en `main.ipynb`). Instrucciones propias de una tienda (columna `stores.special_request`, solo las edita el superadmin en `/superadmin/[tid]/marca` → "Ajustes del asistente", vía `PUT /api/admin/stores/{sid}/assistant`). Va AL FINAL del `system`, con su propio `cache_control`, y solo si hay texto. Gana sobre las reglas generales cuando chocan, excepto `<grounding>` y `<scope_and_safety>`. El texto de bienvenida del chat (`welcome_subtitle`) ya no está ahí: desde 2026-10-10 lo editan admin y superadmin en «Perfil de la tienda» (ver "Tarjeta de tienda"). Máximo de breakpoints de caché: 4. `agent.py` usa 3; el notebook usa 4 (su `chat()` le pone uno al último tool), así que no cabe un bloque más sin quitar otro.
 
 **¿Alcanza hoy para que el caching haga algo?** Sí (ver "Tecnología / arquitectura" arriba) — `system + tools` ya pasó el piso de 4096 tokens de Haiku 4.5 según creció `SYSTEM_GENERIC`. Con Sonnet 5 (1024) y Haiku 5.5 (512) el piso es aún más bajo, así que cachea en cualquiera de los modelos.
 
