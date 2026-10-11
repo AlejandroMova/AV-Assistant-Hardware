@@ -918,6 +918,10 @@
     padding: 10px 0 4px;
   }
 
+  /* Zona para arrastrar la hoja hacia abajo (swipeToClose): sin esto el navegador se queda el gesto. */
+  .sheet-handle, .sheet-header, .sheet-bar { touch-action: none; }
+  .sheet-handle { cursor: grab; }
+
   .sheet-handle span {
     width: 36px;
     height: 5px;
@@ -2761,6 +2765,44 @@
     openCartDialog();
   });
   cartNextBtn.addEventListener("click", openCheckout);
+
+  // Hojas inferiores: arrastrar hacia abajo desde la barrita o el encabezado las cierra, como en
+  // iOS. Un arrastre corto y lento regresa la hoja a su lugar. Los botones del encabezado (✕, ‹)
+  // no arrancan el arrastre: con el pointer capture, su click se perdería.
+  function swipeToClose(dialog) {
+    let startY = null, dy = 0, t0 = 0;
+    dialog.querySelectorAll(".sheet-handle, .sheet-header, .sheet-bar").forEach((zona) => {
+      zona.addEventListener("pointerdown", (e) => {
+        if (e.target.closest("button, a, input")) return;
+        startY = e.clientY;
+        dy = 0;
+        t0 = e.timeStamp;
+        zona.setPointerCapture(e.pointerId);
+        dialog.style.transition = "none"; // la hoja sigue al dedo sin retraso
+      });
+      zona.addEventListener("pointermove", (e) => {
+        if (startY === null) return;
+        dy = Math.max(0, e.clientY - startY);
+        dialog.style.transform = `translateY(${dy}px)`;
+      });
+      const soltar = (e) => {
+        if (startY === null) return;
+        startY = null;
+        dialog.style.transition = "";
+        // ponytail: umbrales a ojo (100 px, o un jalón rápido de 30 px); ajustar si se siente duro.
+        const rapido = dy / Math.max(1, e.timeStamp - t0) > 0.5;
+        if (dy > 100 || (rapido && dy > 30)) {
+          dialog.style.transform = "translateY(100%)";
+          setTimeout(() => { dialog.close(); dialog.style.transform = ""; }, 250);
+        } else {
+          dialog.style.transform = "";
+        }
+      };
+      zona.addEventListener("pointerup", soltar);
+      zona.addEventListener("pointercancel", soltar);
+    });
+  }
+  [cartDialog, couponDialog, checkoutDialog].forEach(swipeToClose);
 
   // Nombre de la sucursal de recogida, para los mensajes y el ticket.
   function sucursalDe(id) {
