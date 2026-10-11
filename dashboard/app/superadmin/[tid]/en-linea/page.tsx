@@ -5,7 +5,6 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ChatBranding } from "@/app/admin/en-linea/configuracion/chat-branding";
 import { OnlineSettingsForm, type OnlineSettings } from "@/app/admin/en-linea/configuracion/form";
 import { updateOnline } from "../../actions";
 
@@ -106,7 +105,6 @@ export default async function TenantEnLinea({ params }: { params: { tid: string 
       {tenant && !tenant.online_enabled && (
         <p className="text-sm text-muted-foreground">Actívalo para configurar catálogo, recogida y envíos.</p>
       )}
-      {settings && <ChatBranding tenantId={tid} />}
       {settings && <OnlineSettingsForm s={settings} tenantId={tid} />}
     </div>
   );

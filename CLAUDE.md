@@ -492,10 +492,9 @@ proyecto y encontrar qué comprar." (el mismo en sucursal y en línea). El texto
 (`welcome_subtitle`, por tienda) lo editan admin y superadmin: el de cada sucursal en Marca →
 «Perfil de la tienda» (`PUT /api/stores/{id}/profile`), el del en línea en «Configurar en línea»
 (`PUT /api/online/settings`; Marca no muestra el en línea). Decisión del usuario: antes era solo
-del superadmin, en «Ajustes del asistente», donde ahora solo quedan las instrucciones especiales.
-«Configurar en línea» (y la página del en línea del superadmin) también trae la sección «Chat»:
-colores, logo y slogan con la vista previa del chat en línea (`chat-branding.tsx`, reusa
-`BrandingForm`). Son los mismos del tenant que en Marca (decisión del usuario: iguales para todo). Si el formulario no manda
+del superadmin, en «Ajustes del asistente», donde ahora solo quedan las instrucciones especiales. Colores, logo y slogan
+se editan solo en Marca y son los mismos para sucursales y en línea (decisión del usuario: nada de
+eso en «Configurar en línea»). Si el formulario no manda
 el campo (Cotizaciones), no se toca; vacío lo borra. Tiene que ser solo la ayuda: si empieza con
 "Hola, soy Polito" se repite con el saludo fijo. El campo del slogan en Marca va sin texto de
 ejemplo (decisión del usuario: se confundía con un slogan ya guardado). Abajo, los mismos atajos.

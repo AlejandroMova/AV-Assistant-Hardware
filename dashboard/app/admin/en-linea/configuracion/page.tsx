@@ -1,7 +1,6 @@
 import { Settings2 } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { ChatBranding } from "./chat-branding";
 import { OnlineSettingsForm, type OnlineSettings } from "./form";
 
 export const dynamic = "force-dynamic";
@@ -38,7 +37,6 @@ export default async function ConfigEnLineaPage() {
             </a>{" "}
             · {s.conversaciones} conversaciones este mes{s.conv_limit ? ` de ${s.conv_limit}` : ""}
           </p>
-          <ChatBranding />
           <OnlineSettingsForm s={s} />
         </>
       )}
