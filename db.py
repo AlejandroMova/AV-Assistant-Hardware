@@ -172,7 +172,9 @@ _STORE_COLS = (
     " s.shipping_cost, s.free_shipping_from, s.shipping_days_min, s.shipping_days_max,"
     " s.shipping_coverage, s.contact_phone, s.hours, s.privacy_url,"
     # Factura en el carrito (027_factura.sql): un interruptor para todo el tenant.
-    " t.invoice_enabled"
+    " t.invoice_enabled,"
+    # 029: carrito y pedidos por sucursal; el en línea siempre vende.
+    " (s.orders_enabled OR s.kind = 'online') AS orders"
 )
 
 
@@ -290,6 +292,7 @@ async def _build_store(row) -> Store:
         welcome_subtitle=row["welcome_subtitle"] or "",
         pay_link=row["pay_link"],
         invoice=row["invoice_enabled"],
+        orders=row["orders"],
         timezone=row["timezone"],
         documentos=documentos,
         channel=row["kind"],

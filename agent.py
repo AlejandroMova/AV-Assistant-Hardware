@@ -79,6 +79,9 @@ class Store:
     pay_link: bool = False
     # El admin prendió las facturas (tenants.invoice_enabled): el carrito pregunta por factura.
     invoice: bool = False
+    # Carrito y pedidos desde el chat (stores.orders_enabled, 029). Apagado: solo responde
+    # preguntas, sin «Agregar», carrito ni cupón. Default True: tests/notebook siguen igual.
+    orders: bool = True
     # Zona IANA de la tienda (stores.timezone): el vencimiento de cupones es en su hora.
     timezone: str = "America/Mexico_City"
     # Fichas técnicas en PDF asignadas a esta tienda (M13): [{id, marca, titulo}]. Solo los
@@ -119,9 +122,15 @@ Language: {store.language}
 Store: {store.name}, located at {store.location}. Customers reach you by scanning a QR code in the store.
 Language: {store.language}
 {negocio}{fichas}
-{store.store_map}
+{store.store_map}{_SIN_PEDIDOS_PROMPT if not store.orders else ""}
 </store_profile>
 """
+
+
+# Sucursal sin carrito (Store.orders apagado). Con pedidos no se agrega nada: los bytes de
+# SYSTEM_STORE de las tiendas que venden no cambian (caché).
+_SIN_PEDIDOS_PROMPT = ("\nThis store doesn't take orders in the chat: there is no cart and cards have no "
+                       "\"Agregar\" button. To buy, the customer asks at the counter.")
 
 
 def _dias(rango):
@@ -842,6 +851,11 @@ RESPUESTAS = {
         "fuera_de_tema": (["I can only help with products from this store. What are you looking for?"], []),
     },
 }
+# Sucursal sin carrito ni pedidos (Store.orders apagado): `agregar`, `carrito` y `orden` dicen esto.
+SIN_PEDIDOS = {
+    "es": "Por aquí no se hacen pedidos. Pide tus productos en el mostrador.",
+    "en": "Orders aren't placed here. Ask for your products at the counter.",
+}
 # `mostrador` = se cobra al recoger; `pagada`/`sin_pagar` = pagó (o no) con el link de NetPay.
 # `es_online`/`en_online` (M14): lo que cambia en el asistente en línea — ver _textos.
 ORDEN = {
@@ -1269,6 +1283,8 @@ async def responder(store, motivo, buscar_orden=None, turno=None):
         raise ValueError(NADA_SE_MANDO + "You searched the catalog for it, so it's a product request, not off-topic. "
                          "Show what fits with `show_product_card`; if the store doesn't carry it, "
                          "`mandar_a_vendedor(motivo=\"no_lo_tenemos\")`.")
+    if not store.orders and motivo in ("agregar", "carrito", "orden"):
+        return _fin([SIN_PEDIDOS[idioma]])
     if motivo == "orden":
         orden = await buscar_orden() if buscar_orden else None
         if not orden:

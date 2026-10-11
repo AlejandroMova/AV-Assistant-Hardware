@@ -282,6 +282,8 @@ async def create_order(body: OrderIn, request: Request):
         raise HTTPException(403, "Servicio no disponible")
     if store is None:
         raise HTTPException(404, "tienda no encontrada")
+    if not store.orders:
+        raise HTTPException(403, "Esta tienda no recibe pedidos por el chat")
     try:
         lines = build_lines(store.catalog_by_sku, body.items)
     except ValueError as e:

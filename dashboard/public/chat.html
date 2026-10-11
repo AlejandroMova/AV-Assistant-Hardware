@@ -1985,6 +1985,12 @@
     // "Te mando una foto" de la bienvenida se marca al construirse (renderWelcome),
     // porque el bloque de bienvenida todavía no existe en el DOM en este punto.
     document.getElementById("photo-btn").classList.toggle("enabled", !!brand.photos);
+
+    // Sucursal que solo responde preguntas (stores.orders_enabled apagado): sin carrito ni cupón.
+    // La barra «Ver carrito» no sale sola: sin «Agregar», el carrito siempre está vacío.
+    for (const id of ["cart-btn", "coupon-btn"]) {
+      document.getElementById(id).style.display = brand.orders === false ? "none" : "";
+    }
   }
 
   applyBrand(BRAND);
@@ -2187,6 +2193,8 @@
       const item = CART.get(sku);
       if (row.dataset.accion === "calcular") {
         actionEl.appendChild(buildCalcButton(row)); // elegir_producto: escoger, no agregar
+      } else if (BRAND.orders === false) {
+        // sucursal sin pedidos: la tarjeta solo informa, sin «Agregar» ni cantidad
       } else if (item) {
         actionEl.appendChild(buildStepper(sku));
       } else {

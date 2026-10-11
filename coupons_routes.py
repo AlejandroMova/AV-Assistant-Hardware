@@ -265,6 +265,8 @@ async def check_coupon(body: CouponCheckIn):
         raise HTTPException(403, "Servicio no disponible")
     if store is None:
         raise HTTPException(404, "tienda no encontrada")
+    if not store.orders:
+        raise HTTPException(403, "Esta tienda no recibe pedidos por el chat")
     coupon = await buscar(store.id, body.code)
     try:
         descuento(coupon, None, hoy(store.timezone))

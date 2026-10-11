@@ -20,6 +20,8 @@ sus sucursales). Por tenant y no por sucursal: una cadena cobra con una sola cue
 NetPay, y NetPay guarda una sola URL de aviso por llave (ver 020_netpay_tenant.sql).
 PUT /stores/{store_id}/payment: prender/apagar el pago con tarjeta y elegir proveedor de una
 sucursal o del en línea (pagos.py; hoy solo NetPay). La llave sigue siendo del tenant.
+PUT /stores/{store_id}/orders: prender/apagar carrito y pedidos de una sucursal (029); el
+en línea siempre vende.
 """
 import logging
 import os
@@ -135,7 +137,7 @@ async def get_branding(
     # (M14) solo si está prendido: apagado, su preview sería un "no disponible". También
     # arman las filas de «Pagos con tarjeta» (payment_link/payment_provider por fila).
     row["stores"] = await db.query(
-        "SELECT s.id, s.name, s.qr_token, s.kind, s.payment_link, s.payment_provider FROM stores s JOIN tenants t ON t.id = s.tenant_id"
+        "SELECT s.id, s.name, s.qr_token, s.kind, s.payment_link, s.payment_provider, s.orders_enabled FROM stores s JOIN tenants t ON t.id = s.tenant_id"
         " WHERE s.tenant_id = %s AND (s.kind = 'tienda' OR t.online_enabled) ORDER BY s.kind = 'online', s.created_at",
         (tid,),
     )
@@ -160,6 +162,27 @@ async def set_store_payment(
         "UPDATE stores SET payment_link = %s, payment_provider = %s WHERE id = %s AND tenant_id = %s"
         " RETURNING payment_link, payment_provider",
         (body.enabled, body.provider, store_id, tid),
+    )
+    if row is None:
+        raise HTTPException(404, "tienda no encontrada")
+    return row
+
+
+class StoreOrdersIn(BaseModel):
+    enabled: bool
+
+
+@router.put("/stores/{store_id}/orders")
+async def set_store_orders(
+    store_id: uuid.UUID, body: StoreOrdersIn, tenant_id: str | None = Query(None), user: dict = Depends(auth.current_user)
+):
+    """Carrito y pedidos de una sucursal (029). Apagado, el chat solo responde preguntas. El en
+    línea no se apaga (404). Llega al chat hasta 60 s después (caché de load_store_by_token)."""
+    tid = _resolve_tenant(user, tenant_id)
+    row = await db.query_one(
+        "UPDATE stores SET orders_enabled = %s WHERE id = %s AND tenant_id = %s AND kind = 'tienda'"
+        " RETURNING orders_enabled",
+        (body.enabled, store_id, tid),
     )
     if row is None:
         raise HTTPException(404, "tienda no encontrada")

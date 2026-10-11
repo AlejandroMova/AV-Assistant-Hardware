@@ -1454,6 +1454,46 @@ def test_pago_con_tarjeta_por_tienda():
         db.query_one, pagos.PROVEEDORES["netpay"] = viejo_q, viejo_p
 
 
+def test_sin_pedidos():
+    """Sucursal que solo responde preguntas (stores.orders_enabled apagado, 029): el prompt lo
+    dice, `responder` no manda al carrito, y /public/orders y /public/coupons/check dan 403
+    (el servidor no confía en que el chat escondió los botones). Con pedidos, el prompt de la
+    tienda queda igual byte por byte (caché)."""
+    import asyncio
+    from dataclasses import replace
+    from fastapi import HTTPException
+    import db, coupons_routes, orders_routes
+
+    st = _fake_store()
+    sin = replace(st, orders=False)
+    assert agent._SIN_PEDIDOS_PROMPT not in agent.build_system_store(st)
+    assert agent.build_system_store(sin) == agent.build_system_store(st).replace(
+        "\n</store_profile>", agent._SIN_PEDIDOS_PROMPT + "\n</store_profile>")
+    for motivo in ("agregar", "carrito", "orden"):
+        assert asyncio.run(agent.responder(sin, motivo))["messages"] == [agent.SIN_PEDIDOS["es"]], motivo
+        assert asyncio.run(agent.responder(st, motivo))["messages"] != [agent.SIN_PEDIDOS["es"]], motivo
+
+    async def load(token):
+        return sin, False
+
+    viejo = db.load_store_by_token
+    db.load_store_by_token = load
+    try:
+        llamadas = (
+            lambda: orders_routes.create_order(
+                orders_routes.OrderIn(token="t", items=[{"sku": "PT-2001", "qty": 1}]), None),
+            lambda: coupons_routes.check_coupon(coupons_routes.CouponCheckIn(token="t", code="X")),
+        )
+        for llamar in llamadas:
+            try:
+                asyncio.run(llamar())
+                raise AssertionError("aceptó un pedido o cupón en una tienda sin pedidos")
+            except HTTPException as e:
+                assert e.status_code == 403, e.status_code
+    finally:
+        db.load_store_by_token = viejo
+
+
 def test_factura():
     """Factura en el carrito (027_factura.sql), sucursal y en línea: /public/orders guarda la
     constancia junto con la orden (una sola llamada a db.create_order, que lo hace en una
@@ -1466,7 +1506,7 @@ def test_factura():
 
     catalogo = {"PT-1": {"sku": "PT-1", "name": "Pintura", "price": 250.0}}
     tienda = SimpleNamespace(id="tienda-1", catalog_by_sku=catalogo, timezone="America/Mexico_City",
-                             channel="tienda", online={}, invoice=True)
+                             channel="tienda", online={}, invoice=True, orders=True)
     creadas = []
 
     async def load_store_by_token(token):
@@ -1613,7 +1653,7 @@ def test_slogan():
 
     tienda = SimpleNamespace(
         id="t1", name="Ferretería", channel="tienda", online={}, photos=False, welcome_subtitle="",
-        pay_link=False, invoice=False,
+        pay_link=False, invoice=False, orders=True,
         brand={"logo": None, "accent": "#111111", "navbar_bg": "#111111", "navbar_text": "#ffffff", "slogan": None},
     )
 
@@ -3165,6 +3205,7 @@ if __name__ == "__main__":
     test_costos()
     test_estadisticas()
     test_pago_con_tarjeta_por_tienda()
+    test_sin_pedidos()
     test_factura()
     test_factura_no_llega_a_claude()
     test_tomar_con_operador()

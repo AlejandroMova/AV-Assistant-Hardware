@@ -6,6 +6,7 @@ import { AssistantSettingsForm } from "@/components/assistant-settings-form";
 import type { StoreProfile } from "@/components/store-profile-actions";
 import { BrandingForm } from "./branding-form";
 import { InvoiceToggle } from "./invoice-toggle";
+import { StoreOrdersRow } from "./orders-toggle";
 import { NetPayForm, StorePaymentRow, type PaymentStore } from "./netpay-form";
 import type { Branding } from "./actions";
 
@@ -66,6 +67,24 @@ export async function MarcaView({
           {profileStores.filter((s) => s.kind !== "online").map((s) => (
             <StoreProfileForm key={s.id} store={s} paths={[marcaPath]} />
           ))}
+        </div>
+      )}
+
+      {/* Carrito y pedidos por sucursal: apagado, el chat solo responde preguntas. El en línea
+          siempre vende, no sale aquí. */}
+      {branding && branding.stores.some((s) => s.kind !== "online") && (
+        <div className="mt-8 flex flex-col gap-5">
+          <h2 className="font-display text-lg font-semibold text-foreground">Pedidos desde el chat</h2>
+          <Card>
+            <CardContent className="py-2">
+              {branding.stores.filter((s) => s.kind !== "online").map((s) => (
+                <StoreOrdersRow key={s.id} store={s} tenantId={tenantId} />
+              ))}
+              <p className="pb-2 pt-3 text-xs text-muted-foreground">
+                Apagado: el asistente solo responde preguntas, sin carrito, cupón ni botón «Agregar».
+              </p>
+            </CardContent>
+          </Card>
         </div>
       )}
 

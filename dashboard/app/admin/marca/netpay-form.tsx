@@ -15,6 +15,7 @@ export type PaymentStore = {
   kind: string;
   payment_link: boolean;
   payment_provider: string;
+  orders_enabled: boolean; // carrito y pedidos desde el chat (029), ver orders-toggle.tsx
 };
 
 // Una fila por sucursal (su QR) y otra por el en línea: prender/apagar «Pagar con tarjeta»

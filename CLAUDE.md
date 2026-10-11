@@ -915,6 +915,7 @@ Cupones de descuento **por tienda** (2026-10-02; por pieza y por SKU 2026-10-05)
   - El buscador del admin filtra por **prefijo de SKU** (no por nombre), muestra nombre y precio.
   - **El agente no sabe de cupones** a propósito: nada en `agent.py`/`main.ipynb`. **Única excepción: el cupón de una campaña del en línea** (M15, `build_campaign`), por decisión del usuario.
   - El SKU de un cupón se valida contra el catálogo que **ve el chat** de esa tienda (`coupons_routes.validar_skus` → `db.catalog_ids_of`): el en línea con catálogo de una sucursal o de todas no tiene filas propias en `catalog_items` (hasta 2026-10-06 eso rechazaba todos sus SKUs).
+- En una sucursal sin pedidos (ver «Tiendas sin pedidos») no hay botón CUPÓN y `/public/coupons/check` da 403.
 - **Techo:** `/api/coupons/products` trae todo el catálogo del tenant y el navegador filtra. Con decenas de miles de productos por tienda, buscar en el servidor por tienda y prefijo.
 
 ### Pagos con NetPay (pagar con link)
@@ -964,6 +965,16 @@ El cliente pide factura desde el carrito, **en la sucursal y en el en línea**. 
 - **Tablero:** en el mostrador, el badge «Requiere factura · ver datos» abre dentro de la tarjeta el panel `components/factura-info.tsx` (contacto, uso de CFDI, archivos para descargar con `descargarConstancia`). En Pedidos en línea, el mismo panel en el detalle. Excel: columna «Uso de CFDI». Los pedidos en línea de antes, que solo traían la casilla, dicen «Sin datos fiscales: contáctalo».
 - **Decisiones del usuario:** sin botón «Factura emitida» ni borrado: la constancia se queda con la orden. Sin advertencia junto al botón de foto del chat.
 - **Techos:** la constancia no se borra nunca (falta el plazo de conservación del aviso). Una orden de link abandonada (sin pagar) guarda igual sus archivos. `test_factura` lo fija.
+
+### Tiendas sin pedidos (2026-10-10)
+
+Sucursales donde el asistente **solo responde preguntas**: sin «Agregar» en las tarjetas, sin carrito y sin CUPÓN. Todos los planes con asistente, sin flag en `plans.py`. Migración `029_store_orders.sql`: `stores.orders_enabled` (default true).
+
+- **Decisiones del usuario:** lo prenden y apagan el admin y el superadmin, **por sucursal**, en Marca → «Pedidos desde el chat» (`orders-toggle.tsx`, `PUT /api/branding/stores/{id}/orders`). **Solo sucursales:** el en línea siempre vende (el endpoint le da 404 y `db._STORE_COLS` arma `orders` como `orders_enabled OR kind = 'online'`). El tablero de Órdenes no cambia: solo deja de recibir órdenes.
+- **Chat:** `orders` en `/public/config`; con `false`, `syncProductRows` no pone «Agregar» ni el stepper («Calcular este» sí se queda) y `applyBrand` esconde `#cart-btn` y `#coupon-btn`.
+- **Servidor:** `/public/orders` y `/public/coupons/check` responden 403 aunque el chat haya escondido los botones.
+- **Cerebro:** `responder(agregar|carrito|orden)` contesta `agent.SIN_PEDIDOS` («pide en el mostrador»), y `build_system_store` de la sucursal agrega `_SIN_PEDIDOS_PROMPT`. Con pedidos prendidos, los bytes no cambian (caché). Sin espejo en `main.ipynb`. `test_sin_pedidos` lo fija.
+- **Techos:** la fila de «Pagar con tarjeta» de una sucursal sin pedidos sigue saliendo en Marca (no hace nada); en `/admin/cupones` se pueden crear cupones para ella (no se usan).
 
 ### Campañas (M15)
 

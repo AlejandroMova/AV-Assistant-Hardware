@@ -98,6 +98,17 @@ export async function saveStorePayment(
   }
 }
 
+export async function saveStoreOrders(storeId: string, enabled: boolean, tenantId?: string): Promise<NetPayResult> {
+  const qs = tenantId ? `?tenant_id=${tenantId}` : "";
+  try {
+    await apiPut(`/api/branding/stores/${storeId}/orders${qs}`, { enabled });
+    revalidatePath(tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca");
+    return { ok: true, hint: null };
+  } catch (e) {
+    return { ok: false, message: detail(e) };
+  }
+}
+
 export async function removeNetPayKey(tenantId?: string): Promise<NetPayResult> {
   const qs = tenantId ? `?tenant_id=${tenantId}` : "";
   try {
