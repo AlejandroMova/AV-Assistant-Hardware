@@ -819,6 +819,12 @@
     transform: translateY(100%);
     transition: transform 280ms cubic-bezier(.2, .8, .2, 1);
   }
+  /* El carrito sube hasta 72 px del borde, como la hoja de factura: con la tarjeta de factura
+     y cupón fija abajo, a 76vh casi no quedaba lugar para los productos. */
+  #cart-dialog {
+    max-height: calc(100vh - 72px);
+    max-height: calc(100dvh - 72px);
+  }
 
   #cart-dialog[open], #coupon-dialog[open] { display: flex; flex-direction: column; }
   #cart-dialog.open, #coupon-dialog.open { transform: translateY(0); }
@@ -939,7 +945,9 @@
   }
 
   .sheet-list {
-    flex: 1;
+    /* 1 1 auto y no `flex: 1`: en una hoja con solo max-height, el 0% de `flex: 1` es lo que
+       Safari de iPhone parecía resolver a 0 (así se aplastó la hoja de factura). */
+    flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -1385,6 +1393,9 @@
   input:checked + .switch::after { transform: translateX(20px); }
   #cart-extras .cart-note { padding: 0 4px; font-size: 13px; line-height: 1.4; }
   #cart-extras[hidden] { display: none; }
+  #cart-fixed { flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; padding: 8px 20px 12px; border-top: 1px solid var(--divider); }
+  #cart-fixed[hidden] { display: none; }
+  #cart-delivery:not([hidden]) { padding: 4px 0 12px; }
   #cart-coupon-notes { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 0 4px; }
   #cart-coupon-notes:empty { display: none; }
   #cart-coupon-notes .cart-coupon-remove { margin: 0; }
@@ -1634,27 +1645,33 @@
       <span id="cart-count-label" class="sheet-count"></span>
     </div>
     <div class="sheet-list">
+      <!-- En línea: recoger o envío, arriba de los productos para que se vea al abrir. No va en
+           el pie: ahí dejaba sin espacio la tarjeta de factura y cupón, que quedaba tapada. -->
+      <div id="cart-delivery" hidden></div>
       <div id="cart-items"></div>
       <!-- Handoff 9a: factura y cupón en una tarjeta de opciones. -->
       <div id="cart-extras">
-        <div class="cart-options">
-          <label class="cart-option" id="cart-invoice" hidden>
-            <svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6M8 13h8M8 17h5"></path></svg>
-            <span class="cart-option-text">
-              <span class="cart-option-title">Necesito factura</span>
-              <span class="cart-option-sub">Te pedimos tus datos en el siguiente paso</span>
-            </span>
-            <input type="checkbox" id="cart-invoice-check" class="visually-hidden">
-            <span class="switch" aria-hidden="true"></span>
-          </label>
-          <div id="cart-coupon"></div>
-        </div>
-        <div id="cart-coupon-notes"></div>
         <p class="cart-note" id="cart-note">¿Eres cliente frecuente? Pregunta en mostrador por tu precio especial.</p>
       </div>
     </div>
+    <!-- Factura y cupón fijos arriba del total: dentro del scroll quedaban abajo de los
+         productos y no se veían sin bajar. -->
+    <div id="cart-fixed">
+      <div class="cart-options">
+        <label class="cart-option" id="cart-invoice" hidden>
+          <svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6M8 13h8M8 17h5"></path></svg>
+          <span class="cart-option-text">
+            <span class="cart-option-title">Necesito factura</span>
+            <span class="cart-option-sub">Te pedimos tus datos en el siguiente paso</span>
+          </span>
+          <input type="checkbox" id="cart-invoice-check" class="visually-hidden">
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+        <div id="cart-coupon"></div>
+      </div>
+      <div id="cart-coupon-notes"></div>
+    </div>
     <div class="sheet-footer">
-      <div id="cart-delivery" hidden></div>
       <div id="cart-shipping" hidden></div>
       <div class="cart-total"><span>Total</span><span id="cart-total-amount">$0.00</span></div>
       <p id="cart-error" class="cart-error" hidden></p>
@@ -2031,6 +2048,7 @@
   const cartCouponEl = document.getElementById("cart-coupon");
   const cartCouponNotesEl = document.getElementById("cart-coupon-notes");
   const cartExtrasEl = document.getElementById("cart-extras");
+  const cartFixedEl = document.getElementById("cart-fixed");
   const cartNoteEl = document.getElementById("cart-note");
   const couponBtn = document.getElementById("coupon-btn");
   const couponDialog = document.getElementById("coupon-dialog");
@@ -2333,6 +2351,7 @@
     // factura, la sucursal sigue a la hoja de datos y ahí elige cómo paga.
     cartInvoiceEl.hidden = !BRAND.invoice;
     cartExtrasEl.hidden = CART.size === 0;
+    cartFixedEl.hidden = CART.size === 0;
     // En línea el cliente está en su casa: no hay mostrador.
     cartNoteEl.textContent = `¿Eres cliente frecuente? Pregunta ${ONLINE() ? "en tienda" : "en mostrador"} por tu precio especial.`;
     cartOrderBtn.hidden = ONLINE();
