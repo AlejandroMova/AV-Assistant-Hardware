@@ -172,6 +172,7 @@ async def public_config(t: str | None = None, slug: str | None = None, c: str | 
     return {
         "name": store.name,
         "logo": b.get("logo") or "",
+        "slogan": b.get("slogan") or "",  # tarjeta de bienvenida de chat.html; "" -> sin línea
         "accent": b["accent"],
         "navbarBg": b["navbar_bg"],
         "navbarText": b["navbar_text"],

@@ -1598,6 +1598,38 @@ def test_factura_no_llega_a_claude():
         assert col not in fuente, f"last_order_for_session lee {col}"
 
 
+def test_slogan():
+    """Slogan de la tarjeta de bienvenida (028_slogan.sql): Marca lo guarda sin espacios de más
+    y vacío como NULL; /public/config lo manda al chat ("" = sin línea)."""
+    import db, server, branding_routes
+
+    assert branding_routes.BrandingIn(brand_slogan="  Todo para tu hogar ").brand_slogan == "Todo para tu hogar"
+    assert branding_routes.BrandingIn(brand_slogan="   ").brand_slogan is None
+    try:
+        branding_routes.BrandingIn(brand_slogan="x" * 81)
+        raise AssertionError("aceptó un slogan de 81 caracteres")
+    except ValueError:
+        pass
+
+    tienda = SimpleNamespace(
+        id="t1", name="Ferretería", channel="tienda", online={}, photos=False, welcome_subtitle="",
+        pay_link=False, invoice=False,
+        brand={"logo": None, "accent": "#111111", "navbar_bg": "#111111", "navbar_text": "#ffffff", "slogan": None},
+    )
+
+    async def load_store_by_token(token):
+        return tienda, False
+
+    real = db.load_store_by_token
+    db.load_store_by_token = load_store_by_token
+    try:
+        assert asyncio.run(server.public_config(t="abc"))["slogan"] == ""
+        tienda.brand["slogan"] = "Todo para construir tu hogar"
+        assert asyncio.run(server.public_config(t="abc"))["slogan"] == "Todo para construir tu hogar"
+    finally:
+        db.load_store_by_token = real
+
+
 def test_tomar_con_operador():
     """Correo compartido (schema/026_operadores.sql): si el correo tiene nombres, tomar sin uno
     de la lista es 409 (el admin pudo renombrarlo o borrarlo); sin nombres guardados, se toma
@@ -3070,4 +3102,5 @@ if __name__ == "__main__":
     test_factura()
     test_factura_no_llega_a_claude()
     test_tomar_con_operador()
+    test_slogan()
     print("todo OK")

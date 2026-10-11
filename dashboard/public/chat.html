@@ -200,16 +200,46 @@
     margin-top: auto;
     display: flex;
     flex-direction: column;
-    padding: 8px 20px 16px;
-    gap: 24px;
+    padding: 0 16px 4px;
+    gap: 22px;
   }
 
-  .welcome-hero {
+  /* Tarjeta de tienda (handoff 8c): logo, slogan y Polito. Solo neutros, para que
+     cualquier logo se vea bien encima; la marca solo sale en Polito y en los atajos. */
+  .store-card {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 12px;
+    gap: 14px;
+    padding: 18px 18px 20px;
+    border-radius: 20px;
+    background: var(--surface);
   }
+  .store-card-logo {
+    align-self: flex-start;
+    height: 40px;
+    width: auto;
+    max-width: 160px;
+    object-fit: contain;
+  }
+  .store-card-name { font-size: 20px; font-weight: 700; color: var(--ink); }
+  .store-card-slogan {
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+    text-wrap: pretty;
+  }
+  .store-card-polito {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  .store-card-polito > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .store-card-hello { font-size: 16px; font-weight: 700; color: var(--ink); }
+  .store-card-help { font-size: 13px; line-height: 1.35; color: var(--muted); }
 
   .welcome-title {
     margin-top: 6px;
@@ -227,7 +257,6 @@
     text-wrap: pretty;
   }
 
-  .welcome-subtitle strong { font-weight: 600; color: var(--ink-2); }
 
   /* M15: banner de una campaña del en línea. A diferencia de .welcome, se queda arriba de la
      conversación: el mensaje de la campaña se manda solo al abrir el link. */
@@ -251,6 +280,7 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+    padding: 0 4px; /* alineados con el borde interno de la tarjeta de tienda */
   }
 
   .shortcut {
@@ -258,7 +288,7 @@
     align-items: center;
     gap: 12px;
     width: 100%;
-    padding: 14px 16px;
+    padding: 13px 16px; /* 13 y no 14: la bienvenida completa cabe en 667 px de alto (iPhone SE) */
     border: 1px solid var(--border);
     border-radius: 14px;
     background: #fff;
@@ -1882,7 +1912,7 @@
   // M2: BRAND ya no es constante — sale de GET /public/config?t=<token>.
   // applyBrand() no cambió de contrato: sigue recibiendo {name, logo, accent, navbarBg, navbarText}.
   // M12: `photos` se suma sin tocar el resto — default false hasta que loadBrand() resuelva.
-  let BRAND = { name: "", logo: "", accent: "#18181b", navbarBg: "#18181b", navbarText: "#ffffff", photos: false, subtitle: "" };
+  let BRAND = { name: "", logo: "", slogan: "", accent: "#18181b", navbarBg: "#18181b", navbarText: "#ffffff", photos: false, subtitle: "" };
 
   // Contraste del acento: si un cliente tiene un acento claro (amarillo, verde
   // lima) blanco fijo encima no se lee. Luminancia relativa (WCAG) decide si el
@@ -1943,7 +1973,7 @@
     root.setProperty("--on-accent", lum <= 0.5 ? "#FFFFFF" : "#111114");
     root.setProperty("--accent-outline", lum > 0.7 ? "var(--ink)" : "var(--accent)");
 
-    POLITO = { 24: politoSVG(brand, 24), 40: politoSVG(brand, 40), 88: politoSVG(brand, 88) };
+    POLITO = { 24: politoSVG(brand, 24), 40: politoSVG(brand, 40), 48: politoSVG(brand, 48), 88: politoSVG(brand, 88) };
     document.getElementById("polito-header").innerHTML = POLITO[40];
     document.getElementById("favicon").href = "data:image/svg+xml," + encodeURIComponent(politoSVG(brand, 64));
     if (brand.name) {
@@ -3190,24 +3220,42 @@
     const wrap = document.createElement("div");
     wrap.className = "welcome";
 
-    const hero = document.createElement("div");
-    hero.className = "welcome-hero";
-    hero.innerHTML = POLITO[88];
-    const title = document.createElement("div");
-    title.className = "welcome-title";
-    title.textContent = "¡Hola! Soy Polito";
-    const subtitle = document.createElement("div");
-    subtitle.className = "welcome-subtitle";
-    // welcome_subtitle de la tienda (lo pone el superadmin); vacío -> este default.
-    // En línea, sin "en qué pasillo está": el cliente no está en la tienda.
-    if (BRAND.subtitle) {
-      subtitle.textContent = BRAND.subtitle;
+    // Tarjeta de tienda (handoff 8c): logo (o el nombre en texto), slogan si hay, y Polito.
+    const card = document.createElement("div");
+    card.className = "store-card";
+    if (BRAND.logo) {
+      const logo = document.createElement("img");
+      logo.className = "store-card-logo";
+      logo.src = BRAND.logo;
+      logo.alt = BRAND.name;
+      card.appendChild(logo);
     } else {
-      subtitle.innerHTML = `El asistente de <strong>${escapeHtml(BRAND.name)}</strong>. ` +
-        "Cuéntame qué problema tienes o qué quieres hacer, y te digo cómo resolverlo" +
-        (ONLINE() ? " y qué comprar." : ", qué comprar y en qué pasillo está.");
+      const name = document.createElement("div");
+      name.className = "store-card-name";
+      name.textContent = BRAND.name;
+      card.appendChild(name);
     }
-    hero.append(title, subtitle);
+    if (BRAND.slogan) {
+      const slogan = document.createElement("div");
+      slogan.className = "store-card-slogan";
+      // Comillas tipográficas, solo si el admin no las escribió.
+      slogan.textContent = /^["“«]/.test(BRAND.slogan) ? BRAND.slogan : `“${BRAND.slogan}”`;
+      card.appendChild(slogan);
+    }
+    const polito = document.createElement("div");
+    polito.className = "store-card-polito";
+    polito.innerHTML = POLITO[48];
+    const texts = document.createElement("div");
+    const hello = document.createElement("div");
+    hello.className = "store-card-hello";
+    hello.textContent = "¡Hola! Soy Polito";
+    const help = document.createElement("div");
+    help.className = "store-card-help";
+    // welcome_subtitle de la tienda (lo pone el superadmin); vacío -> el texto del diseño.
+    help.textContent = BRAND.subtitle || "Te ayudo a resolver tu proyecto y encontrar qué comprar.";
+    texts.append(hello, help);
+    polito.appendChild(texts);
+    card.appendChild(polito);
 
     const shortcuts = document.createElement("div");
     shortcuts.className = "welcome-shortcuts";
@@ -3230,7 +3278,7 @@
     if (BRAND.photos) photoShortcut.classList.add("enabled");
     shortcuts.appendChild(photoShortcut);
 
-    wrap.append(hero, shortcuts);
+    wrap.append(card, shortcuts);
     messagesEl.appendChild(wrap);
   }
 

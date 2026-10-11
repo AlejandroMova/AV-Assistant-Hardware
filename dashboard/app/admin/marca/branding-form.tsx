@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { updateBranding, uploadLogo, type Branding } from "./actions";
+import { updateBranding, uploadLogo, type Branding, type ColorFields } from "./actions";
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
@@ -52,7 +52,7 @@ export function BrandingForm({
   qrToken: string | null;
   tenantId?: string;
 }) {
-  const [colors, setColors] = useState<Omit<Branding, "brand_logo_url">>({
+  const [colors, setColors] = useState<ColorFields>({
     brand_accent: initial.brand_accent,
     brand_navbar_bg: initial.brand_navbar_bg,
     brand_navbar_text: initial.brand_navbar_text,
@@ -62,6 +62,9 @@ export function BrandingForm({
   const [savedMsg, setSavedMsg] = useState("");
   const [logoBusy, setLogoBusy] = useState(false);
   const [logoErr, setLogoErr] = useState("");
+  const [slogan, setSlogan] = useState(initial.brand_slogan ?? "");
+  const [sloganBusy, setSloganBusy] = useState(false);
+  const [sloganMsg, setSloganMsg] = useState("");
   const [previewKey, setPreviewKey] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -80,6 +83,19 @@ export function BrandingForm({
       setSavedMsg(`Error: ${String(e)}`);
     }
     setSaving(false);
+  }
+
+  async function saveSlogan() {
+    setSloganBusy(true);
+    setSloganMsg("");
+    try {
+      const r = await updateBranding({ brand_slogan: slogan }, tenantId);
+      setSlogan(r.brand_slogan ?? "");
+      setSloganMsg("Guardado. El chat lo refleja en <=60s (caché de tienda).");
+    } catch (e) {
+      setSloganMsg(`Error: ${String(e)}`);
+    }
+    setSloganBusy(false);
   }
 
   async function pickLogo(f: File | null | undefined) {
@@ -140,7 +156,7 @@ export function BrandingForm({
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Logo</CardTitle>
+            <CardTitle className="text-base">Logo y slogan</CardTitle>
           </CardHeader>
           <CardContent>
             {logoUrl ? (
@@ -159,6 +175,29 @@ export function BrandingForm({
             />
             <p className="mt-1 text-xs text-muted-foreground">PNG, JPG, WebP o SVG · máximo 512KB.</p>
             {logoErr && <p className="text-sm text-destructive">{logoErr}</p>}
+
+            <Label htmlFor="brand-slogan" className="mt-5 block font-normal text-muted-foreground">
+              Slogan
+            </Label>
+            <Input
+              id="brand-slogan"
+              value={slogan}
+              onChange={(e) => setSlogan(e.target.value)}
+              maxLength={80}
+              placeholder="Todo para construir tu hogar"
+              className="mt-1.5"
+            />
+            <p className="mt-1 text-xs text-muted-foreground">
+              Sale debajo del logo al abrir el chat. Recomendado: hasta 60 caracteres ({slogan.length}/80). Vacío = sin slogan.
+            </p>
+            <Button onClick={() => void saveSlogan()} disabled={sloganBusy} className="mt-3">
+              {sloganBusy ? "Guardando…" : "Guardar slogan"}
+            </Button>
+            {sloganMsg && (
+              <p className={`mt-2 text-sm ${sloganMsg.startsWith("Error") ? "text-destructive" : "text-success-500"}`}>
+                {sloganMsg}
+              </p>
+            )}
           </CardContent>
         </Card>
       </div>

@@ -12,6 +12,7 @@ export type Branding = {
   brand_accent: string;
   brand_navbar_bg: string;
   brand_navbar_text: string;
+  brand_slogan: string | null; // tarjeta de bienvenida del chat; null = sin línea
 };
 
 export type ColorFields = Pick<Branding, "brand_accent" | "brand_navbar_bg" | "brand_navbar_text">;
@@ -19,7 +20,7 @@ export type ColorFields = Pick<Branding, "brand_accent" | "brand_navbar_bg" | "b
 // tenantId: ausente = el tenant del usuario logueado (admin); presente = el
 // tenant que el superadmin está editando desde /superadmin/[tid]/marca. El
 // backend (branding_routes._resolve_tenant) valida los dos casos.
-export async function updateBranding(fields: Partial<ColorFields>, tenantId?: string): Promise<Branding> {
+export async function updateBranding(fields: Partial<ColorFields & { brand_slogan: string }>, tenantId?: string): Promise<Branding> {
   const qs = tenantId ? `?tenant_id=${tenantId}` : "";
   const r = await apiPut<Branding>(`/api/branding${qs}`, fields);
   revalidatePath(tenantId ? `/superadmin/${tenantId}/marca` : "/admin/marca");

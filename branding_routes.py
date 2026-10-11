@@ -4,7 +4,7 @@ Los 4 campos brand_* ya viven en `tenants` desde 001_init.sql (M0) — nada que 
 db.load_store_by_token (M2) ya los lee con JOIN a tenants y los cachea 60s; ese TTL es
 lo que hace <60s el criterio de aceptación de este módulo, sin código extra aquí.
 
-GET/PUT tocan los 3 colores (validados como #rrggbb — viajan directo a una CSS custom
+GET/PUT tocan los 3 colores y el slogan (los colores validados como #rrggbb — viajan directo a una CSS custom
 property en chat.html, y un string libre ahí es inyección de CSS). El logo tiene su
 propio POST porque es un archivo, no un string: así nunca se acepta una brand_logo_url
 arbitraria sin pasar por la validación de tipo/tamaño.
@@ -48,7 +48,7 @@ LOGO_EXT_BY_TYPE = {
     "image/svg+xml": "svg",
 }
 BLOB_TOKEN = os.getenv("BLOB_READ_WRITE_TOKEN", "").strip()
-BRAND_FIELDS = ("brand_logo_url", "brand_accent", "brand_navbar_bg", "brand_navbar_text")
+BRAND_FIELDS = ("brand_logo_url", "brand_accent", "brand_navbar_bg", "brand_navbar_text", "brand_slogan")
 
 
 async def subir_blob(path: str, raw: bytes, content_type: str, sufijo: bool) -> str:
@@ -100,6 +100,9 @@ class BrandingIn(BaseModel):
     brand_accent: str | None = None
     brand_navbar_bg: str | None = None
     brand_navbar_text: str | None = None
+    # Slogan de la tarjeta de bienvenida del chat (028_slogan.sql). Texto plano: chat.html lo
+    # pinta con textContent. Vacío = NULL = sin línea.
+    brand_slogan: str | None = Field(None, max_length=80)
 
     @field_validator("brand_accent", "brand_navbar_bg", "brand_navbar_text")
     @classmethod
@@ -107,6 +110,11 @@ class BrandingIn(BaseModel):
         if v is not None and not HEX_RE.match(v):
             raise ValueError("color inválido — se espera #rrggbb")
         return v
+
+    @field_validator("brand_slogan")
+    @classmethod
+    def _slogan(cls, v):
+        return (v or "").strip() or None
 
 
 @router.get("")

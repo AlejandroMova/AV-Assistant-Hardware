@@ -165,7 +165,7 @@ _STORE_COLS = (
     "s.id, s.name, s.location, s.language, s.store_map, s.description, t.status, t.plan,"
     # ponytail: la llave es la de NetPay porque es el único proveedor; con un 2º, checar la de s.payment_provider
     " s.special_request, s.welcome_subtitle, s.timezone, s.payment_link AND t.netpay_secret IS NOT NULL AS pay_link,"
-    " t.brand_logo_url, t.brand_accent, t.brand_navbar_bg, t.brand_navbar_text,"
+    " t.brand_logo_url, t.brand_accent, t.brand_navbar_bg, t.brand_navbar_text, t.brand_slogan,"
     # M14: asistente en línea
     " s.kind, s.tenant_id, s.qr_token, t.online_enabled, t.online_conv_limit, s.catalog_mode, s.catalog_store_id,"
     " s.pickup_mode, s.pickup_store_id, s.pickup_days_min, s.pickup_days_max, s.shipping_enabled,"
@@ -283,6 +283,7 @@ async def _build_store(row) -> Store:
             "accent": row["brand_accent"],
             "navbar_bg": row["brand_navbar_bg"],
             "navbar_text": row["brand_navbar_text"],
+            "slogan": row["brand_slogan"],
         },
         photos=plans.has(row["plan"], "chat_photos"),
         special_request=row["special_request"] or "",

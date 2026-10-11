@@ -481,9 +481,20 @@ asistente de {tienda}"; Polito es solo de la interfaz.
 
 El personaje del chat: un casco con ojos dentro de un círculo. Solo vive en `chat.html`
 (`politoColors`/`politoSVG`, copiados del `polito.js` del handoff): header (40 px, "Polito" +
-"Asistente de {tienda}"), bienvenida y banner de campaña sin imagen (88 px), etiqueta de cada
-turno e indicador de escritura (24 px), `<title>` y favicon. El logo de la tienda ya no sale en el
-chat. **Colores por tenant, sin campos nuevos** (decisión del usuario): casco = acento, círculo =
+"Asistente de {tienda}"), tarjeta de bienvenida (48 px), banner de campaña sin imagen (88 px),
+etiqueta de cada turno e indicador de escritura (24 px), `<title>` y favicon.
+
+**Tarjeta de tienda (handoff 8c, 2026-10-10).** La bienvenida (`renderWelcome`) es una tarjeta gris
+con el logo del tenant (sin logo: el nombre de la tienda en texto), el slogan entre comillas
+tipográficas (las agrega el front si el texto no las trae; sin slogan no hay línea) y Polito con
+"¡Hola! Soy Polito" (fijo) + `welcome_subtitle` de la tienda o, vacío, "Te ayudo a resolver tu
+proyecto y encontrar qué comprar." (el mismo en sucursal y en línea). Abajo, los mismos atajos.
+Desaparece con el primer mensaje; en la conversación no salen logo ni slogan. El slogan es por
+tenant como el logo (`tenants.brand_slogan`, migración 028, máximo 80, recomendado 60): lo editan
+admin y superadmin en Marca → «Logo y slogan» (`PUT /api/branding`) y llega como `slogan` en
+`/public/config`. La tarjeta usa solo neutros. Pendiente a propósito (decisión del usuario): la caja
+blanca para logos con fondo blanco (`logoNeedsPlate` del handoff), solo si un logo real se ve mal.
+`test_slogan` lo fija. **Colores por tenant, sin campos nuevos** (decisión del usuario): casco = acento, círculo =
 fondo de la barra; la cresta, el ala, los ojos y las pupilas se calculan por contraste (cresta
 blanca en header oscuro, casi negra en claro). `politoColors` acepta `secondary`/`ink` opcionales
 que `/public/config` no manda; agregarlos sería una columna en `tenants`. Se arma una vez en
