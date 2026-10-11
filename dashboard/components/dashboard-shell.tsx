@@ -40,7 +40,7 @@ export function DashboardShell({
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-screen flex-col md:flex-row">
+    <div className="flex min-h-screen flex-col md:h-screen md:flex-row">
       {/* Brand — px-4 py-5 en desktop, logo horizontal blanco a h-8 (idéntico a
           AV-Platform). En celular el aside es barra de arriba con ☰ (ver
           CollapsibleSidebar). */}

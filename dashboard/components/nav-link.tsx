@@ -29,7 +29,7 @@ export function CollapsibleSidebar({ brand, children }: { brand: ReactNode; chil
           {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
         </button>
       </div>
-      <div className={cn("flex-1 flex-col md:flex", open ? "flex" : "hidden")}>{children}</div>
+      <div className={cn("min-h-0 flex-1 flex-col md:flex", open ? "flex" : "hidden")}>{children}</div>
     </aside>
   );
 }
