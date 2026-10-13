@@ -1,17 +1,19 @@
-"""Alta/baja de empleados (rol "user") por el admin del tenant.
+"""Alta/baja del equipo por el admin del tenant.
 
 Separado de admin_routes.py a propósito: ese router cuelga entero de
 require_superadmin (solo altavision lo toca); esto lo usa el ADMIN del tenant
 para dar de alta a su propio equipo. El superadmin sigue pudiendo crear
 empleados desde /superadmin/[tid] vía POST /api/admin/users (admin_routes.py),
-que ya acepta role="user".
+que ya acepta role="user". El alta de aquí usa esa misma función (admin_routes.create_user)
+con el tenant fijo al del admin: mismo límite de admins por plan, tiendas e idioma del invite.
 """
 import logging
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, StringConstraints
 
+import admin_routes
 import auth
 import db
 
@@ -22,6 +24,10 @@ router = APIRouter(prefix="/api/team", dependencies=[Depends(auth.require_admin)
 
 class EmployeeIn(BaseModel):
     email: str = Field(min_length=3)
+    # Nunca "superadmin": el admin solo da de alta a su propio equipo.
+    role: Literal["admin", "user"] = "user"
+    store_ids: list[str] = []
+    all_stores: bool = False
 
 
 # Una persona que usa un correo compartido (schema/026_operadores.sql). Sin espacios de más.
@@ -65,16 +71,8 @@ async def add_employee(
     body: EmployeeIn, user: dict = Depends(auth.current_user), tenant_id: str | None = Query(None)
 ):
     tid = await _tenant_id(user, tenant_id)
-    email = body.email.strip().lower()
-    row = await db.query_one(
-        "INSERT INTO users (email, role, tenant_id) VALUES (%s, 'user', %s)"
-        " ON CONFLICT (email) DO NOTHING RETURNING email, role, tenant_id, created_at",
-        (email, tid),
-    )
-    if row is None:
-        raise HTTPException(409, f"el email '{email}' ya está registrado")
-    row["auth0_invite"] = await auth.invite_user(email)
-    return row
+    # str(): el tenant_id del usuario viene como UUID y UserIn lo quiere como texto.
+    return await admin_routes.create_user(admin_routes.UserIn(tenant_id=str(tid), **body.model_dump()))
 
 
 @router.delete("/{email}", status_code=204)
@@ -137,12 +135,13 @@ async def borrar_operador(
 if __name__ == "__main__":
     import pydantic
 
-    EmployeeIn(email="x@y.com")
-    try:
-        EmployeeIn(email="ab")
-        raise SystemExit("EmployeeIn aceptó un email demasiado corto")
-    except pydantic.ValidationError:
-        pass
+    assert EmployeeIn(email="x@y.com").role == "user"
+    for malo in ({"email": "ab"}, {"email": "x@y.com", "role": "superadmin"}):
+        try:
+            EmployeeIn(**malo)
+            raise SystemExit(f"EmployeeIn aceptó {malo}")
+        except pydantic.ValidationError:
+            pass
 
     assert OperadorIn(nombre="  Juan  ").nombre == "Juan"
     for malo in ("   ", "x" * 61):

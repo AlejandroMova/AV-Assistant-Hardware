@@ -5,15 +5,22 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ClearErrorParam } from "@/app/superadmin/[tid]/clear-error-param";
 import { addEmployee, borrarOperador, removeEmployee, renombrarOperador, type Employee } from "./actions";
 
 export const dynamic = "force-dynamic";
 
-export default async function EquipoPage() {
+type Store = { id: string; name: string; kind: "tienda" | "online" };
+
+const selectClass =
+  "h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+
+export default async function EquipoPage({ searchParams }: { searchParams: { error?: string } }) {
   let team: Employee[] = [];
+  let stores: Store[] = [];
   let error = "";
   try {
-    team = await apiGet<Employee[]>("/api/team");
+    [team, stores] = await Promise.all([apiGet<Employee[]>("/api/team"), apiGet<Store[]>("/api/stores")]);
   } catch (e) {
     error = String(e);
   }
@@ -94,8 +101,33 @@ export default async function EquipoPage() {
           <CardTitle className="text-base">Nuevo empleado</CardTitle>
         </CardHeader>
         <CardContent>
+          {searchParams.error && (
+            <Alert variant="destructive" className="mb-3 max-w-md">
+              <AlertDescription>{searchParams.error}</AlertDescription>
+              <ClearErrorParam />
+            </Alert>
+          )}
           <form action={addEmployee} className="grid max-w-md gap-2.5">
             <Input name="email" type="email" placeholder="empleado@tienda.com" required />
+            <select name="role" defaultValue="user" aria-label="Tipo de usuario" className={selectClass}>
+              <option value="admin">Admin</option>
+              <option value="user">Empleado (solo órdenes)</option>
+            </select>
+            {/* Mismas casillas que en superadmin; de aquí sale también el idioma del correo de invitación. */}
+            <fieldset className="grid gap-1.5 rounded-md border border-input px-3 py-2 text-sm">
+              <legend className="px-1 text-xs text-muted-foreground">Tiendas a las que ve</legend>
+              <label className="flex items-center gap-2 font-medium">
+                <input type="checkbox" name="all_stores" />
+                Todas las tiendas (incluye las nuevas)
+              </label>
+              {stores.map((s) => (
+                <label key={s.id} className="flex items-center gap-2">
+                  <input type="checkbox" name="store_ids" value={s.id} />
+                  {s.name}
+                  {s.kind === "online" && <span className="text-muted-foreground">(en línea)</span>}
+                </label>
+              ))}
+            </fieldset>
             <Button type="submit" className="justify-self-start">
               Pre-autorizar
             </Button>
