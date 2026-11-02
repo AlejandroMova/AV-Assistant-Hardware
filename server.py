@@ -185,6 +185,7 @@ async def public_config(t: str | None = None, slug: str | None = None, c: str | 
         # M14: el token con el que sigue el chat (el en línea llega por slug) y su configuración.
         "token": t or store.online["token"],
         "channel": store.channel,
+        "lang": agent._idioma(store),  # idioma de la interfaz de chat.html, el mismo del asistente
         "online": _online_publico(store.online),
         # M15: la campaña del link (<slug>.altavision.ai/<c>) o null — una desconocida o
         # vencida abre el chat normal.
@@ -341,7 +342,9 @@ async def procesar_turno(session_id, mensaje, store, log_event=None, persist_ima
         except TimeoutError:
             # Venció el deadline: no se toca sess.historial (invariante de MC.3).
             log.warning("turno excedió %ss (sesión %s)", TURN_DEADLINE, session_id)
-            yield {"messages": ["Esto está tardando más de lo normal. ¿Me repites la pregunta?"],
+            yield {"messages": ["Esto está tardando más de lo normal. ¿Me repites la pregunta?"
+                                if agent._idioma(store) == "es" else
+                                "This is taking longer than usual. Could you ask again?"],
                    "cards": [], "suggestions": []}
         finally:
             if filas:

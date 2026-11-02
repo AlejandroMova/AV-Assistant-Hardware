@@ -1914,6 +1914,234 @@
   // M12: `photos` se suma sin tocar el resto — default false hasta que loadBrand() resuelva.
   let BRAND = { name: "", logo: "", slogan: "", accent: "#18181b", navbarBg: "#18181b", navbarText: "#ffffff", photos: false, subtitle: "" };
 
+  // Idioma de la interfaz: `lang` de /public/config (el mismo idioma del asistente, stores.language).
+  // Las claves son el texto en español, así en español t() regresa exactamente lo de siempre. Lo que
+  // no esté en EN sale en español. Lo que escribe la tienda (nombre, slogan, bienvenida, campañas) y
+  // lo que manda el modelo no pasa por aquí. `tests.py` (test_chat_html_traducido) revisa que cada
+  // llamada a t() con texto fijo tenga su traducción.
+  let LANG = "es";
+  const EN = {
+    // HTML fijo (translateStatic)
+    "Asistente en línea": "Online assistant",
+    "CUPÓN": "COUPON",
+    "Carrito": "Cart",
+    "Ver carrito": "View cart",
+    "Quitar foto": "Remove photo",
+    "Adjuntar foto": "Attach photo",
+    "Ej. pegamento para madera": "E.g. wood glue",
+    "Enviar": "Send",
+    "Tu carrito": "Your cart",
+    "Necesito factura": "I need an invoice",
+    "Te pedimos tus datos en el siguiente paso": "We'll ask for your details in the next step",
+    "Continuar": "Continue",
+    "Seguir comprando": "Keep shopping",
+    "Regresar": "Back",
+    "Cerrar": "Close",
+    "Paso 1 de 2": "Step 1 of 2",
+    "Paso 2 de 2": "Step 2 of 2",
+    "Te la enviamos por correo cuando esté lista.": "We'll email it to you when it's ready.",
+    "Dónde recoges": "Where you pick up",
+    "Sucursal": "Store",
+    "Nombre completo": "Full name",
+    "Teléfono": "Phone",
+    "10 dígitos": "10 digits",
+    "Correo": "Email",
+    "tu@correo.com": "you@email.com",
+    "Aquí te llega la factura.": "We'll send the invoice here.",
+    "Dirección de envío": "Shipping address",
+    "Quién recibe": "Recipient",
+    "Calle": "Street",
+    "Número exterior": "Street number",
+    "Número interior": "Apt / suite",
+    "Opcional": "Optional",
+    "Colonia": "Neighborhood",
+    "Código postal": "ZIP code",
+    "Municipio o alcaldía": "City",
+    "Estado": "State",
+    "Entre calles o referencias": "Cross streets or directions",
+    "Usamos estos datos solo para tu pedido.": "We only use this information for your order.",
+    "Aviso de privacidad": "Privacy notice",
+    "Tus datos fiscales": "Your tax details",
+    "Los tomamos de tu constancia del SAT.": "We take them from your SAT tax certificate.",
+    "Constancia de situación fiscal": "Tax certificate (constancia de situación fiscal)",
+    "+ Agregar otra foto": "+ Add another photo",
+    "Uso de CFDI": "CFDI use",
+    "Elige una opción": "Choose an option",
+    "Otro": "Other",
+    "¿Cuál uso de CFDI?": "Which CFDI use?",
+    "Ej. D01 - Honorarios médicos": "E.g. D01 - Honorarios médicos",
+    "Acepto que se use mi constancia para emitir mi factura.": "I agree that my certificate is used to issue my invoice.",
+    "Cupón": "Coupon",
+    "Escribe tu cupón": "Enter your coupon",
+    "Aplicar": "Apply",
+    "Número de orden": "Order number",
+    "Volver al chat": "Back to chat",
+    // Encabezado y bienvenida
+    "Asistente de {name}": "{name} assistant",
+    "¡Hola! Soy Polito": "Hi! I'm Polito",
+    "Te ayudo a resolver tu proyecto y encontrar qué comprar.": "I'll help you with your project and find what to buy.",
+    "Estoy buscando un producto": "I'm looking for a product",
+    "¿Cuánto debería comprar?": "How much should I buy?",
+    "Te mando una foto": "I'll send you a photo",
+    "Foto enviada": "Photo sent",
+    // Estados del backend (agent.STATUS_LABELS, server.procesar_turno) y del chat
+    "Buscando en internet…": "Searching the web…",
+    "Leyendo instructivo…": "Reading the instructions…",
+    "Buscando en catálogo…": "Searching the catalog…",
+    "Revisando ficha técnica…": "Checking the technical sheet…",
+    "Calculando…": "Calculating…",
+    "Guardando lo que encontré…": "Saving what I found…",
+    "Espera, sigo con lo anterior…": "Hold on, I'm still on your last message…",
+    "Polito está viendo tu foto…": "Polito is looking at your photo…",
+    "Polito está pensando…": "Polito is thinking…",
+    "Polito no está disponible en esta tienda por ahora.": "Polito isn't available at this store right now.",
+    "Polito no pudo responder. Intenta de nuevo.": "Polito couldn't answer. Try again.",
+    // Tarjetas
+    "Calcular este": "Calculate this",
+    "Agregar": "Add",
+    "Agregar {n}": "Add {n}",
+    "Quitar uno": "Remove one",
+    "Agregar uno": "Add one",
+    "Quitar del carrito": "Remove from cart",
+    "Ver instructivo →": "View instructions →",
+    "Abrir": "Open",
+    "Los precios finales con tu cupón se ven en el carrito.": "Your final prices with the coupon show in the cart.",
+    "Pregunta en la tienda": "Ask in store",
+    "Pídelo en mostrador": "Ask at the counter",
+    "En la tienda": "The store",
+    "En mostrador": "The counter",
+    "No están en el catálogo en línea. {donde} te dicen si los pueden conseguir.": "They're not in the online catalog. {donde} can tell you if they can get them.",
+    "No está en el catálogo en línea. {donde} te dicen si lo pueden conseguir.": "It's not in the online catalog. {donde} can tell you if they can get it.",
+    // Carrito
+    "{n} producto": "{n} item",
+    "{n} productos": "{n} items",
+    "Tu carrito está vacío": "Your cart is empty",
+    "{price} c/u": "{price} each",
+    "¿Eres cliente frecuente? Pregunta en tienda por tu precio especial.": "Frequent customer? Ask in store about your special price.",
+    "¿Eres cliente frecuente? Pregunta en mostrador por tu precio especial.": "Frequent customer? Ask at the counter about your special price.",
+    "Continuar a datos de factura": "Continue to invoice details",
+    "Ordenar y pagar en mostrador": "Order and pay at the counter",
+    "Pagar ahora con tarjeta": "Pay now by card",
+    "hoy mismo": "today",
+    "en {a} día": "in {a} day",
+    "en {a} días": "in {a} days",
+    "en {a} a {b} días": "in {a} to {b} days",
+    "el {f}": "on {f}",
+    "entre el {a} y el {b}": "between {a} and {b}",
+    "Recoger en tienda": "Pick up in store",
+    "Listo {r} · paga en tienda o con tarjeta": "Ready {r} · pay in store or by card",
+    "gratis": "free",
+    "Envío a domicilio": "Home delivery",
+    "Llega {r} · {c} · solo con tarjeta": "Arrives {r} · {c} · card only",
+    "Envío": "Shipping",
+    "Gratis": "Free",
+    "Agrega {x} más y el envío es gratis.": "Add {x} more for free shipping.",
+    // Cupón
+    "Este cupón no es válido para estos productos": "This coupon isn't valid for these products",
+    "Este cupón no es válido para estos productos. Lo quitamos.": "This coupon isn't valid for these products. We removed it.",
+    "Agregar cupón": "Add coupon",
+    "Cupón {code}": "Coupon {code}",
+    "Quitar cupón": "Remove coupon",
+    "Agrega {x} más para usar el cupón (compra mínima {m}).": "Add {x} more to use the coupon (minimum purchase {m}).",
+    "CUPÓN ✓": "COUPON ✓",
+    "Cupón no válido": "Invalid coupon",
+    "¡Listo! Verás el descuento en el carrito.": "Done! You'll see the discount in your cart.",
+    "No se pudo revisar el cupón. Intenta de nuevo.": "Couldn't check the coupon. Try again.",
+    // Hoja de datos
+    "Tus datos": "Your details",
+    "Factura": "Invoice",
+    "¿A quién le mandamos la factura?": "Who should we send the invoice to?",
+    "Datos de envío": "Shipping details",
+    "Datos para recoger": "Pickup details",
+    "Listo para recoger {r}.": "Ready for pickup {r}.",
+    " Horario: {h}.": " Hours: {h}.",
+    "Llega {r}.": "Arrives {r}.",
+    " Enviamos a: {c}.": " We ship to: {c}.",
+    "Pagar en tienda al recoger": "Pay in store at pickup",
+    "Pagar {total} con tarjeta": "Pay {total} by card",
+    "Escribe tu teléfono a 10 dígitos.": "Enter a 10-digit phone number.",
+    "Acepta para continuar.": "Accept to continue.",
+    "Elige una opción.": "Choose an option.",
+    "Este dato es obligatorio.": "This field is required.",
+    "Escribe un correo válido.": "Enter a valid email.",
+    "El código postal son 5 dígitos.": "The ZIP code must be 5 digits.",
+    "Escribe al menos {n} letras.": "Enter at least {n} characters.",
+    "Sube tu constancia de situación fiscal.": "Upload your tax certificate.",
+    "Subir PDF o foto": "Upload a PDF or photo",
+    "Si es foto, que solo salga la hoja": "If it's a photo, show only the page",
+    "Subiendo…": "Uploading…",
+    "{name} y {n} más": "{name} and {n} more",
+    "{n} fotos": "{n} photos",
+    "{n} archivos": "{n} files",
+    "Foto": "Photo",
+    "Cambiar": "Change",
+    "Puedes subir máximo {n} archivos.": "You can upload up to {n} files.",
+    "El PDF pesa más de 5 MB.": "The PDF is larger than 5 MB.",
+    "La constancia debe ser PDF o foto.": "The certificate must be a PDF or a photo.",
+    "No se pudo leer {name}. Intenta con otro archivo.": "Couldn't read {name}. Try another file.",
+    // Orden y pago
+    "El cupón ya no aplica": "The coupon no longer applies",
+    "{d}. Lo quitamos: revisa tu total y vuelve a ordenar.": "{d}. We removed it: check your total and order again.",
+    "No pudimos abrir el pago con tarjeta. Intenta de nuevo en unos minutos.": "We couldn't open card payment. Try again in a few minutes.",
+    "No pudimos abrir el pago con tarjeta. Intenta de nuevo o paga en mostrador.": "We couldn't open card payment. Try again or pay at the counter.",
+    "Revisa tus datos.": "Please check your details.",
+    "Recibimos tus datos de facturación.": "We received your billing details.",
+    "✅ Tu pedido **#{n}** ({total}) quedó registrado. Recógelo en **{store}** {when} y págalo ahí con tu número.": "✅ Your order **#{n}** ({total}) is placed. Pick it up at **{store}** {when} and pay there with your number.",
+    ", con {d} de descuento": ", with {d} off",
+    "✅ Tu orden **#{n}** ({total}{disc}) está lista. Pasa al mostrador con tu número para pagar y recoger.": "✅ Your order **#{n}** ({total}{disc}) is ready. Go to the counter with your number to pay and pick up.",
+    "No se pudo enviar tu orden. Intenta de nuevo.": "Couldn't send your order. Try again.",
+    "Tu orden **#{n}** ({total}) está lista para pagar.": "Your order **#{n}** ({total}) is ready to pay.",
+    "Pagar {total}": "Pay {total}",
+    "✅ Pagado": "✅ Paid",
+    "✅ **Pagado.** Pasa al mostrador con tu folio **#{n}** y recoge tus cosas.": "✅ **Paid.** Go to the counter with your order number **#{n}** and pick up your items.",
+    "✅ **Pagado.** Tu pedido **#{n}** llega {when}. Te avisamos por correo o teléfono cuando salga.": "✅ **Paid.** Your order **#{n}** arrives {when}. We'll let you know by email or phone when it ships.",
+    "✅ **Pagado.** Recoge tu pedido **#{n}** en **{store}** {when}.": "✅ **Paid.** Pick up your order **#{n}** at **{store}** {when}.",
+    "¡Pagado!": "Paid!",
+    "Pedido registrado": "Order placed",
+    "Llega <strong>{when}</strong>. Te avisamos por correo o teléfono cuando salga.": "Arrives <strong>{when}</strong>. We'll let you know by email or phone when it ships.",
+    "la sucursal": "the store",
+    "Recógelo en <strong>{store}</strong> {when} con este folio.": "Pick it up at <strong>{store}</strong> {when} with this order number.",
+    "Recógelo en <strong>{store}</strong> {when} y págalo ahí con este folio.": "Pick it up at <strong>{store}</strong> {when} and pay there with this order number.",
+    "Pagado": "Paid",
+    "Paga al recoger": "Pay at pickup",
+    "Pasa al mostrador": "Go to the counter",
+    "<strong>Pasa al mostrador con este folio</strong> y recoge tus cosas.": "<strong>Go to the counter with this order number</strong> and pick up your items.",
+    "Tu orden está lista. <strong>Muestra este número en el mostrador</strong> para pagar y recoger tus productos.": "Your order is ready. <strong>Show this number at the counter</strong> to pay and pick up your products.",
+    "Paga en mostrador": "Pay at the counter",
+    "{name} · hoy {time}": "{name} · today {time}",
+    "No se completó el pago de tu orden **#{n}**. Puedes intentarlo otra vez con el botón «Pagar» en la pestaña del chat donde hiciste tu orden.": "The payment for your order **#{n}** wasn't completed. You can try again with the «Pay» button in the chat tab where you placed your order.",
+    "Estamos confirmando el pago de tu orden **#{n}**…": "We're confirming the payment for your order **#{n}**…",
+  };
+
+  function t(es, vars) {
+    let s = LANG === "en" && EN[es] != null ? EN[es] : es;
+    if (vars) s = s.replace(/\{(\w+)\}/g, (_, k) => vars[k]);
+    return s;
+  }
+  const LOCALE = () => (LANG === "en" ? "en-US" : "es-MX");
+
+  // Texto fijo del HTML (etiquetas, botones, placeholder, aria-label): se traduce una vez, al saber el
+  // idioma. Así el HTML se queda en español sin marcas. Las opciones de uso de CFDI no están en EN:
+  // su texto es el valor que se manda.
+  function translateStatic() {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const txt = n.nodeValue.trim();
+      if (txt && EN[txt] != null) n.nodeValue = n.nodeValue.replace(txt, EN[txt]);
+    }
+    document.querySelectorAll("[placeholder], [aria-label]").forEach((el) => {
+      for (const a of ["placeholder", "aria-label"]) {
+        const v = el.getAttribute(a);
+        if (v && EN[v] != null) el.setAttribute(a, EN[v]);
+      }
+    });
+  }
+
+  // Un mensaje de error del backend viene en español: en inglés se muestra el genérico.
+  function detalle(d, generico) {
+    return LANG === "es" && typeof d === "string" ? d : t(generico);
+  }
+
   // Contraste del acento: si un cliente tiene un acento claro (amarillo, verde
   // lima) blanco fijo encima no se lee. Luminancia relativa (WCAG) decide si el
   // texto/ícono sobre --accent va blanco u oscuro, y si los elementos en
@@ -1977,7 +2205,7 @@
     document.getElementById("polito-header").innerHTML = POLITO[40];
     document.getElementById("favicon").href = "data:image/svg+xml," + encodeURIComponent(politoSVG(brand, 64));
     if (brand.name) {
-      document.getElementById("brand-status-text").textContent = `Asistente de ${brand.name}`;
+      document.getElementById("brand-status-text").textContent = t("Asistente de {name}", { name: brand.name });
       document.title = `Polito · ${brand.name}`;
     }
 
@@ -2009,6 +2237,11 @@
       if (!res.ok) return { ok: false, suspended: false };
       BRAND = await res.json();
       token = BRAND.token || token;
+      if (BRAND.lang === "en") {
+        LANG = "en";
+        document.documentElement.lang = "en";
+        translateStatic();
+      }
       // M15: la campaña trae su propio acento (applyBrand ya calcula el contraste).
       if (BRAND.campaign && BRAND.campaign.accent) BRAND.accent = BRAND.campaign.accent;
       applyBrand(BRAND);
@@ -2174,7 +2407,7 @@
     cartBarEl.classList.toggle("showing", visible);
     appEl.classList.toggle("has-cart-bar", visible);
     if (!visible) return;
-    cartBarCountEl.textContent = `${count} producto${count === 1 ? "" : "s"}`;
+    cartBarCountEl.textContent = count === 1 ? t("{n} producto", { n: count }) : t("{n} productos", { n: count });
     cartBarTotalEl.textContent = money(cartFinal());
     if (pulse) {
       cartBarEl.classList.add("pulse");
@@ -2219,7 +2452,8 @@
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "product-add";
-    btn.textContent = "Calcular este";
+    btn.textContent = t("Calcular este");
+    // "Calcular: " en los dos idiomas: el backend lo reconoce así (agent.PREFIJO_CALCULAR).
     btn.addEventListener("click", () => sendMessage("Calcular: " + row.dataset.nombre));
     return btn;
   }
@@ -2229,7 +2463,7 @@
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "product-add";
-    btn.textContent = suggestedQty > 1 ? `Agregar ${suggestedQty}` : "Agregar";
+    btn.textContent = suggestedQty > 1 ? t("Agregar {n}", { n: suggestedQty }) : t("Agregar");
     btn.addEventListener("click", () => {
       addToCart(rowItem(row), suggestedQty);
       syncProductRows();
@@ -2244,7 +2478,7 @@
     const minus = document.createElement("button");
     minus.type = "button";
     minus.textContent = "−";
-    minus.setAttribute("aria-label", "Quitar uno");
+    minus.setAttribute("aria-label", t("Quitar uno"));
     minus.addEventListener("click", () => {
       changeQty(sku, -1);
       syncProductRows();
@@ -2255,7 +2489,7 @@
     const plus = document.createElement("button");
     plus.type = "button";
     plus.textContent = "+";
-    plus.setAttribute("aria-label", "Agregar uno");
+    plus.setAttribute("aria-label", t("Agregar uno"));
     plus.addEventListener("click", () => {
       changeQty(sku, 1);
       syncProductRows();
@@ -2306,14 +2540,14 @@
   function renderCart() {
     cartItemsEl.innerHTML = "";
     cartErrorEl.hidden = true;
-    cartCountLabelEl.textContent = `${cartCount()} producto${cartCount() === 1 ? "" : "s"}`;
+    cartCountLabelEl.textContent = cartCount() === 1 ? t("{n} producto", { n: 1 }) : t("{n} productos", { n: cartCount() });
 
     let hasWarning = false;
 
     if (CART.size === 0) {
       const empty = document.createElement("p");
       empty.className = "cart-empty";
-      empty.textContent = "Tu carrito está vacío";
+      empty.textContent = t("Tu carrito está vacío");
       cartItemsEl.appendChild(empty);
     } else {
       CART.forEach((item) => {
@@ -2347,13 +2581,13 @@
         line2.className = "cart-row-line2";
         const price = document.createElement("span");
         price.className = "cart-row-price";
-        price.textContent = `${money(item.precio)} c/u`;
+        price.textContent = t("{price} c/u", { price: money(item.precio) });
 
         const qtyWrap = document.createElement("div");
         qtyWrap.className = "cart-qty";
         const minus = document.createElement("button");
         minus.type = "button";
-        minus.setAttribute("aria-label", item.qty === 1 ? "Quitar del carrito" : "Quitar uno");
+        minus.setAttribute("aria-label", item.qty === 1 ? t("Quitar del carrito") : t("Quitar uno"));
         if (item.qty === 1) {
           minus.innerHTML =
             '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"></path></svg>';
@@ -2366,7 +2600,7 @@
         const plus = document.createElement("button");
         plus.type = "button";
         plus.textContent = "+";
-        plus.setAttribute("aria-label", "Agregar uno");
+        plus.setAttribute("aria-label", t("Agregar uno"));
         plus.addEventListener("click", () => changeQty(item.sku, 1));
         qtyWrap.append(minus, qty, plus);
 
@@ -2395,10 +2629,12 @@
     cartExtrasEl.hidden = CART.size === 0;
     cartFixedEl.hidden = CART.size === 0;
     // En línea el cliente está en su casa: no hay mostrador.
-    cartNoteEl.textContent = `¿Eres cliente frecuente? Pregunta ${ONLINE() ? "en tienda" : "en mostrador"} por tu precio especial.`;
+    cartNoteEl.textContent = ONLINE()
+      ? t("¿Eres cliente frecuente? Pregunta en tienda por tu precio especial.")
+      : t("¿Eres cliente frecuente? Pregunta en mostrador por tu precio especial.");
     cartOrderBtn.hidden = ONLINE();
     cartOrderBtn.disabled = CART.size === 0;
-    cartOrderBtn.textContent = wantsInvoice() ? "Continuar a datos de factura" : "Ordenar y pagar en mostrador";
+    cartOrderBtn.textContent = wantsInvoice() ? t("Continuar a datos de factura") : t("Ordenar y pagar en mostrador");
     cartPayBtn.hidden = ONLINE() || !BRAND.payLink || wantsInvoice();
     cartPayBtn.disabled = CART.size === 0;
     cartNextBtn.hidden = !ONLINE();
@@ -2419,18 +2655,18 @@
   }
 
   function rangoDias([a, b]) {
-    if (b === 0) return "hoy mismo";
-    if (a === b) return `en ${a} día${a === 1 ? "" : "s"}`;
-    return `en ${a} a ${b} días`;
+    if (b === 0) return t("hoy mismo");
+    if (a === b) return a === 1 ? t("en {a} día", { a }) : t("en {a} días", { a });
+    return t("en {a} a {b} días", { a, b });
   }
 
   // "2026-10-06" -> "mar 6 oct". Al mediodía para que la zona del navegador no cambie el día.
   function fecha(iso) {
-    return new Date(iso + "T12:00:00").toLocaleDateString("es-MX", { weekday: "short", day: "numeric", month: "short" });
+    return new Date(iso + "T12:00:00").toLocaleDateString(LOCALE(), { weekday: "short", day: "numeric", month: "short" });
   }
   function fechas(a, b) {
     if (!a) return "";
-    return a === b ? `el ${fecha(a)}` : `entre el ${fecha(a)} y el ${fecha(b)}`;
+    return a === b ? t("el {f}", { f: fecha(a) }) : t("entre el {a} y el {b}", { a: fecha(a), b: fecha(b) });
   }
 
   function renderDelivery() {
@@ -2441,21 +2677,21 @@
     cartDeliveryEl.innerHTML = "";
     const wrap = document.createElement("div");
     wrap.className = "delivery-options";
-    const opciones = [["recoger", "Recoger en tienda", `Listo ${rangoDias(o.pickup_days)} · paga en tienda o con tarjeta`]];
+    const opciones = [["recoger", t("Recoger en tienda"), t("Listo {r} · paga en tienda o con tarjeta", { r: rangoDias(o.pickup_days) })]];
     if (o.shipping) {
-      const costo = o.shipping_cost > 0 ? money(o.shipping_cost) : "gratis";
-      opciones.push(["envio", "Envío a domicilio", `Llega ${rangoDias(o.shipping_days)} · ${costo} · solo con tarjeta`]);
+      const costo = o.shipping_cost > 0 ? money(o.shipping_cost) : t("gratis");
+      opciones.push(["envio", t("Envío a domicilio"), t("Llega {r} · {c} · solo con tarjeta", { r: rangoDias(o.shipping_days), c: costo })]);
     }
     opciones.forEach(([valor, titulo, detalle]) => {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "delivery-option";
       b.setAttribute("aria-pressed", String(DELIVERY === valor));
-      const t = document.createElement("strong");
-      t.textContent = titulo;
+      const strong = document.createElement("strong");
+      strong.textContent = titulo;
       const d = document.createElement("span");
       d.textContent = detalle;
-      b.append(t, d);
+      b.append(strong, d);
       b.addEventListener("click", () => { DELIVERY = valor; renderCart(); });
       wrap.appendChild(b);
     });
@@ -2465,11 +2701,11 @@
     cartShippingEl.hidden = DELIVERY !== "envio";
     if (DELIVERY !== "envio") return;
     const costo = shippingCost();
-    cartShippingEl.appendChild(couponRow("Envío", costo > 0 ? money(costo) : "Gratis"));
+    cartShippingEl.appendChild(couponRow(t("Envío"), costo > 0 ? money(costo) : t("Gratis")));
     if (costo > 0 && o.free_shipping_from != null) {
       const note = document.createElement("p");
       note.className = "cart-coupon-note";
-      note.textContent = `Agrega ${money(o.free_shipping_from - cartFinal())} más y el envío es gratis.`;
+      note.textContent = t("Agrega {x} más y el envío es gratis.", { x: money(o.free_shipping_from - cartFinal()) });
       cartShippingEl.appendChild(note);
     }
   }
@@ -2505,9 +2741,9 @@
     const o = BRAND.online || {};
     const envio = online && DELIVERY === "envio";
     const factura = wantsInvoice();
-    checkoutTitleEl.textContent = online ? "Tus datos" : "Factura";
+    checkoutTitleEl.textContent = online ? t("Tus datos") : t("Factura");
     checkoutStepsEl.hidden = coStep1N.hidden = !factura;
-    coStep1Title.textContent = !online ? "¿A quién le mandamos la factura?" : envio ? "Datos de envío" : "Datos para recoger";
+    coStep1Title.textContent = !online ? t("¿A quién le mandamos la factura?") : envio ? t("Datos de envío") : t("Datos para recoger");
     coStep1Sub.hidden = online;
     coCorreoHelp.hidden = !factura;
     // Con factura, el aviso de privacidad va en el consentimiento; sin ella, en esta línea.
@@ -2526,16 +2762,16 @@
       // Sucursal fija o una sola: se muestra pero no se elige.
       coSucursalEl.disabled = o.pickup_mode === "fija" || o.pickup_stores.length < 2;
       document.getElementById("co-pickup-note").textContent =
-        `Listo para recoger ${rangoDias(o.pickup_days)}.` + (o.hours ? ` Horario: ${o.hours}.` : "");
+        t("Listo para recoger {r}.", { r: rangoDias(o.pickup_days) }) + (o.hours ? t(" Horario: {h}.", { h: o.hours }) : "");
       document.getElementById("co-shipping-note").textContent =
-        `Llega ${rangoDias(o.shipping_days)}.` + (o.shipping_coverage ? ` Enviamos a: ${o.shipping_coverage}.` : "");
+        t("Llega {r}.", { r: rangoDias(o.shipping_days) }) + (o.shipping_coverage ? t(" Enviamos a: {c}.", { c: o.shipping_coverage }) : "");
     }
     document.getElementById("co-privacy").href = document.getElementById("co-consent-privacy").href =
       o.privacy_url || "/privacidad.html";
     const total = cartFinal() + shippingCost();
     checkoutTotalEl.textContent = money(total);
-    checkoutStoreBtn.textContent = online ? "Pagar en tienda al recoger" : "Ordenar y pagar en mostrador";
-    checkoutCardBtn.textContent = envio ? `Pagar ${money(total)} con tarjeta` : "Pagar ahora con tarjeta";
+    checkoutStoreBtn.textContent = online ? t("Pagar en tienda al recoger") : t("Ordenar y pagar en mostrador");
+    checkoutCardBtn.textContent = envio ? t("Pagar {total} con tarjeta", { total: money(total) }) : t("Pagar ahora con tarjeta");
     checkoutCardBtn.className = envio ? "btn-primary" : "btn-outline"; // en envío es la única forma de pagar
     checkoutStoreBtn.disabled = checkoutCardBtn.disabled = false; // el pedido anterior los dejó apagados
     checkoutForm.querySelectorAll(".field.is-error").forEach((f) => marcarError(f, ""));
@@ -2550,13 +2786,13 @@
   // Mismas reglas que antes (obligatorios, mínimo de letras, correo, CP de 5), pero el error se
   // pinta en el campo: la burbuja del navegador en una hoja con scroll casi no se ve.
   function errorDe(el) {
-    if (el.name === "telefono") return el.value.replace(/\D/g, "").length === 10 ? "" : "Escribe tu teléfono a 10 dígitos.";
+    if (el.name === "telefono") return el.value.replace(/\D/g, "").length === 10 ? "" : t("Escribe tu teléfono a 10 dígitos.");
     const v = el.validity;
     if (v.valid) return "";
-    if (v.valueMissing) return el.type === "checkbox" ? "Acepta para continuar." : el.tagName === "SELECT" ? "Elige una opción." : "Este dato es obligatorio.";
-    if (v.typeMismatch) return "Escribe un correo válido.";
-    if (v.patternMismatch) return "El código postal son 5 dígitos.";
-    if (v.tooShort) return `Escribe al menos ${el.minLength} letras.`;
+    if (v.valueMissing) return el.type === "checkbox" ? t("Acepta para continuar.") : el.tagName === "SELECT" ? t("Elige una opción.") : t("Este dato es obligatorio.");
+    if (v.typeMismatch) return t("Escribe un correo válido.");
+    if (v.patternMismatch) return t("El código postal son 5 dígitos.");
+    if (v.tooShort) return t("Escribe al menos {n} letras.", { n: el.minLength });
     return el.validationMessage;
   }
 
@@ -2576,7 +2812,7 @@
   function validarPaso(paso) {
     let primero = null;
     if (paso === checkoutStep2El) {
-      marcarError(coCsfField, CSF.length ? "" : "Sube tu constancia de situación fiscal.");
+      marcarError(coCsfField, CSF.length ? "" : t("Sube tu constancia de situación fiscal."));
       if (!CSF.length) primero = coCsfField;
     }
     paso.querySelectorAll("input, select").forEach((el) => {
@@ -2695,16 +2931,16 @@
   function renderCsf() {
     const n = CSF.length;
     const fotos = CSF.every((f) => f.previewUrl);
-    let icono = ICONO_SUBIR, titulo = "Subir PDF o foto", meta = "Si es foto, que solo salga la hoja", accion = "";
+    let icono = ICONO_SUBIR, titulo = t("Subir PDF o foto"), meta = t("Si es foto, que solo salga la hoja"), accion = "";
     if (csfBusy) {
       icono = '<span class="spinner"></span>';
-      titulo = "Subiendo…";
+      titulo = t("Subiendo…");
       meta = "";
     } else if (n) {
       icono = ICONO_LISTO;
-      titulo = n === 1 ? CSF[0].name : `${CSF[0].name} y ${n - 1} más`;
-      meta = n > 1 ? `${n} ${fotos ? "fotos" : "archivos"}` : `${CSF[0].previewUrl ? "Foto" : "PDF"} · ${peso(CSF[0].data)}`;
-      accion = "Cambiar";
+      titulo = n === 1 ? CSF[0].name : t("{name} y {n} más", { name: CSF[0].name, n: n - 1 });
+      meta = n > 1 ? (fotos ? t("{n} fotos", { n }) : t("{n} archivos", { n })) : `${CSF[0].previewUrl ? t("Foto") : "PDF"} · ${peso(CSF[0].data)}`;
+      accion = t("Cambiar");
     }
     coCsfZone.classList.toggle("has-file", csfBusy || n > 0);
     coCsfZone.classList.toggle("busy", csfBusy);
@@ -2738,19 +2974,19 @@
     renderCsf();
     let error = "";
     for (const file of files) {
-      if (CSF.length >= CSF_MAX) { error = `Puedes subir máximo ${CSF_MAX} archivos.`; break; }
+      if (CSF.length >= CSF_MAX) { error = t("Puedes subir máximo {n} archivos.", { n: CSF_MAX }); break; }
       try {
         if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
-          if (file.size > CSF_MAX_BYTES) { error = "El PDF pesa más de 5 MB."; continue; }
+          if (file.size > CSF_MAX_BYTES) { error = t("El PDF pesa más de 5 MB."); continue; }
           CSF.push({ name: file.name, data: await fileBase64(file), previewUrl: null });
         } else if (file.type.startsWith("image/")) {
           const img = await resizeImage(file, 2000, 0.85);
           CSF.push({ name: file.name.replace(/\.[^.]*$/, "") + ".jpg", data: img.data, previewUrl: img.previewUrl });
         } else {
-          error = "La constancia debe ser PDF o foto.";
+          error = t("La constancia debe ser PDF o foto.");
         }
       } catch (err) {
-        error = `No se pudo leer ${file.name}. Intenta con otro archivo.`;
+        error = t("No se pudo leer {name}. Intenta con otro archivo.", { name: file.name });
       }
     }
     csfBusy = false;
@@ -2860,11 +3096,11 @@
       // esconde los avisos y borraría esta nota. renderCart repinta el total después.
       COUPON = null;
       couponBtn.classList.remove("applied");
-      couponBtn.textContent = "CUPÓN";
+      couponBtn.textContent = t("CUPÓN");
       updateCartBar();
       const note = document.createElement("p");
       note.className = "cart-coupon-note";
-      note.textContent = `${COUPON_NO_APLICA}. Lo quitamos.`;
+      note.textContent = t("Este cupón no es válido para estos productos. Lo quitamos.");
       cartCouponNotesEl.appendChild(note);
     }
     const row = document.createElement("button");
@@ -2875,11 +3111,11 @@
     cartCouponEl.appendChild(row);
     const title = row.querySelector(".cart-option-title");
     if (!COUPON) {
-      title.textContent = "Agregar cupón";
+      title.textContent = t("Agregar cupón");
       row.insertAdjacentHTML("beforeend", '<span class="cart-option-chevron" aria-hidden="true">›</span>');
       return;
     }
-    title.textContent = `Cupón ${COUPON.code}`;
+    title.textContent = t("Cupón {code}", { code: COUPON.code });
     const amount = document.createElement("span");
     amount.className = "cart-option-amount";
     amount.textContent = "−" + money(cartDiscount());
@@ -2888,14 +3124,14 @@
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "cart-coupon-remove";
-    remove.textContent = "Quitar cupón";
+    remove.textContent = t("Quitar cupón");
     remove.addEventListener("click", () => setCoupon(null));
     cartCouponNotesEl.appendChild(remove);
     const subtotal = cartTotal();
     if (COUPON.min_total != null && subtotal < COUPON.min_total) {
       const note = document.createElement("p");
       note.className = "cart-coupon-note";
-      note.textContent = `Agrega ${money(COUPON.min_total - subtotal)} más para usar el cupón (compra mínima ${money(COUPON.min_total)}).`;
+      note.textContent = t("Agrega {x} más para usar el cupón (compra mínima {m}).", { x: money(COUPON.min_total - subtotal), m: money(COUPON.min_total) });
       cartCouponNotesEl.appendChild(note);
     }
   }
@@ -2914,7 +3150,7 @@
   function setCoupon(coupon) {
     COUPON = coupon;
     couponBtn.classList.toggle("applied", !!COUPON);
-    couponBtn.textContent = COUPON ? "CUPÓN ✓" : "CUPÓN";
+    couponBtn.textContent = COUPON ? t("CUPÓN ✓") : t("CUPÓN");
     updateCartBar();
     if (cartDialog.open) renderCart();
   }
@@ -2950,22 +3186,22 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        couponMsgEl.textContent = typeof data.detail === "string" ? data.detail : "Cupón no válido";
+        couponMsgEl.textContent = detalle(data.detail, "Cupón no válido");
         couponMsgEl.classList.add("error");
         couponApplyBtn.disabled = false;
         return;
       }
       if (!couponFits(data)) {
-        couponMsgEl.textContent = COUPON_NO_APLICA;
+        couponMsgEl.textContent = t(COUPON_NO_APLICA);
         couponMsgEl.classList.add("error");
         couponApplyBtn.disabled = false;
         return;
       }
       setCoupon(data);
-      couponMsgEl.textContent = "¡Listo! Verás el descuento en el carrito.";
+      couponMsgEl.textContent = t("¡Listo! Verás el descuento en el carrito.");
       setTimeout(() => couponDialog.close(), 1200);
     } catch (err) {
-      couponMsgEl.textContent = "No se pudo revisar el cupón. Intenta de nuevo.";
+      couponMsgEl.textContent = t("No se pudo revisar el cupón. Intenta de nuevo.");
       couponMsgEl.classList.add("error");
       couponApplyBtn.disabled = false;
     }
@@ -3019,22 +3255,22 @@
         // cliente decide si ordena sin él.
         const detail = (await res.json().catch(() => ({}))).detail;
         setCoupon(null);
-        errorEl.textContent = `${typeof detail === "string" ? detail : "El cupón ya no aplica"}. Lo quitamos: revisa tu total y vuelve a ordenar.`;
+        errorEl.textContent = t("{d}. Lo quitamos: revisa tu total y vuelve a ordenar.", { d: detalle(detail, "El cupón ya no aplica") });
         errorEl.hidden = false;
         return;
       }
       if (res.status === 502 || res.status === 503) {
         // NetPay no respondió: no se creó la orden ni se gastó el cupón; el carrito sigue.
         errorEl.textContent = ONLINE()
-          ? "No pudimos abrir el pago con tarjeta. Intenta de nuevo en unos minutos."
-          : "No pudimos abrir el pago con tarjeta. Intenta de nuevo o paga en mostrador.";
+          ? t("No pudimos abrir el pago con tarjeta. Intenta de nuevo en unos minutos.")
+          : t("No pudimos abrir el pago con tarjeta. Intenta de nuevo o paga en mostrador.");
         errorEl.hidden = false;
         return;
       }
       if (res.status === 422) {
         // En línea: un dato que el backend no aceptó (teléfono, CP, sucursal, envío apagado).
         const detail = (await res.json().catch(() => ({}))).detail;
-        errorEl.textContent = typeof detail === "string" ? detail
+        errorEl.textContent = LANG === "en" ? t("Revisa tus datos.") : typeof detail === "string" ? detail
           : "Revisa tus datos: " + (Array.isArray(detail) ? detail.map((d) => d.msg.replace(/^Value error, /, "")).join(", ") : "algo no está bien");
         errorEl.hidden = false;
         return;
@@ -3051,7 +3287,7 @@
       checkoutDialog.close();
       const info = ONLINE() && extra && { ...data, pickup_store: sucursalDe(extra.pickup_store_id) };
       if (extra && extra.needs_invoice) {
-        addMessage("assistant", "Recibimos tus datos de facturación.");
+        addMessage("assistant", t("Recibimos tus datos de facturación."));
         // Factura de un pedido: la siguiente compra empieza sin ella.
         cartInvoiceCheck.checked = coConsentEl.checked = false;
         coCfdiEl.value = coCfdiOtroEl.value = "";
@@ -3070,11 +3306,13 @@
       addMessage(
         "assistant",
         info
-          ? `✅ Tu pedido **#${data.number}** (${money(data.total)}) quedó registrado. Recógelo en **${info.pickup_store}** ${fechas(data.eta_from, data.eta_to)} y págalo ahí con tu número.`
-          : `✅ Tu orden **#${data.number}** (${money(data.total)}${data.discount > 0 ? `, con ${money(data.discount)} de descuento` : ""}) está lista. Pasa al mostrador con tu número para pagar y recoger.`,
+          ? t("✅ Tu pedido **#{n}** ({total}) quedó registrado. Recógelo en **{store}** {when} y págalo ahí con tu número.",
+            { n: data.number, total: money(data.total), store: info.pickup_store, when: fechas(data.eta_from, data.eta_to) })
+          : t("✅ Tu orden **#{n}** ({total}{disc}) está lista. Pasa al mostrador con tu número para pagar y recoger.",
+            { n: data.number, total: money(data.total), disc: data.discount > 0 ? t(", con {d} de descuento", { d: money(data.discount) }) : "" }),
       );
     } catch (err) {
-      errorEl.textContent = "No se pudo enviar tu orden. Intenta de nuevo.";
+      errorEl.textContent = t("No se pudo enviar tu orden. Intenta de nuevo.");
       errorEl.hidden = false;
     } finally {
       cartOrderBtn.disabled = cartPayBtn.disabled = checkoutStoreBtn.disabled = checkoutCardBtn.disabled = CART.size === 0;
@@ -3085,13 +3323,13 @@
   // para marcarla «Pagado» cuando llegue la confirmación.
   const PAY_LINKS = new Map();
   function addPayMessage(data) {
-    const el = addMessage("assistant", `Tu orden **#${data.number}** (${money(data.total)}) está lista para pagar.`);
+    const el = addMessage("assistant", t("Tu orden **#{n}** ({total}) está lista para pagar.", { n: data.number, total: money(data.total) }));
     const a = document.createElement("a");
     a.className = "pay-link-btn";
     a.href = data.pay_url;
     a.target = "_blank";
     a.rel = "noopener";
-    a.textContent = `Pagar ${money(data.total)}`;
+    a.textContent = t("Pagar {total}", { total: money(data.total) });
     el.appendChild(a);
     PAY_LINKS.set(data.id, a);
     messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -3138,16 +3376,16 @@
   function showPaid(orderId, o) {
     const a = PAY_LINKS.get(orderId);
     if (a) {
-      a.textContent = "✅ Pagado";
+      a.textContent = t("✅ Pagado");
       a.classList.add("done");
       a.removeAttribute("href");
     }
     const info = ONLINE() ? o : null;
     addMessage("assistant", !info
-      ? `✅ **Pagado.** Pasa al mostrador con tu folio **#${o.number}** y recoge tus cosas.`
+      ? t("✅ **Pagado.** Pasa al mostrador con tu folio **#{n}** y recoge tus cosas.", { n: o.number })
       : o.fulfillment === "envio"
-        ? `✅ **Pagado.** Tu pedido **#${o.number}** llega ${fechas(o.eta_from, o.eta_to)}. Te avisamos por correo o teléfono cuando salga.`
-        : `✅ **Pagado.** Recoge tu pedido **#${o.number}** en **${o.pickup_store}** ${fechas(o.eta_from, o.eta_to)}.`);
+        ? t("✅ **Pagado.** Tu pedido **#{n}** llega {when}. Te avisamos por correo o teléfono cuando salga.", { n: o.number, when: fechas(o.eta_from, o.eta_to) })
+        : t("✅ **Pagado.** Recoge tu pedido **#{n}** en **{store}** {when}.", { n: o.number, store: o.pickup_store, when: fechas(o.eta_from, o.eta_to) }));
     const lines = (o.lines || []).map((l) => ({ nombre: l.name, precio: l.price, qty: l.qty }));
     showTicket(o.number, o.total, lines, o.discount, o.coupon_code || "", true, info);
   }
@@ -3156,24 +3394,27 @@
   function showTicket(number, total, lines, discount, couponCode, paid, info = null) {
     const envio = info && info.fulfillment === "envio";
     if (info) {
-      ticketTitleEl.textContent = paid ? "¡Pagado!" : "Pedido registrado";
+      ticketTitleEl.textContent = paid ? t("¡Pagado!") : t("Pedido registrado");
+      const when = escapeHtml(fechas(info.eta_from, info.eta_to));
+      const store = escapeHtml(info.pickup_store || t("la sucursal"));
       ticketSubtitleEl.innerHTML = envio
-        ? `Llega <strong>${escapeHtml(fechas(info.eta_from, info.eta_to))}</strong>. Te avisamos por correo o teléfono cuando salga.`
-        : `Recógelo en <strong>${escapeHtml(info.pickup_store || "la sucursal")}</strong> ${escapeHtml(fechas(info.eta_from, info.eta_to))}`
-          + (paid ? " con este folio." : " y págalo ahí con este folio.");
-      ticketPayEl.textContent = paid ? "Pagado" : "Paga al recoger";
+        ? t("Llega <strong>{when}</strong>. Te avisamos por correo o teléfono cuando salga.", { when })
+        : paid
+          ? t("Recógelo en <strong>{store}</strong> {when} con este folio.", { store, when })
+          : t("Recógelo en <strong>{store}</strong> {when} y págalo ahí con este folio.", { store, when });
+      ticketPayEl.textContent = paid ? t("Pagado") : t("Paga al recoger");
     } else {
-      ticketTitleEl.textContent = paid ? "¡Pagado!" : "Pasa al mostrador";
+      ticketTitleEl.textContent = paid ? t("¡Pagado!") : t("Pasa al mostrador");
       ticketSubtitleEl.innerHTML = paid
-        ? "<strong>Pasa al mostrador con este folio</strong> y recoge tus cosas."
-        : "Tu orden está lista. <strong>Muestra este número en el mostrador</strong> para pagar y recoger tus productos.";
-      ticketPayEl.textContent = paid ? "Pagado" : "Paga en mostrador";
+        ? t("<strong>Pasa al mostrador con este folio</strong> y recoge tus cosas.")
+        : t("Tu orden está lista. <strong>Muestra este número en el mostrador</strong> para pagar y recoger tus productos.");
+      ticketPayEl.textContent = paid ? t("Pagado") : t("Paga en mostrador");
     }
     ticketPayEl.classList.toggle("paid", paid);
     ticketNumberEl.textContent = "#" + number;
     ticketTotalEl.textContent = money(total);
-    const time = new Date().toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", hour12: false });
-    ticketStoreEl.textContent = `${BRAND.name} · hoy ${time}`;
+    const time = new Date().toLocaleTimeString(LOCALE(), { hour: "2-digit", minute: "2-digit", hour12: false });
+    ticketStoreEl.textContent = t("{name} · hoy {time}", { name: BRAND.name, time });
     ticketLinesEl.innerHTML = "";
     lines.forEach((item) => {
       const row = document.createElement("div");
@@ -3195,8 +3436,8 @@
       row.append(name, value);
       ticketLinesEl.appendChild(row);
     };
-    if (discount > 0) extraLine(`Cupón ${couponCode}`, "−" + money(discount));
-    if (envio) extraLine("Envío", info.shipping_cost > 0 ? money(info.shipping_cost) : "Gratis");
+    if (discount > 0) extraLine(t("Cupón {code}", { code: couponCode }), "−" + money(discount));
+    if (envio) extraLine(t("Envío"), info.shipping_cost > 0 ? money(info.shipping_cost) : t("Gratis"));
     ticketDialog.showModal();
   }
 
@@ -3256,11 +3497,11 @@
     const texts = document.createElement("div");
     const hello = document.createElement("div");
     hello.className = "store-card-hello";
-    hello.textContent = "¡Hola! Soy Polito";
+    hello.textContent = t("¡Hola! Soy Polito");
     const help = document.createElement("div");
     help.className = "store-card-help";
     // welcome_subtitle de la tienda (lo pone el superadmin); vacío -> el texto del diseño.
-    help.textContent = BRAND.subtitle || "Te ayudo a resolver tu proyecto y encontrar qué comprar.";
+    help.textContent = BRAND.subtitle || t("Te ayudo a resolver tu proyecto y encontrar qué comprar.");
     texts.append(hello, help);
     polito.appendChild(texts);
     card.appendChild(polito);
@@ -3269,17 +3510,17 @@
     shortcuts.className = "welcome-shortcuts";
     shortcuts.appendChild(buildShortcut(
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>',
-      "Estoy buscando un producto",
-      () => sendMessage("Estoy buscando un producto"),
+      t("Estoy buscando un producto"),
+      () => sendMessage(t("Estoy buscando un producto")),
     ));
     shortcuts.appendChild(buildShortcut(
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="3" width="16" height="18" rx="2"></rect><path d="M8 7h8M8 12h2M14 12h2M8 16h2M14 16h2"></path></svg>',
-      "¿Cuánto debería comprar?",
-      () => sendMessage("¿Cuánto debería comprar?"),
+      t("¿Cuánto debería comprar?"),
+      () => sendMessage(t("¿Cuánto debería comprar?")),
     ));
     const photoShortcut = buildShortcut(
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>',
-      "Te mando una foto",
+      t("Te mando una foto"),
       () => photoInputEl.click(),
     );
     photoShortcut.classList.add("photo");
@@ -3304,7 +3545,7 @@
     }
     const title = document.createElement("div");
     title.className = "welcome-title";
-    title.textContent = c.title || "¡Hola! Soy Polito";
+    title.textContent = c.title || t("¡Hola! Soy Polito");
     wrap.appendChild(title);
     if (c.subtitle) {
       const subtitle = document.createElement("div");
@@ -3357,7 +3598,7 @@
       const img = document.createElement("img");
       img.className = "msg-photo";
       img.src = photoDataUrl;
-      img.alt = "Foto enviada";
+      img.alt = t("Foto enviada");
       el.appendChild(img);
     }
     const textEl = document.createElement("span");
@@ -3387,6 +3628,10 @@
   // El backend manda estados sin sujeto ("Buscando en catálogo…"): con gerundio se les
   // antepone "Polito está"; los demás ("Espera, sigo con lo anterior…") van tal cual.
   function politoStatus(text) {
+    if (LANG === "en") {
+      const s = t(text);
+      return /^\S+ing\b/.test(s) ? "Polito is " + s.charAt(0).toLowerCase() + s.slice(1) : s;
+    }
     return /^\S+(ando|endo)\b/i.test(text) ? "Polito está " + text.charAt(0).toLowerCase() + text.slice(1) : text;
   }
 
@@ -3417,7 +3662,7 @@
     if (COUPON) {
       const hint = document.createElement("p");
       hint.className = "coupon-hint";
-      hint.textContent = "Los precios finales con tu cupón se ven en el carrito.";
+      hint.textContent = t("Los precios finales con tu cupón se ven en el carrito.");
       messagesEl.appendChild(hint);
     }
     syncProductRows();
@@ -3430,7 +3675,7 @@
     if (!cards.length) return;
     const box = document.createElement("div");
     box.className = "mostrador";
-    box.innerHTML = '<div class="mostrador-titulo">' + ICONO_TIENDA + `<span>${ONLINE() ? "Pregunta en la tienda" : "Pídelo en mostrador"}</span></div>` +
+    box.innerHTML = '<div class="mostrador-titulo">' + ICONO_TIENDA + `<span>${ONLINE() ? t("Pregunta en la tienda") : t("Pídelo en mostrador")}</span></div>` +
       '<div class="mostrador-nombres"></div><div class="mostrador-nota"></div>';
     const nombres = box.querySelector(".mostrador-nombres");
     cards.forEach((c) => {
@@ -3439,10 +3684,10 @@
       n.textContent = c.nombre;
       nombres.appendChild(n);
     });
-    const donde = ONLINE() ? "En la tienda" : "En mostrador";
+    const donde = ONLINE() ? t("En la tienda") : t("En mostrador");
     box.querySelector(".mostrador-nota").textContent = cards.length > 1
-      ? `No están en el catálogo en línea. ${donde} te dicen si los pueden conseguir.`
-      : `No está en el catálogo en línea. ${donde} te dicen si lo pueden conseguir.`;
+      ? t("No están en el catálogo en línea. {donde} te dicen si los pueden conseguir.", { donde })
+      : t("No está en el catálogo en línea. {donde} te dicen si lo pueden conseguir.", { donde });
     messagesEl.appendChild(box);
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
@@ -3504,7 +3749,7 @@
       manual.href = card.instructivo;
       manual.target = "_blank";
       manual.rel = "noopener noreferrer";
-      manual.textContent = "Ver instructivo →";
+      manual.textContent = t("Ver instructivo →");
       info.appendChild(manual);
     }
 
@@ -3585,7 +3830,7 @@
     fuente.rel = "noopener noreferrer";
     fuente.innerHTML = '<span class="guia-icono">' + ICONO_GUIA + "</span>" +
       '<span class="guia-textos"><span class="guia-titulo"></span><span class="guia-sub"></span></span>' +
-      '<span class="guia-abrir">Abrir<span aria-hidden="true">›</span></span>';
+      `<span class="guia-abrir">${t("Abrir")}<span aria-hidden="true">›</span></span>`;
     fuente.querySelector(".guia-titulo").textContent = guia.titulo;
     fuente.querySelector(".guia-sub").textContent = guia.fuente;
     box.appendChild(fuente);
@@ -3648,7 +3893,7 @@
     messagesEl.querySelector(".welcome")?.remove();
     messagesEl.querySelectorAll(".suggestions").forEach((el) => el.remove());
     addMessage("user", text, image && image.previewUrl);
-    const loadingEl = addLoadingBubble(image ? "Polito está viendo tu foto…" : "Polito está pensando…");
+    const loadingEl = addLoadingBubble(image ? t("Polito está viendo tu foto…") : t("Polito está pensando…"));
     sendEl.disabled = true;
     let suspended = false;
 
@@ -3669,7 +3914,7 @@
         suspended = true;
         loadingEl._label.remove();
         loadingEl.remove();
-        addMessage("assistant", "Polito no está disponible en esta tienda por ahora.");
+        addMessage("assistant", t("Polito no está disponible en esta tienda por ahora."));
         return;
       }
       if (!res.ok) throw new Error("http " + res.status);
@@ -3712,7 +3957,7 @@
     } catch (err) {
       loadingEl._label.remove();
       loadingEl.remove();
-      addMessage("assistant", "Polito no pudo responder. Intenta de nuevo.");
+      addMessage("assistant", t("Polito no pudo responder. Intenta de nuevo."));
     } finally {
       inputEl.disabled = suspended;
       updateSendState();
@@ -3752,8 +3997,8 @@
     history.replaceState(null, "", location.pathname + (params.toString() ? "?" + params : ""));
     waitForPayment(orderId, (o) => {
       addMessage("assistant", cancelled
-        ? `No se completó el pago de tu orden **#${o.number}**. Puedes intentarlo otra vez con el botón «Pagar» en la pestaña del chat donde hiciste tu orden.`
-        : `Estamos confirmando el pago de tu orden **#${o.number}**…`);
+        ? t("No se completó el pago de tu orden **#{n}**. Puedes intentarlo otra vez con el botón «Pagar» en la pestaña del chat donde hiciste tu orden.", { n: o.number })
+        : t("Estamos confirmando el pago de tu orden **#{n}**…", { n: o.number }));
     });
   }
 

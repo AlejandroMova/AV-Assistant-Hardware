@@ -1680,6 +1680,7 @@ def test_slogan():
 
     tienda = SimpleNamespace(
         id="t1", name="Ferretería", channel="tienda", online={}, photos=False, welcome_subtitle="",
+        language="Spanish (México)",
         pay_link=False, invoice=False, orders=True,
         brand={"logo": None, "accent": "#111111", "navbar_bg": "#111111", "navbar_text": "#ffffff", "slogan": None},
     )
@@ -1691,6 +1692,7 @@ def test_slogan():
     db.load_store_by_token = load_store_by_token
     try:
         assert asyncio.run(server.public_config(t="abc"))["slogan"] == ""
+        assert asyncio.run(server.public_config(t="abc"))["lang"] == "es", "chat.html sale en español"
         tienda.brand["slogan"] = "Todo para construir tu hogar"
         assert asyncio.run(server.public_config(t="abc"))["slogan"] == "Todo para construir tu hogar"
     finally:
@@ -3174,7 +3176,24 @@ def test_estadisticas():
     assert vacio["ticket_compraron"] is None and vacio["ticket_no_compraron"] is None
 
 
+def test_chat_html_traducido():
+    """chat.html en inglés (lang de /public/config): cada t("...") y cada estado que manda el
+    backend tiene su traducción en EN. Uno que falte sale en español en una tienda en inglés."""
+    import re
+    import agent
+
+    html = (Path(__file__).parent / "dashboard/public/chat.html").read_text(encoding="utf-8")
+    bloque = html.split("const EN = {", 1)[1].split("\n  };", 1)[0]
+    en = set(re.findall(r'^\s*"((?:[^"\\]|\\.)*)":\s*"', bloque, re.M))
+    usadas = set(re.findall(r'\bt\("((?:[^"\\]|\\.)*)"', html))
+    assert len(usadas) > 100, len(usadas)
+    assert not usadas - en, sorted(usadas - en)
+    estados = set(agent.STATUS_LABELS.values()) | {"Espera, sigo con lo anterior…"}
+    assert not estados - en, sorted(estados - en)
+
+
 if __name__ == "__main__":
+    test_chat_html_traducido()
     test_catalogo()
     test_search_catalog()
     test_search_catalog_queries()

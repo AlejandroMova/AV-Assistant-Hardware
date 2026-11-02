@@ -1015,9 +1015,9 @@ def _pdf_url(documento_id):
 
 
 # elegir_producto: tarjetas de los candidatos con «Calcular este» (chat.html) en vez de «Agregar».
-# El botón es el mismo en los dos idiomas, como «Agregar».
+# El botón sale en el idioma de la tienda (chat.html): «Calcular este» / «Calculate this».
 ELEGIR = {"es": "¿Cuál de estos es? Toca «Calcular este» en el tuyo.",
-          "en": "Which one is it? Tap «Calcular este» on yours."}
+          "en": "Which one is it? Tap «Calculate this» on yours."}
 # rendimiento: la línea arriba de la caja de la guía con la cita. El rendimiento lo dice la cita, nunca
 # la plantilla; `n` lo calcula el código con la unidad de la cita (ver _cuantos).
 RENDIMIENTO = {
