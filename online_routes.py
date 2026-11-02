@@ -25,7 +25,7 @@ CAMPOS = (
     "name", "description", "timezone", "catalog_mode", "catalog_store_id", "pickup_mode", "pickup_store_id",
     "pickup_days_min", "pickup_days_max", "shipping_enabled", "shipping_cost", "free_shipping_from",
     "shipping_days_min", "shipping_days_max", "shipping_coverage", "contact_phone", "hours", "privacy_url",
-    "welcome_subtitle",
+    "welcome_subtitle", "language",
 )
 
 
@@ -50,6 +50,8 @@ class OnlineSettingsIn(BaseModel):
     privacy_url: str | None = Field(None, max_length=500, pattern=r"^(https?://\S+)?$")
     # Texto junto a Polito en la bienvenida del chat en línea; vacío = el de siempre de chat.html.
     welcome_subtitle: str | None = Field(None, max_length=200)
+    # Idioma del asistente. Vacío = no se toca (lo que ya tiene, aunque sea un valor viejo).
+    language: Literal["Spanish (México)", "English (United States)"] | None = None
 
     @model_validator(mode="after")
     def _coherente(self):
@@ -109,10 +111,11 @@ async def put_settings(
     valores = body.model_dump()
     for k in ("description", "shipping_coverage", "contact_phone", "hours", "privacy_url", "welcome_subtitle"):
         valores[k] = (valores[k] or "").strip() or None
-    sets = ", ".join(f"{k} = %s" for k in CAMPOS)
+    campos = [k for k in CAMPOS if k != "language" or valores[k]]
+    sets = ", ".join(f"{k} = %s" for k in campos)
     return await db.query_one(
         f"UPDATE stores SET {sets} WHERE id = %s RETURNING id",
-        (*[valores[k] for k in CAMPOS], row["id"]),
+        (*[valores[k] for k in campos], row["id"]),
     )
 
 

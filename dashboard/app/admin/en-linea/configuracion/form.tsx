@@ -6,10 +6,13 @@ import { RdField, RdMsg, RdPair, RdSection, RdStickyBar, RdSwitch, RdSwitchRow, 
 import { ZONAS } from "@/components/store-profile-form";
 import { saveOnlineSettings } from "./actions";
 
+const IDIOMAS = ["Spanish (México)", "English (United States)"];
+
 export type OnlineSettings = {
   name: string;
   description: string | null;
   timezone: string;
+  language: string;
   catalog_mode: "propio" | "sucursal" | "todas";
   catalog_store_id: string | null;
   pickup_mode: "elige" | "fija";
@@ -39,6 +42,7 @@ export function onlineFormData(s: OnlineSettings, cambios: Partial<Record<string
     name: s.name,
     description: s.description ?? "",
     timezone: s.timezone,
+    language: s.language,
     catalog_mode: s.catalog_mode,
     catalog_store_id: s.catalog_store_id ?? "",
     pickup_mode: s.pickup_mode,
@@ -100,6 +104,13 @@ export function OnlineSettingsForm({ s, tenantId, pagosHref }: { s: OnlineSettin
       <RdSection n={1} title="Tu negocio" desc="Lo que el asistente necesita saber para atender bien.">
         <RdField label="A qué se dedica y a quién le vende" htmlFor="on-desc" hint="El cliente no lo ve. El asistente lo usa para entender qué preguntas atender.">
           <textarea id="on-desc" name="description" rows={3} maxLength={2000} defaultValue={s.description ?? ""} className={rdTextarea} placeholder="Ej. Distribuidor de tornillería industrial para contratistas en Houston, TX." />
+        </RdField>
+        <RdField label="Idioma del asistente" htmlFor="on-lang" hint="En el que responde el chat. Lo que tú escribes (bienvenida, slogan) se queda como lo pusiste.">
+          <select id="on-lang" name="language" defaultValue={s.language} className={selectClass}>
+            {IDIOMAS.map((i) => (
+              <option key={i} value={i}>{i}</option>
+            ))}
+          </select>
         </RdField>
         <RdField label="Zona horaria" htmlFor="on-tz" hint="Para fechas de pedidos, tiempos de entrega, analítica y vencimiento de cupones.">
           <select id="on-tz" name="timezone" defaultValue={s.timezone} className={selectClass}>

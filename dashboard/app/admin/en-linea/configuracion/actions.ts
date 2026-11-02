@@ -33,6 +33,7 @@ export async function saveOnlineSettings(
       hours: txt("hours") || null,
       privacy_url: txt("privacy_url") || null,
       welcome_subtitle: txt("welcome_subtitle") || null,
+      language: txt("language") || null,
     });
     // Marca (nombre y bienvenida) y Tiendas y en línea guardan con este mismo PUT.
     revalidatePath(tenantId ? `/superadmin/${tenantId}` : "/admin", "layout");
