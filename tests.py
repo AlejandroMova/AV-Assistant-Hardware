@@ -1759,6 +1759,20 @@ def test_texto_de_bienvenida_en_linea():
             body = online_routes.OnlineSettingsIn(**base, welcome_subtitle=valor)
             asyncio.run(online_routes.put_settings(body, {"role": "admin", "tenant_id": "t1"}, None))
             assert llamadas[0][i] == esperado, llamadas[0][i]
+
+        # Idioma: con valor se guarda; sin él (Marca viejo, otro cliente) no se toca.
+        llamadas.clear()
+        body = online_routes.OnlineSettingsIn(**base, language="English (United States)")
+        asyncio.run(online_routes.put_settings(body, {"role": "admin", "tenant_id": "t1"}, None))
+        assert "English (United States)" in llamadas[0], llamadas[0]
+        llamadas.clear()
+        asyncio.run(online_routes.put_settings(online_routes.OnlineSettingsIn(**base), {"role": "admin", "tenant_id": "t1"}, None))
+        assert len(llamadas[0]) == len(online_routes.CAMPOS), "sin idioma, una columna menos + el id"
+        try:
+            online_routes.OnlineSettingsIn(**base, language="Klingon")
+            raise AssertionError("idioma inválido aceptado")
+        except ValueError:
+            pass
     finally:
         db.query_one, online_routes._online = real_q, real_o
 

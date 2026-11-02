@@ -6,7 +6,8 @@ import { RdField, RdMsg, RdPair, RdSection, RdStickyBar, RdSwitch, RdSwitchRow, 
 import { ZONAS } from "@/components/store-profile-form";
 import { saveOnlineSettings } from "./actions";
 
-const IDIOMAS = ["Spanish (México)", "English (United States)"];
+// Valor guardado (lo lee el prompt) → lo que ve el admin.
+const IDIOMAS = [["Spanish (México)", "Español (México)"], ["English (United States)", "Inglés (Estados Unidos)"]];
 
 export type OnlineSettings = {
   name: string;
@@ -107,8 +108,8 @@ export function OnlineSettingsForm({ s, tenantId, pagosHref }: { s: OnlineSettin
         </RdField>
         <RdField label="Idioma del asistente" htmlFor="on-lang" hint="En el que responde el chat. Lo que tú escribes (bienvenida, slogan) se queda como lo pusiste.">
           <select id="on-lang" name="language" defaultValue={s.language} className={selectClass}>
-            {IDIOMAS.map((i) => (
-              <option key={i} value={i}>{i}</option>
+            {IDIOMAS.map(([v, l]) => (
+              <option key={v} value={v}>{l}</option>
             ))}
           </select>
         </RdField>
