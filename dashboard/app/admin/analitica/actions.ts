@@ -37,6 +37,15 @@ export type AnalyticsData = {
   top_cart_adds: ProductBucket[] | null;
   shown_not_added: ProductBucket[] | null;
   orders_summary: OrdersSummary | null;
+  // Prototipo Américas: null si no hay pedidos que confirme un vendedor en el rango.
+  confirmacion: {
+    recibidos: number;
+    confirmados: number;
+    cancelados: number;
+    sin_confirmar: number;
+    productos: { sku: string; name: string; veces: number; piezas: number }[];
+    motivos: { motivo: string; veces: number }[];
+  } | null;
   attention_time: AttentionTime | null;
   handoffs: Handoffs;
   handoff_topics: Bucket[];

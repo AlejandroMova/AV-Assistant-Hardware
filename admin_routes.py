@@ -91,6 +91,10 @@ class OnlineIn(BaseModel):
     conv_limit: int | None = Field(None, ge=1, le=1_000_000)
 
 
+class SinPreciosIn(BaseModel):
+    enabled: bool
+
+
 class CreditsIn(BaseModel):
     """Créditos de cotización. Semántica de SET, no de delta: la pantalla muestra un
     número y un botón Guardar, no un "+5". monthly_credits=None APAGA la mesada —
@@ -165,6 +169,18 @@ async def get_tenant(tid: str):
         (tid,),
     )
     tenant.pop("netpay_secret", None)  # SELECT * trae la llave cifrada: no sale del backend
+    return tenant
+
+
+@router.put("/tenants/{tid}/sin-precios")
+async def set_sin_precios(tid: str, body: SinPreciosIn):
+    """Prototipo Américas: el chat de este cliente deja de enseñar precios y de cobrar, y sus
+    pedidos en línea los confirma un vendedor. Llega al chat en <=60s (caché de la tienda)."""
+    tenant = await db.query_one(
+        "UPDATE tenants SET sin_precios = %s WHERE id = %s RETURNING id, name, sin_precios", (body.enabled, tid)
+    )
+    if tenant is None:
+        raise HTTPException(404, "tenant no encontrado")
     return tenant
 
 
@@ -556,7 +572,7 @@ async def estadisticas(from_: str | None = Query(None, alias="from"), to: str | 
         "), ord AS ("
         "  SELECT o.store_id, o.session_id,"
         "         sum(o.total) FILTER (WHERE o.status = 'completed') AS comprado,"
-        "         sum(o.total) FILTER (WHERE o.status <> 'completed') AS pedido"
+        "         sum(o.total) FILTER (WHERE o.status NOT IN ('completed', 'cancelled')) AS pedido"
         "    FROM orders o JOIN ev ON ev.store_id = o.store_id AND ev.session_id = o.session_id"
         "   GROUP BY o.store_id, o.session_id"
         ")"

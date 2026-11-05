@@ -282,7 +282,8 @@ async def _sections(store_ids: list, cat_ids: list, from_d: date, to_d: date, ad
             "       coalesce(sum(total) FILTER (WHERE status = 'completed'), 0)::float8 AS sales_completed,"
             "       coalesce(avg(total), 0)::float8 AS ticket_created,"
             "       coalesce(avg(total) FILTER (WHERE status = 'completed'), 0)::float8 AS ticket_completed"
-            "  FROM orders WHERE store_id = ANY(%s::uuid[]) AND created_at >= %s AND created_at < %s",
+            "  FROM orders WHERE store_id = ANY(%s::uuid[]) AND created_at >= %s AND created_at < %s"
+            "   AND status <> 'cancelled'",  # una cancelada no es una orden por cerrar
             (store_ids, lo, hi),
         )
 
@@ -302,7 +303,37 @@ async def _sections(store_ids: list, cat_ids: list, from_d: date, to_d: date, ad
             (store_ids, lo, hi),
         )
 
+    # Prototipo Américas: solo si hay pedidos por confirmar en el rango. Va en todos los planes:
+    # depende del interruptor del superadmin, no del plan.
+    resumen = await db.query_one(
+        "SELECT count(*) AS recibidos,"
+        "       count(*) FILTER (WHERE status IN ('taken', 'completed')) AS confirmados,"
+        "       count(*) FILTER (WHERE status = 'cancelled') AS cancelados,"
+        "       count(*) FILTER (WHERE status = 'pending') AS sin_confirmar"
+        "  FROM orders WHERE payment = 'acordar' AND store_id = ANY(%s::uuid[])"
+        "   AND created_at >= %s AND created_at < %s",
+        (store_ids, lo, hi),
+    )
+    confirmacion = None
+    if resumen["recibidos"]:
+        productos = await db.query(
+            "SELECT l->>'sku' AS sku, max(l->>'name') AS name, count(*) AS veces, sum((l->>'qty')::int) AS piezas"
+            "  FROM orders o, jsonb_array_elements(o.lines) l"
+            " WHERE o.payment = 'acordar' AND o.status = 'cancelled' AND o.store_id = ANY(%s::uuid[])"
+            "   AND o.created_at >= %s AND o.created_at < %s"
+            " GROUP BY 1 ORDER BY veces DESC, piezas DESC LIMIT 10",
+            (store_ids, lo, hi),
+        )
+        motivos = await db.query(
+            "SELECT cancel_reason AS motivo, count(*) AS veces FROM orders"
+            " WHERE payment = 'acordar' AND status = 'cancelled' AND store_id = ANY(%s::uuid[])"
+            "   AND created_at >= %s AND created_at < %s GROUP BY 1 ORDER BY veces DESC",
+            (store_ids, lo, hi),
+        )
+        confirmacion = {**resumen, "productos": productos, "motivos": motivos}
+
     return {
+        "confirmacion": confirmacion,
         "top_searches": top_searches,
         "zero_results": zero_results,
         "peak_hours": peak_hours,

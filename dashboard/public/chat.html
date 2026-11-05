@@ -1616,6 +1616,13 @@
     font-weight: 700;
     cursor: pointer;
   }
+  /* Prototipo Américas (BRAND.sinPrecios): money() regresa "" y esto esconde lo que quedaría vacío. */
+  body.sin-precios #cart-bar-dot, body.sin-precios #cart-bar-total, body.sin-precios .cart-row-subtotal,
+  body.sin-precios .cart-total, body.sin-precios #cart-note, body.sin-precios #cart-shipping,
+  body.sin-precios #cart-coupon, body.sin-precios #cart-coupon-notes, body.sin-precios #coupon-btn,
+  body.sin-precios .ticket-total { display: none !important; }
+  body.sin-precios .cart-row-price { visibility: hidden; }
+  body.sin-precios .product-price { font-size: 12px; font-weight: 500; line-height: 1.3; }
 </style>
 </head>
 <body>
@@ -2098,6 +2105,14 @@
     "✅ **Pagado.** Recoge tu pedido **#{n}** en **{store}** {when}.": "✅ **Paid.** Pick up your order **#{n}** at **{store}** {when}.",
     "¡Pagado!": "Paid!",
     "Pedido registrado": "Order placed",
+    "Un vendedor te llama para confirmar": "A salesperson calls you to confirm",
+    "Un vendedor te llama para confirmar.": "A salesperson calls you to confirm.",
+    "Enviar pedido": "Send order",
+    "Un vendedor te llamará para confirmarlo.": "A salesperson will call you to confirm it.",
+    "Por confirmar": "To be confirmed",
+    "El vendedor te confirma el precio": "A salesperson confirms the price",
+    "✅ Recibimos tu pedido **#{n}**. Un vendedor te llamará al **{tel}** para confirmarlo.": "✅ We got your order **#{n}**. A salesperson will call you at **{tel}** to confirm it.",
+    "✅ Tu orden **#{n}** está lista. Pasa al mostrador con tu número para pagar y recoger.": "✅ Your order **#{n}** is ready. Go to the counter with your number to pay and pick it up.",
     "Llega <strong>{when}</strong>. Te avisamos por correo o teléfono cuando salga.": "Arrives <strong>{when}</strong>. We'll let you know by email or phone when it ships.",
     "la sucursal": "the store",
     "Recógelo en <strong>{store}</strong> {when} con este folio.": "Pick it up at <strong>{store}</strong> {when} with this order number.",
@@ -2219,6 +2234,8 @@
     for (const id of ["cart-btn", "coupon-btn"]) {
       document.getElementById(id).style.display = brand.orders === false ? "none" : "";
     }
+    // Prototipo Américas: sin precios, sin cupones y sin pago en el chat (ver el CSS).
+    document.body.classList.toggle("sin-precios", !!brand.sinPrecios);
   }
 
   applyBrand(BRAND);
@@ -2649,7 +2666,7 @@
   let DELIVERY = "recoger";
 
   function shippingCost() {
-    if (!ONLINE() || DELIVERY !== "envio") return 0;
+    if (BRAND.sinPrecios || !ONLINE() || DELIVERY !== "envio") return 0;
     const o = BRAND.online;
     return o.free_shipping_from != null && cartFinal() >= o.free_shipping_from ? 0 : o.shipping_cost;
   }
@@ -2677,10 +2694,11 @@
     cartDeliveryEl.innerHTML = "";
     const wrap = document.createElement("div");
     wrap.className = "delivery-options";
-    const opciones = [["recoger", t("Recoger en tienda"), t("Listo {r} · paga en tienda o con tarjeta", { r: rangoDias(o.pickup_days) })]];
+    const llamada = t("Un vendedor te llama para confirmar");
+    const opciones = [["recoger", t("Recoger en tienda"), BRAND.sinPrecios ? llamada : t("Listo {r} · paga en tienda o con tarjeta", { r: rangoDias(o.pickup_days) })]];
     if (o.shipping) {
       const costo = o.shipping_cost > 0 ? money(o.shipping_cost) : t("gratis");
-      opciones.push(["envio", t("Envío a domicilio"), t("Llega {r} · {c} · solo con tarjeta", { r: rangoDias(o.shipping_days), c: costo })]);
+      opciones.push(["envio", t("Envío a domicilio"), BRAND.sinPrecios ? llamada : t("Llega {r} · {c} · solo con tarjeta", { r: rangoDias(o.shipping_days), c: costo })]);
     }
     opciones.forEach(([valor, titulo, detalle]) => {
       const b = document.createElement("button");
@@ -2728,7 +2746,7 @@
     checkoutNextBtn.hidden = final;
     checkoutTotalRowEl.hidden = !final;
     checkoutErrorEl.hidden = true;
-    checkoutStoreBtn.hidden = !final || (ONLINE() && DELIVERY === "envio");
+    checkoutStoreBtn.hidden = !final || (ONLINE() && DELIVERY === "envio" && !BRAND.sinPrecios);
     checkoutCardBtn.hidden = !final || !BRAND.payLink;
     checkoutForm.scrollTop = 0;
   }
@@ -2761,16 +2779,17 @@
       }
       // Sucursal fija o una sola: se muestra pero no se elige.
       coSucursalEl.disabled = o.pickup_mode === "fija" || o.pickup_stores.length < 2;
+      const llamada = t("Un vendedor te llama para confirmar.");
       document.getElementById("co-pickup-note").textContent =
-        t("Listo para recoger {r}.", { r: rangoDias(o.pickup_days) }) + (o.hours ? t(" Horario: {h}.", { h: o.hours }) : "");
+        (BRAND.sinPrecios ? llamada : t("Listo para recoger {r}.", { r: rangoDias(o.pickup_days) })) + (o.hours ? t(" Horario: {h}.", { h: o.hours }) : "");
       document.getElementById("co-shipping-note").textContent =
-        t("Llega {r}.", { r: rangoDias(o.shipping_days) }) + (o.shipping_coverage ? t(" Enviamos a: {c}.", { c: o.shipping_coverage }) : "");
+        (BRAND.sinPrecios ? llamada : t("Llega {r}.", { r: rangoDias(o.shipping_days) })) + (o.shipping_coverage ? t(" Enviamos a: {c}.", { c: o.shipping_coverage }) : "");
     }
     document.getElementById("co-privacy").href = document.getElementById("co-consent-privacy").href =
       o.privacy_url || "/privacidad.html";
     const total = cartFinal() + shippingCost();
     checkoutTotalEl.textContent = money(total);
-    checkoutStoreBtn.textContent = online ? t("Pagar en tienda al recoger") : t("Ordenar y pagar en mostrador");
+    checkoutStoreBtn.textContent = online && BRAND.sinPrecios ? t("Enviar pedido") : online ? t("Pagar en tienda al recoger") : t("Ordenar y pagar en mostrador");
     checkoutCardBtn.textContent = envio ? t("Pagar {total} con tarjeta", { total: money(total) }) : t("Pagar ahora con tarjeta");
     checkoutCardBtn.className = envio ? "btn-primary" : "btn-outline"; // en envío es la única forma de pagar
     checkoutStoreBtn.disabled = checkoutCardBtn.disabled = false; // el pedido anterior los dejó apagados
@@ -3305,7 +3324,11 @@
       // siga comprando — no depende de que el modal (que sí desaparece) siga abierto.
       addMessage(
         "assistant",
-        info
+        BRAND.sinPrecios
+          ? info
+            ? t("✅ Recibimos tu pedido **#{n}**. Un vendedor te llamará al **{tel}** para confirmarlo.", { n: data.number, tel: extra.customer.telefono })
+            : t("✅ Tu orden **#{n}** está lista. Pasa al mostrador con tu número para pagar y recoger.", { n: data.number })
+          : info
           ? t("✅ Tu pedido **#{n}** ({total}) quedó registrado. Recógelo en **{store}** {when} y págalo ahí con tu número.",
             { n: data.number, total: money(data.total), store: info.pickup_store, when: fechas(data.eta_from, data.eta_to) })
           : t("✅ Tu orden **#{n}** ({total}{disc}) está lista. Pasa al mostrador con tu número para pagar y recoger.",
@@ -3395,6 +3418,10 @@
     const envio = info && info.fulfillment === "envio";
     if (info) {
       ticketTitleEl.textContent = paid ? t("¡Pagado!") : t("Pedido registrado");
+      if (BRAND.sinPrecios) {
+        ticketSubtitleEl.textContent = t("Un vendedor te llamará para confirmarlo.");
+        ticketPayEl.textContent = t("Por confirmar");
+      } else {
       const when = escapeHtml(fechas(info.eta_from, info.eta_to));
       const store = escapeHtml(info.pickup_store || t("la sucursal"));
       ticketSubtitleEl.innerHTML = envio
@@ -3403,6 +3430,7 @@
           ? t("Recógelo en <strong>{store}</strong> {when} con este folio.", { store, when })
           : t("Recógelo en <strong>{store}</strong> {when} y págalo ahí con este folio.", { store, when });
       ticketPayEl.textContent = paid ? t("Pagado") : t("Paga al recoger");
+      }
     } else {
       ticketTitleEl.textContent = paid ? t("¡Pagado!") : t("Pasa al mostrador");
       ticketSubtitleEl.innerHTML = paid
@@ -3437,7 +3465,7 @@
       ticketLinesEl.appendChild(row);
     };
     if (discount > 0) extraLine(t("Cupón {code}", { code: couponCode }), "−" + money(discount));
-    if (envio) extraLine(t("Envío"), info.shipping_cost > 0 ? money(info.shipping_cost) : t("Gratis"));
+    if (envio && !BRAND.sinPrecios) extraLine(t("Envío"), info.shipping_cost > 0 ? money(info.shipping_cost) : t("Gratis"));
     ticketDialog.showModal();
   }
 
@@ -3451,6 +3479,7 @@
   }
 
   function money(n) {
+    if (BRAND.sinPrecios) return ""; // ningún monto llega a la pantalla, en ningún camino
     return "$" + Number(n).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
@@ -3760,6 +3789,7 @@
     const price = document.createElement("span");
     price.className = "product-price";
     if (card.precio != null) price.textContent = money(card.precio);
+    else if (BRAND.sinPrecios && card.sku) price.textContent = t("El vendedor te confirma el precio");
     const action = document.createElement("div");
     action.className = "product-action";
     bottom.append(price, action);
@@ -3770,10 +3800,11 @@
     // Sin sku o sin precio no se puede armar una orden con este producto
     // (mismo criterio que build_lines en el backend: el precio sale del
     // catálogo, nunca se inventa en el cliente).
-    if (card.sku && card.precio != null) {
+    // Sin precios (prototipo Américas) el producto se ordena igual: lo cotiza el vendedor.
+    if (card.sku && (card.precio != null || BRAND.sinPrecios)) {
       row.dataset.sku = card.sku;
       row.dataset.nombre = card.nombre || card.texto || "";
-      row.dataset.precio = card.precio;
+      row.dataset.precio = card.precio ?? 0;
       row.dataset.imagen = card.imagen || "";
       row.dataset.avisoStock = card.aviso_stock || "";
       // <quantities> del prompt: si el modelo ya calculó cuánto hace falta

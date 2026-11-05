@@ -177,6 +177,12 @@ export async function updateOnline(tid: string, formData: FormData) {
   revalidatePath("/superadmin");
 }
 
+// Prototipo Américas: pedidos sin precio que confirma un vendedor por teléfono.
+export async function updateSinPrecios(tid: string, formData: FormData) {
+  await apiPut(`/api/admin/tenants/${tid}/sin-precios`, { enabled: formData.get("enabled") === "true" });
+  revalidatePath(`/superadmin/${tid}/en-linea`);
+}
+
 // M9: alta de un usuario superadmin — sin tenant, a diferencia de createUser (que
 // siempre ata el nuevo usuario al tenant de la pantalla en la que vive).
 export async function createSuperadmin(formData: FormData) {

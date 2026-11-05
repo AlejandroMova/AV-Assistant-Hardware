@@ -288,6 +288,29 @@ export function AnalyticsView({
             </section>
           )}
 
+          {data.confirmacion && (
+            <Grupo title="Pedidos por confirmar" desc="Los pedidos en línea que tus vendedores confirman por teléfono.">
+              <Panel title="Qué pasó con ellos" desc={`${data.confirmacion.recibidos} recibidos en este rango.`}>
+                <BarList
+                  items={[
+                    { label: "Confirmados", count: data.confirmacion.confirmados },
+                    { label: "Cancelados", count: data.confirmacion.cancelados },
+                    { label: "Sin confirmar", count: data.confirmacion.sin_confirmar },
+                  ]}
+                  label={(i) => i.label}
+                  color={BLUE}
+                  empty="Sin pedidos en este rango."
+                />
+              </Panel>
+              <Panel title="Productos más cancelados" desc="Veces que un pedido cancelado los traía.">
+                <BarList items={data.confirmacion.productos.map((p) => ({ ...p, count: p.veces }))} label={(i) => `${i.piezas} ${i.piezas === 1 ? "pieza" : "piezas"} · ${i.name}`} color={ORANGE} limit={10} empty="Sin cancelaciones en este rango." />
+              </Panel>
+              <Panel title="Por qué cancelan" desc="El motivo que anotó el vendedor.">
+                <BarList items={data.confirmacion.motivos.map((m) => ({ ...m, count: m.veces }))} label={(i) => i.motivo} color={ORANGE} empty="Sin cancelaciones en este rango." />
+              </Panel>
+            </Grupo>
+          )}
+
           <Grupo title="¿Qué buscan tus clientes?" desc="Las palabras que escribieron en el chat.">
             <Panel title="Lo más buscado" desc="Veces que se buscó.">
               <BarList items={data.top_searches} label={(i) => i.query} color={BLUE} limit={5} empty="Sin búsquedas en este rango." />

@@ -101,6 +101,9 @@ class Store:
     # Skus cuya foto corrigió el admin en «Fotos» (catalog_photos, 030): su `image` ya viene
     # corregida (o vacía = sin foto) y show_product_card no la vuelve a buscar.
     fotos_fijas: frozenset = frozenset()
+    # Prototipo Américas (tenants.sin_precios, 031): el precio no sale del servidor hacia el chat
+    # ni hacia el modelo, y no se cobra: el vendedor lo acuerda con el cliente.
+    sin_precios: bool = False
 
 
 def build_system_store(store: Store) -> str:
@@ -118,14 +121,14 @@ def build_system_store(store: Store) -> str:
 Store: {store.name}. Customers reach you online, from home, through the store's link — they are not in the store.
 Language: {store.language}
 {negocio}{fichas}
-{_pedidos_en_linea(store.online)}
+{_pedidos_en_linea(store.online, store.sin_precios)}{_SIN_PRECIOS_PROMPT if store.sin_precios else ""}
 </store_profile>
 """
     return f"""<store_profile>
 Store: {store.name}, located at {store.location}. Customers reach you by scanning a QR code in the store.
 Language: {store.language}
 {negocio}{fichas}
-{store.store_map}{_SIN_PEDIDOS_PROMPT if not store.orders else ""}
+{store.store_map}{_SIN_PEDIDOS_PROMPT if not store.orders else ""}{_SIN_PRECIOS_PROMPT if store.sin_precios else ""}
 </store_profile>
 """
 
@@ -134,6 +137,13 @@ Language: {store.language}
 # SYSTEM_STORE de las tiendas que venden no cambian (caché).
 _SIN_PEDIDOS_PROMPT = ("\nThis store doesn't take orders in the chat: there is no cart and cards have no "
                        "\"Agregar\" button. To buy, the customer asks at the counter.")
+# Prototipo Américas (Store.sin_precios). Apagado no se agrega nada: mismos bytes, misma caché.
+_SIN_PRECIOS_PROMPT = ("\nThis store doesn't show prices in the chat: search results carry no price and cards "
+                       "show none. Never state, estimate or compare a price, a cost or a total, and never look "
+                       "one up on the web; skip any step about costs or the cheapest presentation. If the "
+                       "customer asks for a price or a total, it's a product question, never `agregar` or `fuera_de_tema`: "
+                       "search and show the product's card as usual; the card says a salesperson confirms the "
+                       "price. Nothing is paid in this chat.")
 
 
 def _dias(rango):
@@ -141,14 +151,24 @@ def _dias(rango):
     return f"{a} days" if a == b else f"{a}-{b} days"
 
 
-def _pedidos_en_linea(online: dict) -> str:
+def _pedidos_en_linea(online: dict, sin_precios: bool = False) -> str:
     """M14: lo que el asistente en línea sabe de recoger, envío y contacto — en vez del mapa
-    de pasillos de una sucursal. Mismos bytes mientras no cambie la configuración (caché)."""
+    de pasillos de una sucursal. Mismos bytes mientras no cambie la configuración (caché).
+    `sin_precios` (prototipo Américas): sin costos, plazos ni pago; los da el vendedor."""
     sucursales = "".join(
         f"- {s['name']}" + (f", {s['location']}" if s.get("location") else "")
         + (f" (hours: {s['hours']})" if s.get("hours") else "") + "\n"
         for s in online.get("pickup_stores", [])
     )
+    if sin_precios:
+        cobertura = f" Coverage: {online['shipping_coverage']}." if online.get("shipping_coverage") else ""
+        envio = f"Home delivery available.{cobertura}" if online.get("shipping") else "No home delivery: pickup only."
+        contacto = f"Phone: {online['contact_phone']}\n" if online.get("contact_phone") else ""
+        return f"""<online_orders>
+There is no aisle map: never say where something is in a store. Customers add products to the cart and choose pickup or delivery there. After the order, a salesperson calls the customer to confirm it and to agree on price, payment and date: never promise any of those.
+Pickup at:
+{sucursales}{envio}
+{contacto}</online_orders>"""
     if online.get("shipping"):
         gratis = f", free on orders from ${online['free_shipping_from']:,.2f}" if online.get("free_shipping_from") else ""
         cobertura = f" Coverage: {online['shipping_coverage']}." if online.get("shipping_coverage") else ""
@@ -206,14 +226,14 @@ def build_campaign(store: Store) -> str:
     if not c:
         return ""
     cupon = ""
-    if c.get("coupon"):
+    if c.get("coupon") and not store.sin_precios:
         cupon = (f"Coupon {c['coupon']['code']} is already in the customer's cart: "
                  f"{_descuento_en_palabras(c['coupon'], store.catalog_by_sku)}.\n")
     vence = f"The offer ends on {c['expires_at']}.\n" if c.get("expires_at") else ""
     return f"""<campaign>
 This customer opened the store's link for the campaign "{c['name']}". The store describes the offer:
 {c['offer'].strip()}
-{cupon}{vence}Start with the offer: search for its products and show their cards. Cards keep the regular price; the discount shows in the cart. A card's `texto` may say the product is part of the offer. Never promise discounts on anything else.
+{cupon}{vence}Start with the offer: search for its products and show their cards. {"" if store.sin_precios else "Cards keep the regular price; the discount shows in the cart. "}A card's `texto` may say the product is part of the offer. Never promise discounts on anything else.
 </campaign>
 """
 
@@ -879,6 +899,22 @@ ORDEN = {
 }
 
 
+# Prototipo Américas (Store.sin_precios): sin montos. `acordar` = pedido en línea que confirma
+# un vendedor; `mostrador` = sucursal, se resuelve en el mostrador.
+ORDEN_SIN_PRECIOS = {
+    "es": {"mostrador": "Tu orden #{number} está lista. Pasa al mostrador con tu número.",
+           "pending": "Recibimos tu pedido #{number}. Un vendedor te llamará para confirmarlo.",
+           "taken": "Tu pedido #{number} ya está confirmado con un vendedor.",
+           "completed": "Tu pedido #{number} ya se entregó.",
+           "cancelled": "Tu pedido #{number} se canceló. Si lo necesitas, puedes hacer otro."},
+    "en": {"mostrador": "Your order #{number} is ready. Go to the counter with your number.",
+           "pending": "We got your order #{number}. A salesperson will call you to confirm it.",
+           "taken": "Your order #{number} is confirmed with a salesperson.",
+           "completed": "Your order #{number} was delivered.",
+           "cancelled": "Your order #{number} was canceled. If you need it, you can place another one."},
+}
+
+
 def _textos(tabla, store):
     """tabla[idioma], con lo del asistente en línea encima ("es_online"/"en_online") cuando el
     cliente no está en la tienda: ahí "pasa al mostrador" no aplica."""
@@ -1292,6 +1328,10 @@ async def responder(store, motivo, buscar_orden=None, turno=None):
         orden = await buscar_orden() if buscar_orden else None
         if not orden:
             return _fin([ORDEN[idioma]["sin_orden"]])
+        if store.sin_precios:
+            textos = ORDEN_SIN_PRECIOS[idioma]
+            clave = orden.get("status") if orden.get("payment") == "acordar" else "mostrador"
+            return _fin([textos[clave].format(number=orden["number"])])
         textos = _textos(ORDEN, store)
         if orden.get("payment") == "link" and orden.get("paid"):
             plantilla = textos["pagada_envio" if orden.get("fulfillment") == "envio" else "pagada"]
@@ -2319,7 +2359,9 @@ def search_catalog_queries(store, queries, max_results=25):
                 for p, grupo in sorted(por_palabras.items(), key=lambda pg: (-len(pg[0].split()), len(pg[1])))
             ],
             "categorias": dict(Counter(r.get("category") for _, r in hits if r.get("category")).most_common(8)),
-            "productos": [_sin_vacios(r) for _, r in vistos],
+            # Prototipo Américas: si el modelo no conoce el precio, no lo puede decir.
+            "productos": [{k: v for k, v in _sin_vacios(r).items() if k != "price" or not store.sin_precios}
+                          for _, r in vistos],
         })
     return grupos
 
@@ -2597,7 +2639,7 @@ async def show_product_card(
         "sku": row["sku"],
         "nombre": row["name"],
         "texto": texto,
-        "precio": row["price"],
+        "precio": None if store.sin_precios else row["price"],
         "imagen": row["image"],
         "instructivo": row.get("manual_url"),
         "descripcion": descripcion,

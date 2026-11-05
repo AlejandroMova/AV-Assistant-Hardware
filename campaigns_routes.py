@@ -242,7 +242,8 @@ async def cargar(store, slug: str | None) -> dict | None:
         return None
     try:
         coupons_routes.descuento(camp["cupon"], None, dia)
-        cupon = coupons_routes.publico(camp["cupon"])
+        # Sin precios (prototipo Américas) no hay cupones: enseñan montos.
+        cupon = None if store.sin_precios else coupons_routes.publico(camp["cupon"])
     except ValueError:
         cupon = None
     return {

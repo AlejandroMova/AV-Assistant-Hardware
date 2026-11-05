@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, useTransition, type ReactNode } from 
 import { cn } from "@/lib/utils";
 import { RdHeader, rdCard, rdInput } from "./rd";
 import { FacturaInfo } from "./factura-info";
+import { Confirmacion } from "./confirmacion";
 import { completeOrder, listOrders, takeOrder, type Order } from "./orders-actions";
 
 function money(n: number) {
@@ -11,7 +12,7 @@ function money(n: number) {
 }
 
 // Etiqueta de estado (handoff: Nueva naranja, En proceso azul, Completada verde).
-const STATUS: Record<Order["status"], { label: string; cls: string; dot: string }> = {
+const STATUS: Record<Exclude<Order["status"], "cancelled">, { label: string; cls: string; dot: string }> = {
   pending: { label: "Nueva", cls: "bg-[#fdf0de] text-rd-warntx", dot: "bg-rd-orange" },
   taken: { label: "En proceso", cls: "bg-[#e4f1fa] text-[#1b5e8c]", dot: "bg-rd-blue" },
   completed: { label: "Completada", cls: "bg-rd-green/15 text-[#0f6e52]", dot: "bg-rd-green" },
@@ -44,8 +45,12 @@ function OrderCard({
   }
 
   const canComplete = order.status === "taken" && (isAdmin || order.taken_by === me);
-  const st = STATUS[order.status];
+  // Prototipo Américas: pedido en línea que el vendedor confirma por teléfono.
+  const acordar = order.payment === "acordar";
+  const st = STATUS[order.status as Exclude<Order["status"], "cancelled">];
+  const etiqueta = acordar && order.status === "pending" ? "Sin confirmar" : acordar && order.status === "taken" ? "Confirmada" : st.label;
   const pagada = order.payment === "link";
+  const e = order.shipping;
   const factura = order.needs_invoice && (
     // Al picarle se abren los datos de factura y la constancia (misma acción de siempre).
     <button
@@ -59,26 +64,37 @@ function OrderCard({
   );
 
   return (
-    <div className="flex flex-col gap-4 rounded-[14px] bg-white p-5 shadow-[0_1px_2px_rgba(20,26,107,.06)]">
+    <div className={cn("flex flex-col gap-4 rounded-[14px] bg-white p-5 shadow-[0_1px_2px_rgba(20,26,107,.06)]", order.recordar && "ring-2 ring-rd-orange")}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="flex flex-wrap items-center gap-2 text-xl font-bold">
             Orden #{order.number}
             {/* M14: el folio del en línea es aparte del de la sucursal — la etiqueta los distingue. */}
             {order.en_linea && <span className="rounded-full bg-rd-navy px-2 py-0.5 text-[11px] font-semibold text-white">En línea</span>}
+            {acordar && (
+              <span className="rounded-full bg-rd-seg px-2 py-0.5 text-[11px] font-bold uppercase text-rd-ink">
+                {order.fulfillment === "envio" ? "Envío" : "Recoger"}
+              </span>
+            )}
           </span>
           <span className="text-[13px] text-rd-sub">
             {order.store_name} · {new Date(order.created_at).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" })}
           </span>
         </div>
-        <span className={cn("shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold", st.cls)}>{st.label}</span>
+        <span className={cn("shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold", st.cls)}>{etiqueta}</span>
       </div>
 
       {order.customer ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] bg-rd-bg p-3">
           <div className="flex min-w-0 flex-col">
             <span className="truncate text-[15px] font-semibold">{order.customer.nombre}</span>
-            <span className="font-rdmono text-[13px] text-rd-ink2">{order.customer.telefono}</span>
+            {acordar ? (
+              <a href={`tel:${order.customer.telefono}`} className="font-rdmono text-[15px] font-semibold text-rd-navy underline">
+                Llamar {order.customer.telefono}
+              </a>
+            ) : (
+              <span className="font-rdmono text-[13px] text-rd-ink2">{order.customer.telefono}</span>
+            )}
           </div>
           {factura}
         </div>
@@ -86,6 +102,14 @@ function OrderCard({
         factura && <div className="flex">{factura}</div>
       )}
       {order.needs_invoice && verFactura && <FacturaInfo order={order} />}
+      {acordar && order.fulfillment === "envio" && e && (
+        <div className="flex flex-col gap-0.5 text-[13px]">
+          <span className="font-semibold">Enviar a: {e.recibe}</span>
+          <span>{e.calle} {e.num_ext}{e.num_int ? ` int. ${e.num_int}` : ""}, {e.colonia}</span>
+          <span>CP {e.cp}, {e.municipio}, {e.estado}</span>
+          {e.referencias && <span className="text-rd-sub">Referencias: {e.referencias}</span>}
+        </div>
+      )}
 
       <ul className="m-0 flex list-none flex-col gap-3 border-t border-rd-div p-0 pt-4">
         {order.lines.map((l) => (
@@ -107,7 +131,14 @@ function OrderCard({
         )}
       </ul>
 
-      {/* Lo primero que tiene que saber el mostrador: si ya se cobró o no. Es informativo, no un botón. */}
+      {/* Lo primero que tiene que saber el mostrador: si ya se cobró o no. Es informativo, no un botón.
+          En un pedido por acordar no se ha cobrado nada: el total solo le sirve al vendedor de referencia. */}
+      {acordar ? (
+        <p className="m-0 flex items-center justify-between gap-3 text-sm text-rd-sub">
+          <span>Referencia del catálogo</span>
+          <span className="font-semibold text-rd-ink">{money(order.total)}</span>
+        </p>
+      ) : (
       <div
         className={cn(
           "flex items-center justify-between gap-3 rounded-[12px] border px-4 py-3",
@@ -124,10 +155,13 @@ function OrderCard({
         </span>
         <span className="text-[22px] font-bold">{money(order.total)}</span>
       </div>
+      )}
 
-      {order.taken_by && <p className="m-0 text-[13px] text-rd-sub">Tomada por {order.taken_by_name ?? order.taken_by}</p>}
+      {order.taken_by && (
+        <p className="m-0 text-[13px] text-rd-sub">{acordar ? "Confirmada por" : "Tomada por"} {order.taken_by_name ?? order.taken_by}</p>
+      )}
       {error && <p className="m-0 text-[13px] text-destructive">{error}</p>}
-      {order.status === "pending" && (
+      {order.status === "pending" && !acordar && (
         // Correo con nombres guardados: escoger quién lo usa es obligatorio (operador-picker.tsx).
         <button
           type="button"
@@ -148,6 +182,7 @@ function OrderCard({
           Completar orden
         </button>
       )}
+      {acordar && order.status !== "completed" && <Confirmacion order={order} sinOperador={sinOperador} onChanged={onChanged} />}
     </div>
   );
 }
@@ -160,7 +195,7 @@ function Columna({
   children,
   count,
 }: {
-  status: Order["status"];
+  status: Exclude<Order["status"], "cancelled">;
   title: string;
   desc: string;
   empty: string;
@@ -252,6 +287,11 @@ export function OrdersBoard({ me, isAdmin, sinOperador }: { me: string; isAdmin:
         <span className="text-rd-dis">→ Completar →</span>
         <Paso dot="bg-rd-green">Completada</Paso>
         <span className="text-rd-sub">Completa las órdenes al entregarlas para que cuenten en Analítica.</span>
+        {orders.some((o) => o.payment === "acordar") && (
+          <span className="w-full text-rd-sub">
+            Pedidos en línea: márcale al cliente y confirma la orden. Si no se confirma en 30 minutos, te lo recordamos.
+          </span>
+        )}
       </div>
 
       {error && <p className="m-0 text-sm text-destructive">{error}</p>}

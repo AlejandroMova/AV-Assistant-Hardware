@@ -68,7 +68,8 @@ async def _online(user: dict, tenant_id: str | None) -> dict:
     tid = await orders_routes._tenant_id(user, tenant_id)
     row = await db.query_one(
         "SELECT s.*, t.online_enabled, t.online_conv_limit, t.slug,"
-        "       s.payment_link AND t.netpay_secret IS NOT NULL AS pay_link FROM stores s JOIN tenants t ON t.id = s.tenant_id"
+        "       (s.payment_link AND t.netpay_secret IS NOT NULL) OR t.sin_precios AS pay_link"  # sin precios, el envío no pide tarjeta
+        "  FROM stores s JOIN tenants t ON t.id = s.tenant_id"
         " WHERE s.tenant_id = %s AND s.kind = 'online'",
         (tid,),
     )

@@ -4,6 +4,7 @@ import { apiGet, landingPath } from "@/lib/api";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { OperadorPicker } from "@/components/operador-picker";
 import { operadorActual } from "@/components/orders-actions";
+import { Recordatorios } from "@/components/recordatorios";
 
 // Panel del empleado (rol "user"): un solo destino, el tablero de órdenes.
 // Espejo de app/quotes/layout.tsx pero para el tercer rol.
@@ -45,6 +46,7 @@ export default async function OrdenesLayout({ children }: { children: React.Reac
       userName={operadores.includes(actual) ? actual : ""}
       nameSlot={<OperadorPicker operadores={operadores} actual={operadores.includes(actual) ? actual : ""} />}
     >
+      {features.includes("sin_precios") && <Recordatorios href="/ordenes" />}
       {children}
     </DashboardShell>
   );

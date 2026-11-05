@@ -164,7 +164,9 @@ async def online_conversations(store_id) -> int:
 _STORE_COLS = (
     "s.id, s.name, s.location, s.language, s.store_map, s.description, t.status, t.plan,"
     # ponytail: la llave es la de NetPay porque es el único proveedor; con un 2º, checar la de s.payment_provider
-    " s.special_request, s.welcome_subtitle, s.timezone, s.payment_link AND t.netpay_secret IS NOT NULL AS pay_link,"
+    " s.special_request, s.welcome_subtitle, s.timezone,"
+    # Prototipo Américas (031): sin precios no se cobra en el chat.
+    " s.payment_link AND t.netpay_secret IS NOT NULL AND NOT t.sin_precios AS pay_link, t.sin_precios,"
     " t.brand_logo_url, t.brand_accent, t.brand_navbar_bg, t.brand_navbar_text, t.brand_slogan,"
     # M14: asistente en línea
     " s.kind, s.tenant_id, s.qr_token, t.online_enabled, t.online_conv_limit, s.catalog_mode, s.catalog_store_id,"
@@ -216,7 +218,8 @@ async def _online_config(row) -> dict:
         "pickup_mode": row["pickup_mode"],
         "pickup_stores": sucursales,
         "pickup_days": [row["pickup_days_min"], row["pickup_days_max"]],
-        "shipping": row["shipping_enabled"] and row["pay_link"],
+        # Sin precios (prototipo Américas) no hay nada que cobrar: el vendedor lo acuerda.
+        "shipping": row["shipping_enabled"] and (row["pay_link"] or row["sin_precios"]),
         "shipping_cost": float(row["shipping_cost"]),
         "free_shipping_from": float(row["free_shipping_from"]) if row["free_shipping_from"] else None,
         "shipping_days": [row["shipping_days_min"], row["shipping_days_max"]],
@@ -300,6 +303,7 @@ async def _build_store(row) -> Store:
         special_request=row["special_request"] or "",
         welcome_subtitle=row["welcome_subtitle"] or "",
         pay_link=row["pay_link"],
+        sin_precios=row["sin_precios"],
         invoice=row["invoice_enabled"],
         orders=row["orders"],
         timezone=row["timezone"],
@@ -839,7 +843,7 @@ async def last_order_for_session(store_id, session_id) -> dict | None:
     y si ya está pagada."""
     async with pool.connection() as conn:
         cur = await conn.execute(
-            "SELECT number, total, payment, fulfillment, paid_at IS NOT NULL AS paid FROM orders WHERE store_id = %s AND session_id = %s"
+            "SELECT number, total, payment, status, fulfillment, paid_at IS NOT NULL AS paid FROM orders WHERE store_id = %s AND session_id = %s"
             " ORDER BY created_at DESC LIMIT 1",
             (store_id, session_id),
         )

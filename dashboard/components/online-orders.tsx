@@ -15,6 +15,7 @@ import {
   type OnlineOrder,
 } from "./orders-actions";
 import { FacturaInfo } from "./factura-info";
+import { Confirmacion } from "./confirmacion";
 
 // M14 — Pedidos del asistente en línea. Lo usan /admin/en-linea y /ordenes/en-linea
 // (empleados). Lo que tiene que quedar clarísimo de un vistazo: si se ENVÍA o se RECOGE,
@@ -34,10 +35,17 @@ function fechaCorta(iso: string) {
 }
 
 const ESTADO: Record<OnlineOrder["fulfillment"], Record<OnlineOrder["status"], string>> = {
-  recoger: { pending: "Nuevo", taken: "Preparando", completed: "Entregado" },
-  envio: { pending: "Nuevo", taken: "Preparando", completed: "Enviado" },
+  recoger: { pending: "Nuevo", taken: "Preparando", completed: "Entregado", cancelled: "Cancelado" },
+  envio: { pending: "Nuevo", taken: "Preparando", completed: "Enviado", cancelled: "Cancelado" },
 };
-const ESTADO_VARIANT = { pending: "warning", taken: "secondary", completed: "success" } as const;
+const ESTADO_VARIANT = { pending: "warning", taken: "secondary", completed: "success", cancelled: "destructive" } as const;
+
+// Prototipo Américas: el pedido que confirma un vendedor por teléfono.
+function etiquetaEstado(o: OnlineOrder) {
+  if (o.payment === "acordar" && o.status === "pending") return "Sin confirmar";
+  if (o.payment === "acordar" && o.status === "taken") return "Confirmada";
+  return ESTADO[o.fulfillment][o.status];
+}
 
 function Entrega({ o }: { o: OnlineOrder }) {
   return o.fulfillment === "envio" ? (
@@ -55,6 +63,7 @@ function Entrega({ o }: { o: OnlineOrder }) {
 }
 
 function Pago({ o }: { o: OnlineOrder }) {
+  if (o.payment === "acordar") return <Badge variant="secondary" className="px-2.5 py-1 text-xs font-bold uppercase">Por acordar</Badge>;
   return o.paid_at ? (
     <Badge variant="success" className="px-2.5 py-1 text-xs font-bold uppercase">Pagado</Badge>
   ) : (
@@ -167,10 +176,14 @@ function Detalle({ o, me, isAdmin, sinOperador, onChanged }: {
           </p>
         )}
         {o.taken_by && <p className="text-xs text-muted-foreground">Lo atiende {o.taken_by_name ?? o.taken_by}</p>}
+        {o.status === "cancelled" && <p className="font-semibold text-destructive">Cancelado: {o.cancel_reason}</p>}
 
         <div className="space-y-2 pt-2">
           {error && <p className="text-xs text-destructive">{error}</p>}
-          {o.status === "pending" && (
+          {o.payment === "acordar" && (o.status === "pending" || o.status === "taken") && (
+            <Confirmacion order={o} sinOperador={sinOperador} onChanged={onChanged} />
+          )}
+          {o.status === "pending" && o.payment !== "acordar" && (
             // Correo con nombres guardados: escoger quién lo usa es obligatorio (operador-picker.tsx).
             <Button size="sm" disabled={pending || sinOperador} onClick={() => run(() => takeOrder(o.id))}>
               {sinOperador ? "Elige tu nombre para tomar" : "Tomar pedido"}
@@ -233,8 +246,8 @@ export function OnlineOrders({ me, isAdmin, sinOperador }: { me: string; isAdmin
   const pedidos = data.orders.filter(
     (o) =>
       (entrega === "todas" || o.fulfillment === entrega) &&
-      (pago === "todos" || (pago === "pagado") === Boolean(o.paid_at)) &&
-      (estado === "todos" || (estado === "abiertos" ? o.status !== "completed" : o.status === estado)) &&
+      (pago === "todos" || (pago === "acordar" ? o.payment === "acordar" : o.payment !== "acordar" && (pago === "pagado") === Boolean(o.paid_at))) &&
+      (estado === "todos" || (estado === "abiertos" ? o.status !== "completed" && o.status !== "cancelled" : o.status === estado)) &&
       (!soloFactura || o.needs_invoice),
   );
 
@@ -287,6 +300,7 @@ export function OnlineOrders({ me, isAdmin, sinOperador }: { me: string; isAdmin
             <option value="todos">Todos</option>
             <option value="pagado">Pagados</option>
             <option value="porpagar">Por pagar en tienda</option>
+            <option value="acordar">Por acordar</option>
           </select>
         </label>
         <label className="flex flex-col gap-1 text-xs text-muted-foreground">
@@ -296,6 +310,7 @@ export function OnlineOrders({ me, isAdmin, sinOperador }: { me: string; isAdmin
             <option value="pending">Nuevos</option>
             <option value="taken">Preparando</option>
             <option value="completed">Enviados / entregados</option>
+            <option value="cancelled">Cancelados</option>
             <option value="todos">Todos</option>
           </select>
         </label>
@@ -337,7 +352,7 @@ export function OnlineOrders({ me, isAdmin, sinOperador }: { me: string; isAdmin
                   </TableCell>
                   <TableCell className="text-right font-semibold">{money(o.total)}</TableCell>
                   <TableCell>
-                    <Badge variant={ESTADO_VARIANT[o.status]}>{ESTADO[o.fulfillment][o.status]}</Badge>
+                    <Badge variant={ESTADO_VARIANT[o.status]}>{etiquetaEstado(o)}</Badge>
                   </TableCell>
                 </TableRow>
                 {abierto === o.id && (

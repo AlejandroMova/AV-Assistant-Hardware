@@ -167,13 +167,15 @@ class CartAddIn(BaseModel):
     ajuste: bool = False
 
 
-def build_lines(catalog_by_sku: dict, items: list[OrderItemIn]) -> list[dict]:
+def build_lines(catalog_by_sku: dict, items: list[OrderItemIn], sin_precios: bool = False) -> list[dict]:
     """Materializa las líneas del carrito. El cliente manda sku+qty; nombre y
     precio SIEMPRE salen del catálogo — mismo contrato que show_product_card
     (agent.py) y quoting_agent.build_lines, y por el mismo bug real: no confiar en
     que un cliente (o un LLM) transcriba un precio con fidelidad perfecta.
 
-    sku desconocido o sin precio -> ValueError, la orden entera se rechaza (422)."""
+    sku desconocido o sin precio -> ValueError, la orden entera se rechaza (422). Con
+    `sin_precios` (prototipo Américas) el chat no distingue un producto sin precio: entra con $0
+    y el vendedor lo cotiza."""
     out = []
     for item in items:
         row = catalog_by_sku.get(item.sku)
@@ -181,7 +183,9 @@ def build_lines(catalog_by_sku: dict, items: list[OrderItemIn]) -> list[dict]:
             raise ValueError(f"sku desconocido: {item.sku}")
         price = row.get("price")
         if not isinstance(price, (int, float)):
-            raise ValueError(f"sku sin precio: {item.sku}")
+            if not sin_precios:
+                raise ValueError(f"sku sin precio: {item.sku}")
+            price = 0.0
         out.append({
             "sku": item.sku,
             "name": row.get("name") or item.sku,
@@ -216,13 +220,13 @@ def en_linea(store, body: OrderIn, productos: float, hoy: date) -> dict:
     if body.fulfillment == "envio":
         if not cfg["shipping"]:
             raise ValueError("Esta tienda no hace envíos")
-        if body.pago != "link":
+        if body.pago != "link" and not store.sin_precios:
             raise ValueError("Los envíos solo se pagan con tarjeta")
         if body.shipping is None:
             raise ValueError("Falta la dirección de envío")
         gratis = cfg["free_shipping_from"] is not None and productos >= cfg["free_shipping_from"]
         extra.update(shipping=body.shipping.model_dump(), pickup_store_id=None,
-                     shipping_cost=0.0 if gratis else cfg["shipping_cost"])
+                     shipping_cost=0.0 if gratis or store.sin_precios else cfg["shipping_cost"])
         dias = cfg["shipping_days"]
     else:
         ids = [s["id"] for s in cfg["pickup_stores"]]
@@ -234,7 +238,9 @@ def en_linea(store, body: OrderIn, productos: float, hoy: date) -> dict:
             raise ValueError("Elige en qué sucursal recoges")
         extra.update(shipping=None, pickup_store_id=sucursal, shipping_cost=0.0)
         dias = cfg["pickup_days"]
-    extra.update(eta_from=hoy + timedelta(days=dias[0]), eta_to=hoy + timedelta(days=dias[1]))
+    # Sin precios (prototipo Américas) la fecha la da el vendedor en la llamada.
+    if not store.sin_precios:
+        extra.update(eta_from=hoy + timedelta(days=dias[0]), eta_to=hoy + timedelta(days=dias[1]))
     return extra
 
 
@@ -284,14 +290,17 @@ async def create_order(body: OrderIn, request: Request):
         raise HTTPException(404, "tienda no encontrada")
     if not store.orders:
         raise HTTPException(403, "Esta tienda no recibe pedidos por el chat")
+    # Prototipo Américas: no se cobra en el chat; el cupón se ignora (enseña montos).
+    if store.sin_precios and body.pago == "link":
+        raise HTTPException(409, "Esta tienda no tiene pago con tarjeta")
     try:
-        lines = build_lines(store.catalog_by_sku, body.items)
+        lines = build_lines(store.catalog_by_sku, body.items, store.sin_precios)
     except ValueError as e:
         raise HTTPException(422, str(e))
     subtotal = _total(lines)
     hoy = coupons_routes.hoy(store.timezone)
     coupon, discount = None, 0.0
-    if body.coupon:
+    if body.coupon and not store.sin_precios:
         coupon = await coupons_routes.buscar(store.id, body.coupon)
         try:
             discount = coupons_routes.descuento(coupon, lines, hoy)
@@ -308,6 +317,7 @@ async def create_order(body: OrderIn, request: Request):
     # El cupón descuenta productos; el envío se suma después.
     total = round(subtotal - discount + extra.get("shipping_cost", 0.0), 2)
     order_id, session, pay_url = None, None, None
+    pago = "acordar" if store.sin_precios and store.channel == "online" else body.pago
     if body.pago == "link":
         # El link va ANTES que la orden: si el proveedor falla no se gasta folio ni cupón.
         order_id = str(uuid.uuid4())
@@ -316,11 +326,13 @@ async def create_order(body: OrderIn, request: Request):
     try:
         row = await db.create_order(
             store.id, body.session_id, lines, total, coupon, discount,
-            order_id=order_id, payment=body.pago, netpay_session_id=session, extra=extra,
+            order_id=order_id, payment=pago, netpay_session_id=session, extra=extra,
             files=archivos,
         )
     except LookupError as e:
         raise HTTPException(409, str(e))
+    if store.sin_precios:  # sin montos ni fechas hacia el chat
+        return {"id": str(row["id"]), "number": row["number"], "fulfillment": extra.get("fulfillment", "recoger")}
     return {"id": str(row["id"]), "number": row["number"], "total": float(row["total"]),
             "discount": float(row["discount"]), "pay_url": pay_url,
             "fulfillment": extra.get("fulfillment", "recoger"),
@@ -386,6 +398,10 @@ async def order_status(order_id: str, t: str):
     )
     if row is None:
         raise HTTPException(404, "orden no encontrada")
+    if store.sin_precios:
+        return {"number": row["number"], "payment": row["payment"], "paid": row["paid"],
+                "fulfillment": row["fulfillment"], "pickup_store": row["pickup_store"],
+                "lines": [{"sku": l["sku"], "name": l["name"], "qty": l["qty"]} for l in row["lines"]]}
     # lines/discount: el chat arma el ticket aunque NetPay lo regrese a una pestaña nueva
     # (el carrito vivía en memoria de la otra).
     return {**row, "total": float(row["total"]), "discount": float(row["discount"]),
@@ -490,10 +506,24 @@ async def stats(user: dict = Depends(auth.require_admin), tenant_id: str | None 
 
 # Columnas de una orden para los tableros. `store_name` es dónde se entrega: la sucursal
 # de recogida si es del en línea (M14), la propia si es de una sucursal.
+# Prototipo Américas: cuándo se le recuerda al vendedor un pedido sin confirmar. Una sola regla,
+# para la franja del panel y para la marca de la tarjeta.
+RECORDATORIO_MIN = 30
+REPETIR_HORAS = 2
+_RECORDAR = (
+    "(o.payment = 'acordar' AND o.status = 'pending' AND now() >= CASE WHEN o.followup_at IS NULL"
+    f" THEN o.created_at + interval '{RECORDATORIO_MIN} minutes'"
+    f" ELSE o.followup_at + interval '{REPETIR_HORAS} hours' END)"
+)
+MOTIVOS_CANCELACION = ("Por el precio", "No había existencia", "Ya no lo necesita", "No se le localizó", "Otro")
+
 _ORDER_COLS = (
     "o.id, o.number, o.lines, o.total, o.coupon_code, o.discount, o.status, o.taken_by, o.taken_by_name,"
     " o.taken_at, o.completed_at, o.created_at, o.payment, o.paid_at, coalesce(ps.name, s.name) AS store_name,"
     " s.kind = 'online' AS en_linea, o.fulfillment, o.customer, o.needs_invoice, o.eta_from, o.eta_to,"
+    # Prototipo Américas: seguimiento, cancelación y si toca recordarla.
+    " o.followup_at, o.followup_by, o.cancelled_at, o.cancel_reason,"
+    f" {_RECORDAR} AS recordar,"
     # Factura: el uso de CFDI y la lista de archivos de la constancia, sin su contenido.
     " o.cfdi_use, (SELECT coalesce(json_agg(json_build_object('id', f.id, 'name', f.name,"
     "   'content_type', f.content_type) ORDER BY f.created_at), '[]')"
@@ -510,11 +540,13 @@ async def list_orders(user: dict = Depends(auth.current_user), tenant_id: str | 
     # Órdenes activas + completadas del último día — el tablero no necesita
     # arrastrar el historial completo (eso es cosa de /stats).
     # M14: los pedidos en línea para recoger también salen aquí (se entregan en el mostrador);
-    # los de envío solo en Pedidos en línea.
+    # los de envío solo en Pedidos en línea, salvo los que confirma un vendedor (prototipo
+    # Américas): con esos trabaja desde aquí. Una cancelada ya no se atiende.
     tid = await _tenant_id(user, tenant_id)
     return await db.query(
-        f"SELECT {_ORDER_COLS}{_ORDER_FROM}"
-        " WHERE s.tenant_id = %s AND o.fulfillment = 'recoger'"
+        f"SELECT {_ORDER_COLS}, o.shipping{_ORDER_FROM}"
+        " WHERE s.tenant_id = %s AND (o.fulfillment = 'recoger' OR o.payment = 'acordar')"
+        "   AND o.status <> 'cancelled'"
         "   AND NOT (o.payment = 'link' AND o.paid_at IS NULL)"  # link sin pagar: aún no existe para el mostrador
         "   AND (o.status <> 'completed' OR o.completed_at >= now() - interval '1 day')"
         " ORDER BY o.created_at",
@@ -561,6 +593,8 @@ async def list_online_orders(
 
 ESTADOS = {"recoger": {"pending": "Nuevo", "taken": "Preparando", "completed": "Entregado"},
            "envio": {"pending": "Nuevo", "taken": "Preparando", "completed": "Enviado"}}
+# Prototipo Américas (payment='acordar'): encima de ESTADOS.
+ESTADOS_ACORDAR = {"pending": "Sin confirmar", "taken": "Confirmada", "cancelled": "Cancelada"}
 
 
 def _filas_excel(pedidos: list, zona: str) -> list[list]:
@@ -579,8 +613,9 @@ def _filas_excel(pedidos: list, zona: str) -> list[list]:
             o["created_at"].astimezone(ZoneInfo(zona)).strftime("%Y-%m-%d %H:%M"),
             "Envío" if envio else "Recoger",
             "" if envio else o["store_name"],
-            "Pagado" if o["paid_at"] else "Paga en tienda",
-            ESTADOS[o["fulfillment"]][o["status"]],
+            "Por acordar" if o["payment"] == "acordar" else "Pagado" if o["paid_at"] else "Paga en tienda",
+            (ESTADOS_ACORDAR if o["payment"] == "acordar" else {}).get(o["status"]) or ESTADOS[o["fulfillment"]][o["status"]],
+            o.get("cancel_reason") or "",
             "Sí" if o["needs_invoice"] else "No",
             o.get("cfdi_use") or "",
             c.get("nombre", ""), c.get("telefono", ""), c.get("correo", ""),
@@ -596,7 +631,7 @@ def _filas_excel(pedidos: list, zona: str) -> list[list]:
 
 
 COLUMNAS_EXCEL = [
-    "Folio", "Fecha", "Entrega", "Sucursal de recogida", "Pago", "Estado", "Requiere factura", "Uso de CFDI",
+    "Folio", "Fecha", "Entrega", "Sucursal de recogida", "Pago", "Estado", "Motivo de cancelación", "Requiere factura", "Uso de CFDI",
     "Cliente", "Teléfono", "Correo", "Recibe", "Dirección", "Referencias", "Productos",
     "Subtotal", "Descuento", "Envío", "Total", "Entrega desde", "Entrega hasta", "Paquetería", "Guía",
 ]
@@ -658,6 +693,71 @@ class TakeIn(BaseModel):
     operador: str | None = Field(None, max_length=60)
 
 
+async def _operador(user: dict, nombre: str | None) -> str | None:
+    """Si el correo tiene nombres, escoger uno es obligatorio (decisión del usuario); sin
+    nombres, se actúa con el correo como siempre."""
+    lista = (await db.query_one("SELECT operadores FROM users WHERE email = %s", (user["email"],)) or {}).get("operadores")
+    if lista and nombre not in lista:
+        raise HTTPException(409, "Elige quién está usando la cuenta (abajo a la izquierda)")
+    return nombre
+
+
+class CancelIn(TakeIn):
+    motivo: Literal[MOTIVOS_CANCELACION]
+
+
+@router.get("/reminders")
+async def reminders(user: dict = Depends(auth.current_user), tenant_id: str | None = Query(None)):
+    """Prototipo Américas: las órdenes por las que hay que avisarle al vendedor en el panel."""
+    tid = await _tenant_id(user, tenant_id)
+    return await db.query(
+        "SELECT o.id, o.number, o.customer->>'nombre' AS nombre FROM orders o"
+        " JOIN stores s ON s.id = o.store_id"
+        f" WHERE s.tenant_id = %s AND {_RECORDAR} ORDER BY o.created_at",
+        (tid,),
+    )
+
+
+@router.post("/{order_id}/followup")
+async def follow_up(
+    order_id: str, user: dict = Depends(auth.current_user), tenant_id: str | None = Query(None),
+    body: TakeIn | None = None,
+):
+    """«Ya llamé, sigue sin confirmar»: guarda quién y cuándo, y el aviso regresa en REPETIR_HORAS."""
+    tid = await _tenant_id(user, tenant_id)
+    nombre = await _operador(user, body and body.operador)
+    row = await db.query_one(
+        "UPDATE orders o SET followup_at = now(), followup_by = coalesce(%s, %s)"
+        " FROM stores s WHERE o.id = %s AND o.store_id = s.id AND s.tenant_id = %s"
+        "   AND o.payment = 'acordar' AND o.status = 'pending'"
+        " RETURNING o.id, o.number, o.followup_at, o.followup_by",
+        (nombre, user["email"], order_id, tid),
+    )
+    if row is None:
+        raise HTTPException(409, "Esta orden ya se atendió")
+    return row
+
+
+@router.post("/{order_id}/cancel")
+async def cancel_order(
+    order_id: str, body: CancelIn, user: dict = Depends(auth.current_user), tenant_id: str | None = Query(None),
+):
+    """El cliente canceló. Cualquier vendedor del tenant: el cliente le habla a quien sea. Solo
+    pedidos que confirma un vendedor y que no se han entregado; el WHERE evita la carrera."""
+    tid = await _tenant_id(user, tenant_id)
+    nombre = await _operador(user, body.operador)
+    row = await db.query_one(
+        "UPDATE orders o SET status = 'cancelled', cancelled_at = now(), cancelled_by = coalesce(%s, %s), cancel_reason = %s"
+        " FROM stores s WHERE o.id = %s AND o.store_id = s.id AND s.tenant_id = %s"
+        "   AND o.payment = 'acordar' AND o.status IN ('pending', 'taken')"
+        " RETURNING o.id, o.number, o.status, o.cancel_reason",
+        (nombre, user["email"], body.motivo, order_id, tid),
+    )
+    if row is None:
+        raise HTTPException(409, "Esta orden ya no se puede cancelar")
+    return row
+
+
 @router.post("/{order_id}/take")
 async def take_order(
     order_id: str, user: dict = Depends(auth.current_user), tenant_id: str | None = Query(None),
@@ -669,12 +769,7 @@ async def take_order(
     # El nombre solo se guarda si sigue en la lista de ese correo: la cookie del
     # dispositivo puede traer uno que el admin ya renombró o borró.
     tid = await _tenant_id(user, tenant_id)
-    # Si el correo tiene nombres, escoger uno es obligatorio (decisión del usuario); sin
-    # nombres, se toma con el correo como siempre.
-    nombre = body and body.operador
-    lista = (await db.query_one("SELECT operadores FROM users WHERE email = %s", (user["email"],)) or {}).get("operadores")
-    if lista and nombre not in lista:
-        raise HTTPException(409, "Elige quién está usando la cuenta (abajo a la izquierda)")
+    nombre = await _operador(user, body and body.operador)
     row = await db.query_one(
         "UPDATE orders o SET status = 'taken', taken_by = %(e)s, taken_at = now(),"
         " taken_by_name = (SELECT %(n)s::text FROM users WHERE email = %(e)s AND %(n)s = ANY(operadores))"
@@ -802,7 +897,7 @@ if __name__ == "__main__":
 
     cfg = {"pickup_mode": "elige", "pickup_stores": [{"id": "A"}, {"id": "B"}], "pickup_days": [0, 1],
            "shipping": True, "shipping_cost": 99.0, "free_shipping_from": 1000.0, "shipping_days": [2, 5]}
-    online = SimpleNamespace(channel="online", online=cfg)
+    online = SimpleNamespace(channel="online", online=cfg, sin_precios=False)
     tienda = SimpleNamespace(channel="tienda", online={})
     cliente = {"nombre": "Ana", "telefono": "(614) 123-4567", "correo": "ana@x.mx"}
     casa = {"recibe": "Ana", "calle": "Juárez", "num_ext": "10", "colonia": "Centro", "cp": "31000",
@@ -827,14 +922,14 @@ if __name__ == "__main__":
     assert x["customer"]["telefono"] == "6141234567"
     assert (x["eta_from"], x["eta_to"]) == (date(2026, 10, 5), date(2026, 10, 6))
     # Fija: la sucursal de la configuración aunque el cliente mande otra.
-    fija = SimpleNamespace(channel="online", online={**cfg, "pickup_mode": "fija", "pickup_stores": [{"id": "A"}]})
+    fija = SimpleNamespace(channel="online", online={**cfg, "pickup_mode": "fija", "pickup_stores": [{"id": "A"}]}, sin_precios=False)
     assert en_linea(fija, pedido(customer=cliente, pickup_store_id="B"), 500, hoy)["pickup_store_id"] == "A"
 
     x = en_linea(online, pedido(customer=cliente, fulfillment="envio", pago="link", shipping=casa), 500, hoy)
     assert x["shipping_cost"] == 99.0 and x["pickup_store_id"] is None and x["eta_to"] == date(2026, 10, 10)
     assert en_linea(online, pedido(customer=cliente, fulfillment="envio", pago="link", shipping=casa),
                     1000, hoy)["shipping_cost"] == 0.0, "envío gratis desde $1000"
-    sin_envio = SimpleNamespace(channel="online", online={**cfg, "shipping": False})
+    sin_envio = SimpleNamespace(channel="online", online={**cfg, "shipping": False}, sin_precios=False)
     for tienda_, malo in (
         (online, pedido(fulfillment="envio", pago="link", shipping=casa)),                    # sin datos
         (online, pedido(customer=cliente, fulfillment="envio", shipping=casa)),               # envío en mostrador
@@ -901,7 +996,7 @@ if __name__ == "__main__":
     from datetime import timezone as tz
     fila = _filas_excel([{
         "number": 7, "created_at": datetime(2026, 10, 5, 18, 0, tzinfo=tz.utc), "fulfillment": "envio",
-        "store_name": "En línea", "paid_at": datetime(2026, 10, 5, tzinfo=tz.utc), "status": "completed",
+        "store_name": "En línea", "paid_at": datetime(2026, 10, 5, tzinfo=tz.utc), "status": "completed", "payment": "link",
         "needs_invoice": True, "cfdi_use": "G01 - Adquisición de mercancías",
         "customer": x["customer"], "shipping": {**casa, "num_int": "B"},
         "lines": [{"sku": "PT-1", "name": "Pintura", "qty": 2, "price": 250.0}],

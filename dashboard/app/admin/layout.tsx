@@ -4,6 +4,7 @@ import { apiGet } from "@/lib/api";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { OperadorPicker } from "@/components/operador-picker";
 import { operadorActual } from "@/components/orders-actions";
+import { Recordatorios } from "@/components/recordatorios";
 import { SupportButton } from "./support-button";
 
 // M8 — el botón de soporte vive en este layout, no en cada page.tsx, para que
@@ -103,6 +104,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       userName={operadores.includes(actual) ? actual : ""}
       nameSlot={<OperadorPicker operadores={operadores} actual={operadores.includes(actual) ? actual : ""} />}
     >
+      {features.includes("sin_precios") && <Recordatorios href="/admin/ordenes" />}
       {children}
       <SupportButton tenant={tenant} storeNames={stores.map((s) => s.name)} />
     </DashboardShell>

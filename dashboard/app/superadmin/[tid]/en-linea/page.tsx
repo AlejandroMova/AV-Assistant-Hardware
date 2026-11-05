@@ -2,7 +2,7 @@ import Link from "next/link";
 import { apiGet } from "@/lib/api";
 import { RdError, RdField, RdHeader, RdPage, RdSection, rdBtn, rdBtnSecondary, rdInput } from "@/components/rd";
 import { RdBack } from "@/components/rd-back";
-import { updateOnline } from "../../actions";
+import { updateOnline, updateSinPrecios } from "../../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +16,7 @@ type Tenant = {
   slug: string;
   online_enabled: boolean;
   online_conv_limit: number | null;
+  sin_precios: boolean;
   online: { conversaciones: number } | null;
 };
 
@@ -30,6 +31,7 @@ export default async function TenantEnLinea({ params }: { params: { tid: string 
   }
 
   const changeOnline = updateOnline.bind(null, tid);
+  const changeSinPrecios = updateSinPrecios.bind(null, tid);
 
   return (
     <RdPage>
@@ -75,6 +77,24 @@ export default async function TenantEnLinea({ params }: { params: { tid: string 
               className={tenant.online_enabled ? `${rdBtn} bg-destructive hover:bg-destructive/90` : rdBtn}
             >
               {tenant.online_enabled ? "Apagar asistente en línea" : "Activar asistente en línea"}
+            </button>
+          </form>
+        </RdSection>
+      )}
+
+      {tenant && (
+        <RdSection
+          n={2}
+          title="Pedidos sin precio"
+          desc="El chat de sus sucursales y el en línea dejan de enseñar precios, cupones y pago con tarjeta. Los pedidos en línea los confirma un vendedor por teléfono, y si no se confirman, el panel se lo recuerda."
+        >
+          <form action={changeSinPrecios} className="flex flex-wrap items-center justify-between gap-3">
+            <input type="hidden" name="enabled" value={tenant.sin_precios ? "false" : "true"} />
+            <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${tenant.sin_precios ? "bg-rd-green/15 text-rd-green" : "bg-rd-seg text-rd-sub"}`}>
+              {tenant.sin_precios ? "Prendido" : "Apagado"}
+            </span>
+            <button type="submit" className={tenant.sin_precios ? rdBtnSecondary : rdBtn}>
+              {tenant.sin_precios ? "Volver a enseñar precios" : "Prender pedidos sin precio"}
             </button>
           </form>
         </RdSection>

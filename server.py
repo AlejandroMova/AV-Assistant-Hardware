@@ -90,15 +90,16 @@ app.include_router(documentos_routes.public_router) # GET /public/documentos/{id
 @app.get("/api/me")
 async def me(user: dict = Depends(auth.current_user)):
     tenant = plan = None
-    online = False
+    online = sin_precios = False
     creditos = {}
     if user["tenant_id"]:
         row = await db.query_one(
-            "SELECT name, plan, online_enabled FROM tenants WHERE id = %s", (user["tenant_id"],)
+            "SELECT name, plan, online_enabled, sin_precios FROM tenants WHERE id = %s", (user["tenant_id"],)
         )
         if row:
             tenant, plan = row["name"], row["plan"]
             online = row["online_enabled"]
+            sin_precios = row["sin_precios"]
             # Quoting: el saldo viaja en /api/me porque el layout del dashboard ya
             # lo llama en cada navegación — el contador del sidebar no necesita
             # endpoint propio ni polling. La mesada se aplica aquí (perezosa, sin
@@ -118,7 +119,8 @@ async def me(user: dict = Depends(auth.current_user)):
         "plan": plan,
         # M6: PLAN_FEATURES es la única fuente — más "online" (M14), que se prende por
         # tenant y no por plan.
-        "features": plans.features_for(plan) + (["online"] if online else []),
+        "features": plans.features_for(plan) + (["online"] if online else [])
+                    + (["sin_precios"] if sin_precios else []),  # recordatorios del panel
         # Las personas que usan este correo (tiendas con una sola cuenta): el selector del sidebar.
         "operadores": fila["operadores"] if fila else [],
         **creditos,
@@ -180,24 +182,30 @@ async def public_config(t: str | None = None, slug: str | None = None, c: str | 
         "photos": store.photos,  # M12: el plan trae `chat_photos` -> chat.html muestra el botón
         "subtitle": store.welcome_subtitle,  # "" -> chat.html usa su subtítulo por default
         "payLink": store.pay_link,  # tienda con llave de NetPay -> «Pagar ahora con tarjeta»
+        "sinPrecios": store.sin_precios,  # prototipo Américas: sin montos ni cupones en el chat
         "invoice": store.invoice,  # el admin prendió las facturas -> el carrito pregunta por factura
         "orders": store.orders,  # false -> sucursal que solo responde: sin Agregar, carrito ni cupón
         # M14: el token con el que sigue el chat (el en línea llega por slug) y su configuración.
         "token": t or store.online["token"],
         "channel": store.channel,
         "lang": agent._idioma(store),  # idioma de la interfaz de chat.html, el mismo del asistente
-        "online": _online_publico(store.online),
+        "online": _online_publico(store.online, store.sin_precios),
         # M15: la campaña del link (<slug>.altavision.ai/<c>) o null — una desconocida o
         # vencida abre el chat normal.
         "campaign": await campaigns_routes.cargar(store, c),
     }
 
 
-def _online_publico(online: dict) -> dict | None:
+# Lo que el chat no recibe con precios escondidos: montos y plazos los da el vendedor.
+_ONLINE_SIN_PRECIOS = ("shipping_cost", "free_shipping_from", "pickup_days", "shipping_days")
+
+
+def _online_publico(online: dict, sin_precios: bool = False) -> dict | None:
     """Lo que chat.html necesita para el carrito en línea. Sin conv_limit (es del negocio)."""
     if not online:
         return None
-    return {k: v for k, v in online.items() if k not in ("conv_limit", "token")}
+    fuera = ("conv_limit", "token") + (_ONLINE_SIN_PRECIOS if sin_precios else ())
+    return {k: v for k, v in online.items() if k not in fuera}
 
 
 def _historial_inicial(store):

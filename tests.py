@@ -1533,7 +1533,7 @@ def test_factura():
 
     catalogo = {"PT-1": {"sku": "PT-1", "name": "Pintura", "price": 250.0}}
     tienda = SimpleNamespace(id="tienda-1", catalog_by_sku=catalogo, timezone="America/Mexico_City",
-                             channel="tienda", online={}, invoice=True, orders=True)
+                             channel="tienda", online={}, invoice=True, orders=True, sin_precios=False)
     creadas = []
 
     async def load_store_by_token(token):
@@ -1681,7 +1681,7 @@ def test_slogan():
     tienda = SimpleNamespace(
         id="t1", name="Ferretería", channel="tienda", online={}, photos=False, welcome_subtitle="",
         language="Spanish (México)",
-        pay_link=False, invoice=False, orders=True,
+        pay_link=False, invoice=False, orders=True, sin_precios=False,
         brand={"logo": None, "accent": "#111111", "navbar_bg": "#111111", "navbar_text": "#ffffff", "slogan": None},
     )
 
@@ -3192,6 +3192,137 @@ def test_chat_html_traducido():
     assert not estados - en, sorted(estados - en)
 
 
+def test_prototipo_americas():
+    """Pedidos sin precio (tenants.sin_precios, 031): el precio no sale hacia el chat ni hacia el
+    modelo, un envío se acepta sin tarjeta y queda por acordar, y el pedido no trae montos. Apagado,
+    el prompt de la tienda queda igual byte por byte (caché)."""
+    import asyncio
+    from dataclasses import replace
+    from fastapi import HTTPException
+    import db, coupons_routes, orders_routes, server
+
+    cfg = {"pickup_mode": "elige", "pickup_stores": [{"id": "A", "name": "Centro"}], "pickup_days": [0, 1],
+           "shipping": True, "shipping_cost": 99.0, "free_shipping_from": 1000.0, "shipping_days": [2, 5],
+           "shipping_coverage": "", "contact_phone": "", "hours": "", "privacy_url": "", "token": "t", "conv_limit": None}
+    tienda = _fake_store()
+    sucursal = replace(tienda, sin_precios=True)
+    en_linea_con = replace(tienda, channel="online", online=cfg)
+    en_linea = replace(en_linea_con, sin_precios=True)
+
+    # El prompt: apagado no cambia; prendido no dice costos, plazos ni pago con tarjeta.
+    assert agent._SIN_PRECIOS_PROMPT not in agent.build_system_store(tienda)
+    assert agent._SIN_PRECIOS_PROMPT not in agent.build_system_store(en_linea_con)
+    assert "$99" in agent.build_system_store(en_linea_con)
+    prompt = agent.build_system_store(en_linea)
+    assert agent._SIN_PRECIOS_PROMPT in prompt and "$" not in prompt and "by card" not in prompt
+    assert agent._SIN_PRECIOS_PROMPT in agent.build_system_store(sucursal)
+
+    # El modelo y la tarjeta no reciben el precio; apagado, sí.
+    for store, con_precio in ((tienda, True), (sucursal, False), (en_linea, False)):
+        grupos = agent.search_catalog_queries(store, ["pintura"])
+        productos = [p for g in grupos for p in g["productos"]]
+        assert productos and all(("price" in p) == con_precio for p in productos)
+        tarjeta = asyncio.run(agent.show_product_card(store, productos[0]["sku"], "Sirve para esto."))
+        assert (tarjeta["precio"] is not None) == con_precio
+
+    # responder(orden) sin montos, según en qué va el pedido.
+    async def orden(status, payment="acordar"):
+        return {"number": 7, "total": 500, "payment": payment, "status": status, "fulfillment": "envio", "paid": False}
+    for status in ("pending", "taken", "completed", "cancelled"):
+        async def buscar(s=status):
+            return await orden(s)
+        texto = asyncio.run(agent.responder(en_linea, "orden", buscar_orden=buscar))["messages"][0]
+        assert "#7" in texto and "$" not in texto and "500" not in texto, texto
+    async def en_mostrador():
+        return await orden("pending", "mostrador")
+    texto = asyncio.run(agent.responder(sucursal, "orden", buscar_orden=en_mostrador))["messages"][0]
+    assert "mostrador" in texto and "$" not in texto, texto
+
+    # /public/config no manda montos ni plazos.
+    publico = server._online_publico(en_linea.online, True)
+    assert not {"shipping_cost", "free_shipping_from", "pickup_days", "shipping_days"} & set(publico)
+    assert publico["shipping"] is True and "shipping_cost" in server._online_publico(cfg)
+
+    # La orden: envío sin tarjeta, sin costo ni fecha, y el chat no recibe montos.
+    cliente = {"nombre": "Ana", "telefono": "6141234567", "correo": "ana@x.mx"}
+    casa = {"recibe": "Ana", "calle": "Juárez", "num_ext": "10", "colonia": "Centro", "cp": "31000",
+            "municipio": "Chihuahua", "estado": "Chihuahua"}
+    sku = tienda.catalog[0]["sku"]
+    pedido = orders_routes.OrderIn(token="t", items=[{"sku": sku, "qty": 2}], fulfillment="envio", customer=cliente, shipping=casa)
+    guardado = {}
+
+    async def load(token):
+        return actual, False
+
+    async def create(store_id, session_id, lines, total, coupon=None, discount=0.0, **kw):
+        guardado.update(lines=lines, total=total, coupon=coupon, **kw)
+        return {"id": "o1", "number": 7, "total": total, "discount": discount}
+
+    viejos = db.load_store_by_token, db.create_order
+    db.load_store_by_token, db.create_order = load, create
+    try:
+        actual = en_linea
+        r = asyncio.run(orders_routes.create_order(pedido, None))
+        assert r == {"id": "o1", "number": 7, "fulfillment": "envio"}, r
+        assert guardado["payment"] == "acordar" and guardado["extra"]["shipping_cost"] == 0.0
+        assert "eta_from" not in guardado["extra"] and guardado["lines"][0]["price"] == tienda.catalog[0]["price"]
+        # Un cupón se ignora, y pagar con tarjeta no se puede.
+        asyncio.run(orders_routes.create_order(pedido.model_copy(update={"coupon": "X"}), None))
+        assert guardado["coupon"] is None
+        for llamar, codigo in (
+            (lambda: orders_routes.create_order(pedido.model_copy(update={"pago": "link"}), None), 409),
+            (lambda: coupons_routes.check_coupon(coupons_routes.CouponCheckIn(token="t", code="X")), 403),
+        ):
+            try:
+                asyncio.run(llamar())
+                raise AssertionError("aceptó pago o cupón sin precios")
+            except HTTPException as e:
+                assert e.status_code == codigo, e.status_code
+        # Sucursal: la orden sigue siendo de mostrador. Apagado, el envío sigue exigiendo tarjeta.
+        actual = sucursal
+        r = asyncio.run(orders_routes.create_order(orders_routes.OrderIn(token="t", items=[{"sku": sku, "qty": 1}]), None))
+        assert guardado["payment"] == "mostrador" and "total" not in r
+        actual = en_linea_con
+        try:
+            asyncio.run(orders_routes.create_order(pedido, None))
+            raise AssertionError("apagado, aceptó un envío sin tarjeta")
+        except HTTPException as e:
+            assert e.status_code == 422
+    finally:
+        db.load_store_by_token, db.create_order = viejos
+
+    # Un producto sin precio entra con $0 solo con el interruptor.
+    sin_precio = {"X": {"name": "Sin precio", "price": None}}
+    item = [orders_routes.OrderItemIn(sku="X", qty=1)]
+    assert orders_routes.build_lines(sin_precio, item, True)[0]["price"] == 0.0
+    try:
+        orders_routes.build_lines(sin_precio, item)
+        raise AssertionError("aceptó un producto sin precio")
+    except ValueError:
+        pass
+
+    # El recordatorio: los tiempos acordados, en la regla única. La regla en sí se probó contra Postgres.
+    assert orders_routes.RECORDATORIO_MIN == 30 and orders_routes.REPETIR_HORAS == 2
+    assert "interval '30 minutes'" in orders_routes._RECORDAR and "interval '2 hours'" in orders_routes._RECORDAR
+    assert orders_routes._RECORDAR in orders_routes._ORDER_COLS
+
+    # Excel: cancelada, con motivo. Solo se cancela con un motivo de la lista.
+    from datetime import datetime, timezone
+    fila = orders_routes._filas_excel([{
+        "number": 7, "created_at": datetime(2026, 11, 5, tzinfo=timezone.utc), "fulfillment": "envio", "store_name": "En línea",
+        "paid_at": None, "status": "cancelled", "payment": "acordar", "cancel_reason": "Por el precio", "needs_invoice": False,
+        "customer": cliente, "shipping": casa, "lines": [], "total": 0, "shipping_cost": 0, "discount": 0,
+        "eta_from": None, "eta_to": None,
+    }], "America/Chihuahua")[0]
+    assert fila[4:7] == ["Por acordar", "Cancelada", "Por el precio"] and len(fila) == len(orders_routes.COLUMNAS_EXCEL)
+    orders_routes.CancelIn(motivo="Otro")
+    try:
+        orders_routes.CancelIn(motivo="Lo que sea")
+        raise AssertionError("aceptó un motivo que no está en la lista")
+    except ValueError:
+        pass
+
+
 if __name__ == "__main__":
     test_chat_html_traducido()
     test_catalogo()
@@ -3273,4 +3404,5 @@ if __name__ == "__main__":
     test_texto_de_bienvenida()
     test_texto_de_bienvenida_en_linea()
     test_fotos_revisadas()
+    test_prototipo_americas()
     print("todo OK")

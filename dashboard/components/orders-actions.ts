@@ -17,10 +17,12 @@ export type Order = {
   total: number;
   coupon_code: string | null;
   discount: number;
-  status: "pending" | "taken" | "completed";
+  // Prototipo Américas: con payment "acordar", pending = sin confirmar, taken = confirmada.
+  status: "pending" | "taken" | "completed" | "cancelled";
   // mostrador = se cobra al recoger; link = pagada con NetPay (el tablero solo
   // recibe las de link ya pagadas, ver GET /api/orders).
-  payment: "mostrador" | "link";
+  // acordar = pedido en línea sin precio: el vendedor acuerda precio y pago por teléfono.
+  payment: "mostrador" | "link" | "acordar";
   paid_at: string | null;
   taken_by: string | null;
   // Quién del correo compartido la tomó (selector del sidebar); null = solo el correo.
@@ -41,14 +43,20 @@ export type Order = {
   invoice_files: { id: string; name: string; content_type: string }[];
   eta_from: string | null;
   eta_to: string | null;
-};
-
-// Pedidos en línea (M14): además lo de envío y la paquetería/guía.
-export type OnlineOrder = Order & {
+  followup_at: string | null;
+  followup_by: string | null;
+  cancelled_at: string | null;
+  cancel_reason: string | null;
+  // El backend decide cuándo toca avisarle al vendedor (orders_routes._RECORDAR).
+  recordar: boolean;
   shipping: {
     recibe: string; calle: string; num_ext: string; num_int: string | null; colonia: string;
     cp: string; municipio: string; estado: string; referencias: string | null;
   } | null;
+};
+
+// Pedidos en línea (M14): además lo de envío y la paquetería/guía.
+export type OnlineOrder = Order & {
   shipping_cost: number;
   carrier: string | null;
   tracking: string | null;
@@ -131,6 +139,21 @@ export async function agregarOperador(nombre: string): Promise<ActionResult> {
 
 export async function takeOrder(id: string): Promise<ActionResult> {
   return act(`/api/orders/${id}/take`, { operador: (await operadorActual()) || null });
+}
+
+// Prototipo Américas: seguimiento, cancelación y recordatorios del panel.
+export type Reminder = { id: string; number: number; nombre: string | null };
+
+export async function listReminders(): Promise<Reminder[]> {
+  return apiGet<Reminder[]>("/api/orders/reminders");
+}
+
+export async function followUp(id: string): Promise<ActionResult> {
+  return act(`/api/orders/${id}/followup`, { operador: (await operadorActual()) || null });
+}
+
+export async function cancelOrder(id: string, motivo: string): Promise<ActionResult> {
+  return act(`/api/orders/${id}/cancel`, { motivo, operador: (await operadorActual()) || null });
 }
 
 export async function completeOrder(id: string): Promise<ActionResult> {
